@@ -153,3 +153,44 @@ CREATE POLICY rls_own_answers_isolation ON kullanici_cevaplari
 CREATE POLICY rls_own_criminal_record_isolation ON adli_sicil_dogrulamalari
     FOR ALL
     USING (blind_user_token = current_setting('app.current_blind_user_token', true));
+
+CREATE POLICY rls_own_kvkk_consent_isolation ON kvkk_acik_riza_kayitlari
+    FOR ALL
+    USING (blind_user_token = current_setting('app.current_blind_user_token', true));
+
+-- =============================================================================
+-- 7. KVKK 2018/10 DEĞİŞTİRİLEMEZ ERİŞİM LOGLARI & TCK m.138 İMHA KANIT TABLOLARI
+-- =============================================================================
+CREATE TABLE IF NOT EXISTS erisim_denetim_loglari (
+    id BIGSERIAL PRIMARY KEY,
+    blind_user_token VARCHAR(64) NOT NULL,
+    action_type VARCHAR(64) NOT NULL,
+    client_ip_sha256 CHAR(64) NOT NULL,
+    server_region VARCHAR(32) NOT NULL DEFAULT 'TR-ISTANBUL-DC1',
+    logged_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS imha_denetim_kayitlari (
+    id BIGSERIAL PRIMARY KEY,
+    destroyed_token_sha256 CHAR(64) NOT NULL,
+    destruction_reason VARCHAR(64) NOT NULL DEFAULT 'USER_REQUESTED_TCK_138_ERASURE',
+    client_ip_sha256 CHAR(64) NOT NULL,
+    destroyed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Log ve İmha Kanıt Tablolarında UPDATE / DELETE Yetkisini Veritabanı Seviyesinde Engelle (Append-Only)
+CREATE OR REPLACE FUNCTION prevent_audit_mutation() RETURNS trigger AS $$
+BEGIN
+    RAISE EXCEPTION 'KVKK 2018/10 & TCK 138: Denetim ve imha kayıtları değiştirilemez veya silinemez!';
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_immutable_access_log ON erisim_denetim_loglari;
+CREATE TRIGGER trg_immutable_access_log
+    BEFORE UPDATE OR DELETE ON erisim_denetim_loglari
+    FOR EACH ROW EXECUTE FUNCTION prevent_audit_mutation();
+
+DROP TRIGGER IF EXISTS trg_immutable_destruction_log ON imha_denetim_kayitlari;
+CREATE TRIGGER trg_immutable_destruction_log
+    BEFORE UPDATE OR DELETE ON imha_denetim_kayitlari
+    FOR EACH ROW EXECUTE FUNCTION prevent_audit_mutation();
