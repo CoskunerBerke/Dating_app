@@ -51,7 +51,7 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
             KVKK Aydınlatma ve Açık Rıza Metni
           </h1>
           <p className="text-xs sm:text-sm text-zinc-500 mt-1">
-            Tüm verileriniz Türkiye sınırları içindeki sunucularda AES-256-GCM şifrelemesiyle saklanır; ham PDF ve kamera görüntüsü hiçbir zaman kaydedilmez.
+            Tüm verileriniz Türkiye sınırları içindeki sunucularda AES-256-GCM şifrelemesiyle saklanır; ham e-Devlet PDF belgeniz ve T.C. kimlik numaranız hiçbir zaman kaydedilmez.
           </p>
         </div>
 
@@ -76,7 +76,7 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
           <strong>2. Özel Nitelikli Kişisel Veriler (KVKK m.6):</strong> Kendi iradenizle yanıtladığınız inanç, mezhep, topluluk, siyasi görüş ve yaşam tarzı tercihleriniz kimlik tablonuzdan ayrı tutularak yalnızca uyum yüzdesi hesaplamak ve kırmızı çizgi elemesi yapmak için işlenir.
         </p>
         <p>
-          <strong>3. Canlı Kamera & e-Devlet PDF Sıfır Kayıt (Zero-Retention):</strong> Canlı kamera doğrulamasında hiçbir fotoğraf/biyometrik şablon kaydedilmez; piksel belleği tarayıcıda anında sıfırlanır. Yüklenen e-Devlet Adli Sicil PDF dosyası ve T.C. Kimlik Numarası saklanmaz; sadece doğrulama durumu profilinize yansıtılır.
+          <strong>3. e-Devlet PDF Sıfır Kayıt (Zero-Retention):</strong> Yüklenen e-Devlet Adli Sicil PDF dosyası ve T.C. Kimlik Numarası hiçbir sunucuda saklanmaz; tarayıcı belleğinde doğrulanıp anında imha edilir, sadece doğrulama durumu profilinize yansıtılır.
         </p>
         <p>
           <strong>4. Şifreli İletişim & Veri Silme Hakkı:</strong> Telefon numaranız, e-posta adresiniz ve Instagram hesabınız yalnızca karşılıklı eşleşme onaylandığında seçtiğiniz tek bir kanal üzerinden paylaşılır. Dilediğiniz an tüm oturum ve verilerinizi sıfırlayabilirsiniz.
@@ -131,7 +131,7 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
             className="mt-0.5 w-4 h-4 accent-[#0F6E45] shrink-0"
           />
           <span>
-            Canlı kamera doğrulamasında görüntü kaydedilmemesini ve e-Devlet Adli Sicil doğrulama sonucunun profilime işlenmesini onaylıyorum.
+            e-Devlet Adli Sicil belgemin ham PDF olarak saklanmamasını ve yalnızca doğrulama durumunun profilime işlenmesini onaylıyorum.
           </span>
         </label>
 

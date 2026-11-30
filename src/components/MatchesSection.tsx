@@ -156,11 +156,6 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                 SMS Onaylı
               </span>
               <span>•</span>
-              <span className="inline-flex items-center gap-1 text-[#0F6E45] font-semibold">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                Canlı Kamera Onaylı
-              </span>
-              <span>•</span>
               <strong
                 className={
                   userCriminalAnalysis.uploaded ? 'text-[#0F6E45]' : 'text-amber-700'
@@ -358,7 +353,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                         </h2>
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#E6F4EC] text-[#0F6E45] text-[10px] font-bold">
                           <CheckCircle2 className="w-3 h-3" />
-                          <span>SMS & Kamera Onaylı</span>
+                          <span>SMS Onaylı</span>
                         </span>
                       </div>
                       <p className="text-sm sm:text-[15px] text-zinc-600 leading-snug mt-1">

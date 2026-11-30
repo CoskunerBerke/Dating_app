@@ -398,10 +398,10 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 401, { ok: false, error: 'SMS doğrulaması ile telefon numarası uyuşmuyor.' });
     }
 
-    if (!body.cameraLivenessVerified || !body.cameraLivenessHash || !body.kvkkAccepted) {
+    if (!body.kvkkAccepted) {
       return sendJson(res, 400, {
         ok: false,
-        error: 'Canlı kamera doğrulaması ve KVKK açık rıza onayı zorunludur.',
+        error: 'KVKK açık rıza onayı zorunludur.',
       });
     }
 
@@ -430,12 +430,11 @@ const server = http.createServer(async (req, res) => {
           encrypted_birth_date, encrypted_instagram,
           hometown, city, gender, looking_for, age, height_cm, body_type,
           character_traits, interests, preferred_contact_platform,
-          sms_verified, sms_verification_id, camera_liveness_verified,
-          camera_liveness_proof_hash, camera_raw_frames_zeroed
+          sms_verified, sms_verification_id
         ) VALUES (
           $1, $2, $3, $4, $5, $6, $7, $8,
           $9, $10, $11, $12, $13, $14, $15,
-          $16, $17, $18, TRUE, $19, TRUE, $20, TRUE
+          $16, $17, $18, TRUE, $19
         )
         ON CONFLICT (blind_user_token) DO UPDATE SET
           city = EXCLUDED.city,
@@ -463,7 +462,6 @@ const server = http.createServer(async (req, res) => {
             ? body.preferredContactPlatform
             : 'whatsapp',
           String(smsProof.cid),
-          String(body.cameraLivenessHash).slice(0, 64),
         ]
       );
 

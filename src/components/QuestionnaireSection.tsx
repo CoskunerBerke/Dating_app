@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   ContactPlatformChoice,
   FollowUpBlock,
@@ -25,10 +25,7 @@ import {
   Lock,
   ShieldCheck,
   CheckCircle2,
-  Camera,
   MessageSquareCode,
-  RefreshCw,
-  VideoOff,
   Users,
   Clock,
 } from 'lucide-react';
@@ -49,7 +46,6 @@ import {
 import { sealIdentityWithAes256Gcm } from '../utils/cryptoVault';
 import {
   SmsOtpChallenge,
-  analyzeLiveCameraFramesZeroRetention,
   issueSecureSmsOtpChallenge,
   verifySmsOtpCode,
 } from '../utils/verificationSecurity';
@@ -122,8 +118,8 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
   onRequestKvkkModal,
   onFinishQuestionnaire,
 }) => {
-  // Kayıt ekranını yormayan 3 kısa mini-adım: 1A (Kimlik & SMS) -> 1B (Profil & Tercih) -> 1C (Kamera & KVKK)
-  const [regSubStep, setRegSubStep] = useState<1 | 2 | 3>(1);
+  // Kayıt ekranı sadece 2 hızlı, sade adımdan oluşur: 1A (Kimlik & SMS) -> 1B (Profilin & KVKK)
+  const [regSubStep, setRegSubStep] = useState<1 | 2>(1);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [slideDir, setSlideDir] = useState<'next' | 'prev'>('next');
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -142,40 +138,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
   const [isDispatchingSms, setIsDispatchingSms] = useState(false);
   const [isVerifyingSms, setIsVerifyingSms] = useState(false);
 
-  // Canlı Kamera (Zero-Retention Biometric Liveness) Durumları
-  const [isCameraOpen, setIsCameraOpen] = useState(false);
-  const [isScanningLiveness, setIsScanningLiveness] = useState(false);
-  const [cameraError, setCameraError] = useState<string | null>(null);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const mediaStreamRef = useRef<MediaStream | null>(null);
-
   const maxAdultBirthDate = getMaxAdultBirthDateIso();
-
-  const stopCameraHardware = () => {
-    if (mediaStreamRef.current) {
-      mediaStreamRef.current.getTracks().forEach((track) => {
-        track.stop();
-      });
-      mediaStreamRef.current = null;
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
-    setIsCameraOpen(false);
-  };
-
-  useEffect(() => {
-    return () => {
-      stopCameraHardware();
-    };
-  }, []);
-
-  // Kamera açıkken adım değişirse donanımı anında kapat
-  useEffect(() => {
-    if (stepMode !== 'kayit' || regSubStep !== 3) {
-      stopCameraHardware();
-    }
-  }, [stepMode, regSubStep]);
 
   // SMS Cooldown & 120sn Geçerlilik Geri Sayımı
   useEffect(() => {
@@ -296,77 +259,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
   };
 
   // =========================================================================
-  // CANLI KAMERA DOĞRULAMA (ZERO-RETENTION)
-  // =========================================================================
-  const handleStartLiveCamera = async () => {
-    setCameraError(null);
-    setValidationError(null);
-
-    if (
-      typeof navigator === 'undefined' ||
-      !navigator.mediaDevices ||
-      !navigator.mediaDevices.getUserMedia
-    ) {
-      setCameraError(
-        'Tarayıcınız güvenli kamera erişimini desteklemiyor. Lütfen HTTPS bağlantısı üzerinden güncel bir tarayıcı kullanın.'
-      );
-      return;
-    }
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: 'user',
-          width: { ideal: 640 },
-          height: { ideal: 480 },
-        },
-        audio: false,
-      });
-      mediaStreamRef.current = stream;
-      setIsCameraOpen(true);
-
-      setTimeout(() => {
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          videoRef.current.play().catch(() => {
-            // Autoplay fallback
-          });
-        }
-      }, 80);
-    } catch {
-      setCameraError(
-        'Kamera erişim izni verilmedi veya cihazda aktif kamera bulunamadı. Lütfen tarayıcı adres çubuğundaki kilit/kamera simgesinden izin verip tekrar deneyin.'
-      );
-    }
-  };
-
-  const handleVerifyCameraLiveness = async () => {
-    if (!videoRef.current) return;
-    setCameraError(null);
-    setIsScanningLiveness(true);
-
-    try {
-      const result = await analyzeLiveCameraFramesZeroRetention(videoRef.current);
-      if (!result.ok || !result.proof) {
-        setCameraError(
-          result.errorMessage || 'Canlılık doğrulaması tamamlanamadı. Tekrar deneyin.'
-        );
-        return;
-      }
-
-      stopCameraHardware();
-      onUpdateProfile({
-        ...profile,
-        cameraLivenessVerified: true,
-        cameraLivenessHash: result.proof.proofHash,
-      });
-    } finally {
-      setIsScanningLiveness(false);
-    }
-  };
-
-  // =========================================================================
-  // ADIM 1 MİNİ-ADIM DOĞRULAMALARI (1A -> 1B -> 1C)
+  // ADIM 1 DOĞRULAMALARI (1A -> 1B)
   // =========================================================================
   const validateSubStep1 = (): string | null => {
     if (profile.firstName.trim().length < 2) {
@@ -415,42 +308,21 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
     if (profile.interests.length < 2) {
       return 'Ortak noktaları bulabilmemiz için lütfen en az 2 ilgi alanı seç.';
     }
-    return null;
-  };
-
-  const validateSubStep3 = (): string | null => {
-    if (!profile.cameraLivenessVerified) {
-      return 'Sahte hesapları sıfırlamak için lütfen Canlı Kamera Doğrulamasını tamamla.';
-    }
     if (!kvkkApproved) {
-      return 'Devam etmek için 6698 Sayılı KVKK Açık Rıza ve Türkiye Sunucu onayını işaretlemelisin.';
+      return 'Devam etmek için 6698 Sayılı KVKK Açık Rıza ve Türkiye Sunucu onay kutusunu işaretlemelisin.';
     }
     return null;
   };
 
-  const handleNextSubStep = () => {
-    if (regSubStep === 1) {
-      const err = validateSubStep1();
-      if (err) {
-        setValidationError(err);
-        return;
-      }
-      setValidationError(null);
-      setRegSubStep(2);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+  const handleNextToSubStep2 = () => {
+    const err = validateSubStep1();
+    if (err) {
+      setValidationError(err);
       return;
     }
-
-    if (regSubStep === 2) {
-      const err = validateSubStep2();
-      if (err) {
-        setValidationError(err);
-        return;
-      }
-      setValidationError(null);
-      setRegSubStep(3);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
+    setValidationError(null);
+    setRegSubStep(2);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleCompleteRegistrationAndStartQuestions = async () => {
@@ -463,19 +335,12 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
     const err2 = validateSubStep2();
     if (err2) {
       setValidationError(err2);
-      setRegSubStep(2);
-      return;
-    }
-    const err3 = validateSubStep3();
-    if (err3) {
-      setValidationError(err3);
       return;
     }
 
     setValidationError(null);
     setIsSealingVault(true);
     try {
-      stopCameraHardware();
       const calculatedAge = calculateAgeFromBirthDate(profile.birthDate);
       const envelope = await sealIdentityWithAes256Gcm({
         firstName: profile.firstName.trim(),
@@ -595,19 +460,18 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } else {
       onChangeStepMode('kayit');
-      setRegSubStep(3);
+      setRegSubStep(2);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   };
 
   const isSubStep1Done = validateSubStep1() === null;
-  const isSubStep2Done = validateSubStep2() === null;
   const agePreview = calculateAgeFromBirthDate(profile.birthDate);
 
   return (
     <section className="max-w-2xl mx-auto px-4 sm:px-6 py-5 sm:py-8 animate-section-enter">
       {/* =================================================================== */}
-      {/* ADIM 1: 3 KISA PARÇALI KOLAY KAYIT AKIŞI (1A -> 1B -> 1C)           */}
+      {/* ADIM 1: 2 HIZLI PARÇALI KOLAY KAYIT AKIŞI (1A -> 1B)                */}
       {/* =================================================================== */}
       {stepMode === 'kayit' && (
         <div className="space-y-4">
@@ -615,25 +479,20 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
           <div className="bg-white rounded-2xl border border-zinc-200/90 p-3.5 sm:p-4 shadow-sm">
             <div className="flex items-center justify-between text-xs font-bold text-zinc-700 mb-2.5">
               <span className="text-[#0F6E45]">
-                ADIM 1 • GÜVENLİ KAYIT ({regSubStep} / 3)
+                ADIM 1 • HIZLI & GÜVENLİ KAYIT ({regSubStep} / 2)
               </span>
               <span className="text-zinc-500 font-medium">
-                {regSubStep === 1
-                  ? 'Kimlik & SMS Doğrulama'
-                  : regSubStep === 2
-                  ? 'Profil & İletişim Tercihin'
-                  : 'Canlı Kamera & KVKK'}
+                {regSubStep === 1 ? 'Kimlik & SMS Doğrulama' : 'Profilin, Tercihin & KVKK'}
               </span>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2">
               {[
                 { num: 1 as const, label: '1A. Kimlik & SMS', unlocked: true, done: isSubStep1Done },
-                { num: 2 as const, label: '1B. Profilin', unlocked: isSubStep1Done, done: isSubStep2Done },
                 {
-                  num: 3 as const,
-                  label: '1C. Kamera & Onay',
-                  unlocked: isSubStep1Done && isSubStep2Done,
+                  num: 2 as const,
+                  label: '1B. Profilin & KVKK',
+                  unlocked: isSubStep1Done,
                   done: profile.registrationCompleted,
                 },
               ].map((s) => {
@@ -648,7 +507,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                       setValidationError(null);
                       setRegSubStep(s.num);
                     }}
-                    className={`py-2 px-2.5 rounded-xl text-[11px] sm:text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+                    className={`py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
                       isActive
                         ? 'bg-zinc-900 text-white shadow-sm'
                         : s.done
@@ -679,7 +538,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     Mizan’a Hoş Geldin
                   </h1>
                   <p className="text-xs sm:text-sm text-zinc-500 mt-1">
-                    Başlamak için temel kimlik bilgilerini gir ve cep telefonunu tek kullanımlık SMS koduyla doğrula.
+                    Başlamak için temel bilgilerini gir ve cep telefonunu 6 haneli SMS koduyla doğrula.
                   </p>
                 </div>
                 <div className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[#0F6E45] text-[11px] font-bold shrink-0">
@@ -951,20 +810,20 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
 
               <button
                 type="button"
-                onClick={handleNextSubStep}
+                onClick={handleNextToSubStep2}
                 className={`w-full py-4 px-6 rounded-2xl text-sm font-bold flex items-center justify-center gap-2 transition-colors shadow-sm ${
                   isSubStep1Done
                     ? 'bg-[#0F6E45] hover:bg-[#0b5736] text-white'
                     : 'bg-zinc-900 hover:bg-zinc-800 text-white'
                 }`}
               >
-                <span>Devam Et: Profil & Tercihlerin</span>
+                <span>Devam Et: Profilin & KVKK Onayı</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
           )}
 
-          {/* KART 1B: PROFİL, ŞEHİR, İLETİŞİM KANALI & ÖZELLİKLER */}
+          {/* KART 1B: PROFİL, ŞEHİR, İLETİŞİM KANALI & KVKK ONAYI */}
           {regSubStep === 2 && (
             <div className="bg-white rounded-[28px] border border-zinc-200/90 p-5 sm:p-8 shadow-sm space-y-6 animate-section-enter">
               <div className="border-b border-zinc-100 pb-4">
@@ -972,11 +831,11 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                   Profil Bilgilerin & İletişim Tercihin
                 </h1>
                 <p className="text-xs sm:text-sm text-zinc-500 mt-1">
-                  Aday kartında görünecek temel bilgilerini ve eşleşme olduğunda tercih ettiğin iletişim kanalını seç.
+                  Aday kartında görünecek temel bilgilerini ve eşleşme olduğunda tercih ettiğin iletişim kanalını seç, ardından 9 soruya başla.
                 </p>
               </div>
 
-              {/* Cinsiyet Seçimi (Büyük, kolay butonlar) */}
+              {/* Cinsiyet Seçimi */}
               <div>
                 <label className="block text-xs font-bold text-zinc-800 mb-2">
                   Cinsiyetin
@@ -1251,161 +1110,6 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                 </div>
               </div>
 
-              {validationError && (
-                <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-900 font-medium flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 text-[#B90E0A] shrink-0" />
-                  <span>{validationError}</span>
-                </div>
-              )}
-
-              <div className="flex items-center gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setValidationError(null);
-                    setRegSubStep(1);
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  className="px-4 py-3.5 rounded-2xl border border-zinc-300 text-zinc-700 hover:bg-zinc-50 text-xs sm:text-sm font-semibold flex items-center gap-1.5"
-                >
-                  <ArrowLeft className="w-4 h-4" />
-                  <span>Geri</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleNextSubStep}
-                  className="flex-1 py-3.5 px-6 rounded-2xl bg-[#0F6E45] hover:bg-[#0b5736] text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors shadow-sm"
-                >
-                  <span>Devam Et: Canlı Kamera Doğrulaması</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* KART 1C: CANLI KAMERA (ZERO-RETENTION) & KVKK ONAYI */}
-          {regSubStep === 3 && (
-            <div className="bg-white rounded-[28px] border border-zinc-200/90 p-5 sm:p-8 shadow-sm space-y-6 animate-section-enter">
-              <div className="border-b border-zinc-100 pb-4">
-                <h1 className="text-xl sm:text-2xl font-bold text-zinc-900">
-                  Son Kontrol: Canlı Kamera & KVKK
-                </h1>
-                <p className="text-xs sm:text-sm text-zinc-500 mt-1">
-                  Sahte profilleri %100 engellemek için 2 saniyelik canlı kamera kontrolünü tamamla ve şifreli kaydını mühürle.
-                </p>
-              </div>
-
-              {/* Canlı Kamera Kutusu */}
-              <div className="p-5 rounded-2xl bg-[#FAF8F5] border border-zinc-200/90 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Camera className="w-5 h-5 text-[#0F6E45] shrink-0" />
-                    <span className="text-sm font-bold text-zinc-900">
-                      Canlı Kamera Doğrulaması
-                    </span>
-                  </div>
-
-                  {profile.cameraLivenessVerified ? (
-                    <div className="flex items-center gap-2">
-                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#E6F4EC] text-[#0F6E45] text-xs font-bold">
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>Doğrulandı</span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onUpdateProfile({
-                            ...profile,
-                            cameraLivenessVerified: false,
-                            cameraLivenessHash: undefined,
-                            registrationCompleted: false,
-                          })
-                        }
-                        className="text-[11px] text-zinc-500 hover:text-zinc-900 underline"
-                      >
-                        Yeniden Çek
-                      </button>
-                    </div>
-                  ) : isCameraOpen ? (
-                    <button
-                      type="button"
-                      onClick={stopCameraHardware}
-                      className="px-3 py-1.5 rounded-xl border border-zinc-300 bg-white text-zinc-700 text-xs font-semibold flex items-center gap-1"
-                    >
-                      <VideoOff className="w-3.5 h-3.5" />
-                      <span>Kamerayı Kapat</span>
-                    </button>
-                  ) : null}
-                </div>
-
-                <p className="text-xs text-zinc-600 leading-relaxed">
-                  <strong>Sıfır Fotoğraf Kaydı (KVKK m.6):</strong> Görüntün hiçbir sunucuya gönderilmez ve kaydedilmez. Tarayıcı RAM'inde 450ms arayla canlılık analizi yapılır, ardından piksel belleği anında sıfırlanır ve kamera kapatılır.
-                </p>
-
-                {!profile.cameraLivenessVerified && !isCameraOpen && (
-                  <button
-                    type="button"
-                    onClick={handleStartLiveCamera}
-                    className="w-full py-3.5 px-5 rounded-2xl bg-zinc-900 hover:bg-zinc-800 text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors"
-                  >
-                    <Camera className="w-4 h-4" />
-                    <span>Ön Kamerayı Aç ve Canlılığı Doğrula</span>
-                  </button>
-                )}
-
-                {profile.cameraLivenessVerified && profile.cameraLivenessHash && (
-                  <div className="text-xs font-mono text-[#0F6E45] bg-[#E6F4EC] px-3.5 py-2.5 rounded-xl border border-emerald-200 flex items-center gap-2">
-                    <ShieldCheck className="w-4 h-4 shrink-0" />
-                    <span className="truncate">
-                      Kanıt: {profile.cameraLivenessHash} • Kamera Kapalı & RAM Temizlendi
-                    </span>
-                  </div>
-                )}
-
-                {isCameraOpen && !profile.cameraLivenessVerified && (
-                  <div className="space-y-3 animate-section-enter">
-                    <div className="relative w-full max-w-xs mx-auto aspect-[4/3] rounded-2xl overflow-hidden bg-zinc-950 border-2 border-[#0F6E45]">
-                      <video
-                        ref={videoRef}
-                        autoPlay
-                        playsInline
-                        muted
-                        className="w-full h-full object-cover scale-x-[-1]"
-                      />
-                      <div className="absolute inset-5 border-2 border-dashed border-emerald-400/80 rounded-full pointer-events-none" />
-                      <div className="absolute bottom-2 inset-x-2 text-center bg-black/70 text-white text-[11px] py-1.5 px-2.5 rounded-lg">
-                        Yüzünü çerçevenin içine al ve başını hafifçe oynat
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      disabled={isScanningLiveness}
-                      onClick={handleVerifyCameraLiveness}
-                      className="w-full py-3.5 px-4 rounded-xl bg-[#0F6E45] hover:bg-[#0b5736] disabled:opacity-50 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-colors"
-                    >
-                      {isScanningLiveness ? (
-                        <>
-                          <RefreshCw className="w-4 h-4 animate-spin" />
-                          <span>Canlılık Doğrulanıyor (450ms Çift Kare)...</span>
-                        </>
-                      ) : (
-                        <>
-                          <ShieldCheck className="w-4 h-4" />
-                          <span>Canlılığı Doğrula ve Kamerayı Kapat</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                )}
-
-                {cameraError && (
-                  <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 font-medium">
-                    {cameraError}
-                  </div>
-                )}
-              </div>
-
               {/* KVKK Onay Kutusu */}
               <div className="p-4 rounded-2xl bg-zinc-50 border border-zinc-200 flex items-start gap-3">
                 <input
@@ -1425,7 +1129,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                   >
                     6698 Sayılı KVKK Açık Rıza ve Türkiye İçi Şifreli Veri Saklama Onayı:
                   </label>{' '}
-                  Kişisel bilgilerimin Türkiye sınırları içindeki sunucularda AES-256-GCM şifrelemesiyle korunmasını ve kamera kontrolünde hiçbir görüntünün saklanmamasını kabul ediyorum.{' '}
+                  Kişisel bilgilerimin Türkiye sınırları içindeki sunucularda AES-256-GCM şifrelemesiyle korunmasını ve yalnızca karşılıklı eşleşmede paylaşılmasını kabul ediyorum.{' '}
                   <button
                     type="button"
                     onClick={onRequestKvkkModal}
@@ -1448,7 +1152,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                   type="button"
                   onClick={() => {
                     setValidationError(null);
-                    setRegSubStep(2);
+                    setRegSubStep(1);
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   }}
                   className="px-4 py-3.5 rounded-2xl border border-zinc-300 text-zinc-700 hover:bg-zinc-50 text-xs sm:text-sm font-semibold flex items-center gap-1.5"
@@ -1655,7 +1359,9 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                 <div
                   key={fBlock.id}
                   className={`pt-6 border-t border-zinc-200 animate-section-enter ${
-                    isRedMode ? 'bg-red-50/40 -mx-4 sm:-mx-5 px-4 sm:px-5 py-5 rounded-2xl border border-red-100' : ''
+                    isRedMode
+                      ? 'bg-red-50/40 -mx-4 sm:-mx-5 px-4 sm:px-5 py-5 rounded-2xl border border-red-100'
+                      : ''
                   }`}
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">

@@ -44,7 +44,6 @@ function createInitialProfile(): UserSelfProfile {
     instagramHandle: '',
     contactPreferenceConfirmed: true,
     smsVerified: false,
-    cameraLivenessVerified: false,
     registrationCompleted: false,
   };
 }
