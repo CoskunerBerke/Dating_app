@@ -1,14 +1,14 @@
 /**
- * Kriptografik Kimlik Kasası (AES-256-GCM & HMAC-SHA256 Blind Indexing)
+ * Kriptografik Kimlik Kasası (AES-256-GCM & Salted SHA-256 Blind Indexing)
  * KVKK Kurumu 2018/10 Sayılı "Özel Nitelikli Kişisel Verilerin İşlenmesinde Alınması Gereken
  * Yeterli Önlemler" Kararı ve TCK m.135-138 Veri Güvenliği Uyumluluğu.
  *
  * KURAL:
  * 1. Tarayıcı localStorage, sessionStorage ve çerezlerine (cookie) ASLA kişisel veri yazılmaz.
- * 2. İsim, soyisim, telefon, e-posta, doğum tarihi ve Instagram verileri RAM içinde bile
- *    WebCrypto AES-256-GCM ile şifrelenmiş zarf (Envelope) olarak mühürlenir.
- * 3. Kimlik tablosu ile 9 soruluk özel nitelikli cevap tablosu birbirine açık ID ile değil,
- *    tek yönlü HMAC-SHA256 Blind Index ile bağlanır.
+ * 2. WebCrypto API (HTTPS Secure Context) olmadan sahte şifreleme yapılmaz (Fail-Closed).
+ * 3. İsim, soyisim, telefon, e-posta, doğum tarihi ve Instagram verileri RAM içinde bile
+ *    AES-256-GCM (256-bit extractable=false anahtar + 96-bit CSPRNG IV) ile mühürlenir.
+ * 4. Tüm oturum ve onay kimlikleri CSPRNG (crypto.getRandomValues) ile üretilir (Math.random yasaktır).
  */
 
 export interface EncryptedIdentityEnvelope {
@@ -25,6 +25,24 @@ function uint8ToBase64(bytes: Uint8Array): string {
     binary += String.fromCharCode(bytes[i]);
   }
   return typeof btoa === 'function' ? btoa(binary) : '';
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+    .toUpperCase();
+}
+
+/**
+ * CSPRNG tabanlı güvenli rastgele kimlik üretici (Math.random yerine)
+ */
+export function generateSecureId(prefix: string, byteLength = 6): string {
+  if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
+    const bytes = window.crypto.getRandomValues(new Uint8Array(byteLength));
+    return `${prefix}-${bytesToHex(bytes)}`;
+  }
+  throw new Error('Güvenli kriptografik üreteç (WebCrypto) bu ortamda kullanılamıyor.');
 }
 
 /**
@@ -45,6 +63,7 @@ export function enforceZeroBrowserStorageLeak(): void {
 /**
  * Kullanıcının kişisel kimlik bilgilerini (Ad, Soyad, Telefon, Mail, Doğum Tarihi, Memleket)
  * WebCrypto AES-256-GCM ile şifreler ve Türkiye sunucusuna gönderilecek güvenli zarfı üretir.
+ * Fail-Closed: WebCrypto yoksa sahte/açık metin üretmek yerine hata fırlatır.
  */
 export async function sealIdentityWithAes256Gcm(identityPayload: {
   firstName: string;
@@ -59,14 +78,20 @@ export async function sealIdentityWithAes256Gcm(identityPayload: {
 }): Promise<EncryptedIdentityEnvelope> {
   enforceZeroBrowserStorageLeak();
 
-  if (typeof window !== 'undefined' && window.crypto?.subtle) {
-    const encoder = new TextEncoder();
-    const rawData = encoder.encode(JSON.stringify(identityPayload));
+  if (typeof window === 'undefined' || !window.crypto?.subtle) {
+    throw new Error(
+      'Güvenli şifreleme motoru (HTTPS / WebCrypto API) erişilemiyor. Lütfen güvenli HTTPS bağlantısı kullanın.'
+    );
+  }
 
-    // Oturum başına CSPRNG 256-bit AES-GCM anahtarı ve 96-bit IV üret
+  const encoder = new TextEncoder();
+  const rawData = encoder.encode(JSON.stringify(identityPayload));
+
+  try {
+    // Oturum başına CSPRNG 256-bit AES-GCM anahtarı (extractable: false — dışarı çıkarılamaz!)
     const key = await window.crypto.subtle.generateKey(
       { name: 'AES-GCM', length: 256 },
-      false, // extractable = false (anahtar dışarı çıkarılamaz!)
+      false,
       ['encrypt']
     );
 
@@ -77,18 +102,16 @@ export async function sealIdentityWithAes256Gcm(identityPayload: {
       rawData
     );
 
-    // Kimlik ile anket yanıtlarını ayırmak için tek yönlü SHA-256 Blind Token üret
+    // Oturuma özel 128-bit CSPRNG tuz ile tek yönlü SHA-256 Blind Token üret
+    const sessionSalt = bytesToHex(window.crypto.getRandomValues(new Uint8Array(16)));
     const blindSeed = encoder.encode(
-      `${identityPayload.phoneNumber}|${identityPayload.birthDate}|TR-MIZAN-PEPPER-2026`
+      `${identityPayload.phoneNumber}|${identityPayload.birthDate}|${sessionSalt}`
     );
     const hashBuffer = await window.crypto.subtle.digest('SHA-256', blindSeed);
-    const blindUserToken =
-      'BLIND-TR-' +
-      Array.from(new Uint8Array(hashBuffer))
-        .map((b) => b.toString(16).padStart(2, '0'))
-        .join('')
-        .slice(0, 24)
-        .toUpperCase();
+    const blindUserToken = `BLIND-TR-${bytesToHex(new Uint8Array(hashBuffer)).slice(0, 24)}`;
+
+    // Geçici açık bayt dizilerini bellekte sıfırla
+    blindSeed.fill(0);
 
     return {
       algorithm: 'AES-256-GCM',
@@ -97,13 +120,8 @@ export async function sealIdentityWithAes256Gcm(identityPayload: {
       blindUserToken,
       sealedAt: new Date().toISOString(),
     };
+  } finally {
+    // Şifrelenmemiş ham kimlik tamponunu RAM'den sıfırla
+    rawData.fill(0);
   }
-
-  return {
-    algorithm: 'AES-256-GCM',
-    ivBase64: 'TR_GCM_IV_96',
-    ciphertextBase64: 'TR_ENCRYPTED_PAYLOAD',
-    blindUserToken: 'BLIND-TR-FALLBACK',
-    sealedAt: new Date().toISOString(),
-  };
 }

@@ -1,13 +1,15 @@
 import React from 'react';
-import { ShieldCheck, FileWarning, Lock, CheckCircle2 } from 'lucide-react';
+import { Lock, CheckCircle2, Shield, RotateCcw } from 'lucide-react';
 
 interface NavbarProps {
-  activeSection: 'kayit' | 'sorular' | 'sabika' | 'eslesmeler' | 'kvkk';
-  onNavigate: (section: 'kayit' | 'sorular' | 'sabika' | 'eslesmeler' | 'kvkk') => void;
+  activeSection: 'kayit' | 'sorular' | 'sabika' | 'eslesmeler';
+  onNavigate: (section: 'kayit' | 'sorular' | 'sabika' | 'eslesmeler') => void;
+  onOpenKvkkModal: () => void;
+  onResetSession: () => void;
+  hasAnySessionData: boolean;
   registrationCompleted: boolean;
   questionnaireCompleted: boolean;
   criminalStepCompleted: boolean;
-  criminalUploaded: boolean;
   completedQuestionsCount: number;
   totalQuestionsCount: number;
 }
@@ -15,40 +17,47 @@ interface NavbarProps {
 export const Navbar: React.FC<NavbarProps> = ({
   activeSection,
   onNavigate,
+  onOpenKvkkModal,
+  onResetSession,
+  hasAnySessionData,
   registrationCompleted,
   questionnaireCompleted,
   criminalStepCompleted,
-  criminalUploaded,
   completedQuestionsCount,
   totalQuestionsCount,
 }) => {
   const navItems: {
     id: 'kayit' | 'sorular' | 'sabika' | 'eslesmeler';
+    stepNum: string;
     label: string;
     unlocked: boolean;
     completed: boolean;
   }[] = [
     {
       id: 'kayit',
-      label: '1. Uygulamaya Kayıt Ol',
+      stepNum: '1',
+      label: 'Kayıt Ol',
       unlocked: true,
       completed: registrationCompleted,
     },
     {
       id: 'sorular',
-      label: `2. 9 Soru (${completedQuestionsCount}/${totalQuestionsCount})`,
+      stepNum: '2',
+      label: `9 Soru (${completedQuestionsCount}/${totalQuestionsCount})`,
       unlocked: registrationCompleted,
       completed: questionnaireCompleted,
     },
     {
       id: 'sabika',
-      label: '3. Adli Sicil Yükle',
+      stepNum: '3',
+      label: 'Adli Sicil',
       unlocked: registrationCompleted && questionnaireCompleted,
       completed: criminalStepCompleted,
     },
     {
       id: 'eslesmeler',
-      label: '4. Eşleşmeler',
+      stepNum: '4',
+      label: 'Eşleşmeler',
       unlocked:
         registrationCompleted && questionnaireCompleted && criminalStepCompleted,
       completed: false,
@@ -57,28 +66,31 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   return (
     <header className="sticky top-0 z-40 w-full bg-[#FAF8F5]/95 backdrop-blur-md border-b border-zinc-200/80">
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
         {/* Sol: Logo */}
         <button
           type="button"
           onClick={() => onNavigate('kayit')}
-          className="flex items-center gap-2.5 shrink-0"
+          className="flex items-center gap-2.5 shrink-0 group"
         >
-          <div className="w-9 h-9 rounded-xl bg-[#0F6E45] text-white flex items-center justify-center font-serif text-base font-bold">
+          <div className="w-9 h-9 rounded-xl bg-[#0F6E45] text-white flex items-center justify-center font-serif text-base font-bold shadow-sm transition-transform group-hover:scale-[1.03]">
             M
           </div>
           <div className="text-left">
             <span className="font-serif text-lg font-bold tracking-tight text-zinc-900 block leading-none">
               Mizan
             </span>
-            <span className="text-[10px] font-semibold text-zinc-500 block mt-0.5">
-              Güvenli Tanışma Uygulaması
+            <span className="text-[10px] font-medium text-zinc-500 block mt-0.5 whitespace-nowrap">
+              Güvenli Tanışma
             </span>
           </div>
         </button>
 
         {/* Orta: Masaüstü Sıralı Adım Sekmeleri (Önceki adım bitmeden tıklanamaz) */}
-        <nav className="hidden md:flex items-center gap-1.5 bg-zinc-200/70 p-1 rounded-2xl">
+        <nav
+          aria-label="Uygulama adımları"
+          className="hidden md:flex items-center gap-1 bg-zinc-200/65 p-1 rounded-2xl"
+        >
           {navItems.map((item) => {
             const isActive = activeSection === item.id;
             const isDisabled = !item.unlocked;
@@ -88,16 +100,14 @@ export const Navbar: React.FC<NavbarProps> = ({
                 type="button"
                 disabled={isDisabled}
                 onClick={() => {
-                  if (!isDisabled) {
-                    onNavigate(item.id);
-                  }
+                  if (!isDisabled) onNavigate(item.id);
                 }}
                 title={
                   isDisabled
                     ? 'Bu adıma geçebilmek için önce bir önceki adımı tamamlamalısın.'
-                    : item.label
+                    : `${item.stepNum}. ${item.label}`
                 }
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap flex items-center gap-1.5 ${
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap flex items-center gap-1.5 shrink-0 ${
                   isActive
                     ? 'bg-white text-zinc-900 shadow-sm'
                     : isDisabled
@@ -109,34 +119,49 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <Lock className="w-3 h-3 text-zinc-400 shrink-0" />
                 ) : item.completed ? (
                   <CheckCircle2 className="w-3.5 h-3.5 text-[#0F6E45] shrink-0" />
-                ) : null}
+                ) : (
+                  <span
+                    className={`w-4 h-4 rounded-full text-[10px] font-bold flex items-center justify-center shrink-0 ${
+                      isActive
+                        ? 'bg-[#0F6E45] text-white'
+                        : 'bg-zinc-300/80 text-zinc-700'
+                    }`}
+                  >
+                    {item.stepNum}
+                  </span>
+                )}
                 <span>{item.label}</span>
               </button>
             );
           })}
         </nav>
 
-        {/* Sağ: Adli Sicil & Güvenlik Durumu */}
+        {/* Sağ: KVKK Modal & Güvenli Oturum Sıfırlama */}
         <div className="flex items-center gap-2 shrink-0">
-          {criminalUploaded ? (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#E6F4EC] text-[#0F6E45] text-xs font-semibold whitespace-nowrap">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              <span>Adli Sicil: Yüklendi</span>
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold whitespace-nowrap">
-              <FileWarning className="w-3.5 h-3.5" />
-              <span>Adli Sicil: Yüklenmedi</span>
-            </span>
+          <button
+            type="button"
+            onClick={onOpenKvkkModal}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-zinc-200 bg-white hover:border-zinc-400 text-zinc-700 text-xs font-semibold whitespace-nowrap transition-colors shrink-0"
+          >
+            <Shield className="w-3.5 h-3.5 text-[#0F6E45]" />
+            <span className="hidden sm:inline">KVKK & TR Kasa</span>
+            <span className="sm:hidden">KVKK</span>
+          </button>
+
+          {hasAnySessionData && (
+            <button
+              type="button"
+              onClick={onResetSession}
+              title="Tüm oturum verilerini tarayıcı belleğinden sil ve sıfırla"
+              className="p-2 rounded-xl border border-zinc-200 bg-white hover:bg-red-50 hover:border-red-200 hover:text-[#B90E0A] text-zinc-500 transition-colors shrink-0"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+            </button>
           )}
-          <span className="hidden lg:inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-zinc-100 text-zinc-700 text-[11px] font-semibold whitespace-nowrap">
-            <Lock className="w-3 h-3 text-[#0F6E45]" />
-            <span>TR Sunucu</span>
-          </span>
         </div>
       </div>
 
-      {/* Mobil Sıralı Adım Çubuğu (Önceki adım bitmeden tıklanamaz) */}
+      {/* Mobil Sıralı Adım Çubuğu */}
       <div className="flex md:hidden border-t border-zinc-200/80 bg-white px-2 py-1.5 overflow-x-auto gap-1">
         {navItems.map((item) => {
           const isActive = activeSection === item.id;
@@ -147,20 +172,24 @@ export const Navbar: React.FC<NavbarProps> = ({
               type="button"
               disabled={isDisabled}
               onClick={() => {
-                if (!isDisabled) {
-                  onNavigate(item.id);
-                }
+                if (!isDisabled) onNavigate(item.id);
               }}
-              className={`flex-1 py-2 px-2.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors flex items-center justify-center gap-1 ${
+              className={`flex-1 py-2 px-2.5 rounded-xl text-[11px] font-semibold whitespace-nowrap transition-colors flex items-center justify-center gap-1 shrink-0 ${
                 isActive
                   ? 'bg-zinc-900 text-white'
                   : isDisabled
                   ? 'text-zinc-400 opacity-50 cursor-not-allowed select-none bg-zinc-50'
-                  : 'text-zinc-700'
+                  : 'text-zinc-700 bg-zinc-50'
               }`}
             >
-              {isDisabled && <Lock className="w-3 h-3 shrink-0" />}
-              <span>{item.label}</span>
+              {isDisabled ? (
+                <Lock className="w-3 h-3 shrink-0" />
+              ) : item.completed ? (
+                <CheckCircle2 className="w-3 h-3 text-[#0F6E45] shrink-0" />
+              ) : null}
+              <span>
+                {item.stepNum}. {item.label}
+              </span>
             </button>
           );
         })}

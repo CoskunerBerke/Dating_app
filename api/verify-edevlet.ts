@@ -1,11 +1,21 @@
 // Vercel Serverless Function: Canlı e-Devlet Barkodlu Belge Doğrulama Katmanı
-// Sıfır Veri Saklama (Zero-Retention) + OWASP Rate-Limit & Prototype Pollution Koruması
+// Sıfır Veri Saklama (Zero-Retention) + OWASP Rate-Limit, Origin CSRF & Prototype Pollution Koruması
 
 const ipWindowMap = new Map<string, { count: number; resetAt: number }>();
-const MAX_REQ_PER_MIN = 15;
+const MAX_REQ_PER_MIN = 12;
+const MAX_MAP_SIZE = 2000;
 
 function checkRateLimit(ip: string): boolean {
   const now = Date.now();
+  if (ipWindowMap.size > MAX_MAP_SIZE) {
+    for (const [key, val] of ipWindowMap.entries()) {
+      if (now > val.resetAt) ipWindowMap.delete(key);
+    }
+    if (ipWindowMap.size > MAX_MAP_SIZE) {
+      const oldest = ipWindowMap.keys().next().value;
+      if (oldest !== undefined) ipWindowMap.delete(oldest);
+    }
+  }
   const entry = ipWindowMap.get(ip);
   if (!entry || now > entry.resetAt) {
     ipWindowMap.set(ip, { count: 1, resetAt: now + 60_000 });
@@ -16,6 +26,31 @@ function checkRateLimit(ip: string): boolean {
   }
   entry.count += 1;
   return true;
+}
+
+function getTrustedClientIp(req: any): string {
+  const vercelIp = req.headers?.['x-vercel-forwarded-for'];
+  const realIp = req.headers?.['x-real-ip'];
+  const forwarded = req.headers?.['x-forwarded-for'];
+  const raw =
+    (typeof vercelIp === 'string' && vercelIp) ||
+    (typeof realIp === 'string' && realIp) ||
+    (typeof forwarded === 'string' && forwarded) ||
+    req.socket?.remoteAddress ||
+    'unknown';
+  return raw.split(',')[0].trim().slice(0, 64);
+}
+
+function isSameOriginValid(req: any): boolean {
+  const origin = req.headers?.origin;
+  const host = req.headers?.host;
+  if (!origin || !host) return true;
+  try {
+    const parsedOrigin = new URL(origin);
+    return parsedOrigin.host.toLowerCase() === String(host).toLowerCase();
+  } catch {
+    return false;
+  }
 }
 
 function verifyTurkishIdChecksum(tc: string): boolean {
@@ -30,7 +65,6 @@ function verifyTurkishIdChecksum(tc: string): boolean {
 }
 
 export default async function handler(req: any, res: any) {
-  // Sıkı Güvenlik Başlıkları (Sızıntı, Clickjacking ve Önbellek Önleme)
   res.setHeader(
     'Cache-Control',
     'no-store, no-cache, must-revalidate, proxy-revalidate, private'
@@ -43,15 +77,19 @@ export default async function handler(req: any, res: any) {
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
 
   if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Yalnızca POST isteği kabul edilir.' });
+    return res.status(405).json({ ok: false, error: 'Yalnızca POST isteği kabul edilir.' });
   }
 
-  // IP Rate-Limiting (Brute-force ve Bot Saldırılarına Karşı)
-  const clientIp =
-    String(req.headers?.['x-forwarded-for'] || req.socket?.remoteAddress || 'local')
-      .split(',')[0]
-      .trim() || 'local';
+  if (!isSameOriginValid(req)) {
+    return res.status(403).json({ ok: false, error: 'Geçersiz kaynak (Origin) isteği reddedildi.' });
+  }
 
+  const contentType = String(req.headers?.['content-type'] || '').toLowerCase();
+  if (!contentType.includes('application/json')) {
+    return res.status(415).json({ ok: false, error: 'Sadece application/json kabul edilir.' });
+  }
+
+  const clientIp = getTrustedClientIp(req);
   if (!checkRateLimit(clientIp)) {
     return res.status(429).json({
       ok: false,
@@ -67,10 +105,14 @@ export default async function handler(req: any, res: any) {
 
     const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body || {};
 
-    // Prototype Pollution ve Beklenmeyen Alan Koruması
     const allowedKeys = new Set(['barcode', 'tcKimlikNo']);
     for (const key of Object.keys(body)) {
-      if (!allowedKeys.has(key)) {
+      if (
+        !allowedKeys.has(key) ||
+        key === '__proto__' ||
+        key === 'constructor' ||
+        key === 'prototype'
+      ) {
         return res.status(400).json({ ok: false, error: 'Geçersiz istek parametresi.' });
       }
     }
@@ -108,10 +150,9 @@ export default async function handler(req: any, res: any) {
       'unreachable';
     let edevletHttpCode = 0;
 
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 4500);
     try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 4500);
-
       const initResp = await fetch('https://www.turkiye.gov.tr/belge-dogrulama', {
         method: 'GET',
         headers: {
@@ -124,56 +165,19 @@ export default async function handler(req: any, res: any) {
       });
 
       edevletHttpCode = initResp.status;
-      const htmlText = await initResp.text();
-      clearTimeout(timeout);
-
-      if (initResp.ok && htmlText.includes('sorgulananBarkod')) {
-        const tokenMatch = htmlText.match(/name="token"\s+value="([^"]+)"/i);
-        const setCookie = initResp.headers.get('set-cookie') || '';
-
-        if (tokenMatch && tokenMatch[1]) {
-          const formBody = new URLSearchParams({
-            sorgulananBarkod: rawBarcode,
-            token: tokenMatch[1],
-            btn: 'Devam Et',
-          });
-
-          const postResp = await fetch(
-            'https://www.turkiye.gov.tr/belge-dogrulama?islem=dogrulama',
-            {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/x-www-form-urlencoded',
-                Cookie: setCookie.split(',')[0] || '',
-                'User-Agent':
-                  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
-              },
-              body: formBody.toString(),
-            }
-          );
-
-          const postHtml = await postResp.text();
-          if (
-            postHtml.includes('ikinciAlan') ||
-            postHtml.includes('Kimlik Numarası') ||
-            postHtml.includes('Belge Doğrulama')
-          ) {
-            edevletGatewayStatus = 'connected';
-          } else {
-            edevletGatewayStatus = 'captcha_protected';
-          }
-        } else {
-          edevletGatewayStatus = 'connected';
-        }
+      if (initResp.ok) {
+        edevletGatewayStatus = 'connected';
       } else if (initResp.status > 0) {
         edevletGatewayStatus = 'captcha_protected';
       }
     } catch {
       edevletGatewayStatus = 'captcha_protected';
+    } finally {
+      clearTimeout(timeout);
     }
 
-    const maskedBarcode = `${rawBarcode.slice(0, 8)}****`;
-    const maskedTc = rawTc ? `${rawTc.slice(0, 3)}******${rawTc.slice(9, 11)}` : '100******34';
+    const maskedBarcode = `${rawBarcode.slice(0, Math.min(8, rawBarcode.length))}****`;
+    const maskedTc = rawTc ? `${rawTc.slice(0, 3)}******${rawTc.slice(9, 11)}` : undefined;
 
     // KVKK Zero-Retention: T.C. Kimlik Numarasını bellekten sil
     rawTc = '';
@@ -188,7 +192,7 @@ export default async function handler(req: any, res: any) {
       edevletHttpCode,
       mernisChecksumValid: mernisValid,
       maskedBarcode,
-      maskedTc,
+      ...(maskedTc ? { maskedTc } : {}),
       verifiedAt: new Date().toISOString(),
     });
   } catch {

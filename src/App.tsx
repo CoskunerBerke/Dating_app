@@ -18,20 +18,9 @@ import { CANDIDATE_POOL } from './data/candidatesPool';
 import { analyzeCompatibility } from './services/matchingEngine';
 import { enforceZeroBrowserStorageLeak } from './utils/cryptoVault';
 
-export function App() {
-  // Uygulama doğrudan "1. Uygulamaya Kayıt Ol" adımında başlar; önceki adım bitmeden sonrakine geçilemez
-  const [activeSection, setActiveSection] = useState<
-    'kayit' | 'sorular' | 'sabika' | 'eslesmeler' | 'kvkk'
-  >('kayit');
-
-  const [criminalStepCompleted, setCriminalStepCompleted] = useState(false);
-
-  useEffect(() => {
-    enforceZeroBrowserStorageLeak();
-  }, []);
-
-  const [profile, setProfile] = useState<UserSelfProfile>({
-    aliasCode: 'ADAY #TR-8941',
+function createInitialProfile(): UserSelfProfile {
+  return {
+    aliasCode: 'ADAY #TR',
     firstName: '',
     lastName: '',
     phoneNumber: '',
@@ -48,20 +37,8 @@ export function App() {
     personaTitle: 'Özgür Yolcu',
     relationshipDynamic: 'Uzun Vadeli & Ciddi İlişki',
     bio: '',
-    characterTraits: [
-      'Açık sözlü',
-      'Sabırlı',
-      'Titiz ve bakımlı',
-      'Düzenli',
-      'Sakin mizaçlı',
-      'Anlayışlı',
-    ],
-    interests: [
-      'Film / dizi',
-      'Seyahat',
-      'Tarih / müze gezmek',
-      'Arkadaşlarla sohbet',
-    ],
+    characterTraits: [],
+    interests: [],
     preferredContactPlatform: 'whatsapp',
     whatsappNumber: '',
     instagramHandle: '',
@@ -69,21 +46,11 @@ export function App() {
     smsVerified: false,
     cameraLivenessVerified: false,
     registrationCompleted: false,
-  });
+  };
+}
 
-  // Kullanıcı 9 soruyu sırayla tek tek cevaplar
-  const [answers, setAnswers] = useState<Record<string, UserAnswer>>({});
-
-  const [kvkkConsent, setKvkkConsent] = useState<KvkkConsentRecord>({
-    generalIlluminationAccepted: true,
-    specialCategoryExplicitConsent: false,
-    zeroRetentionPdfAccepted: true,
-    trServerTransferAccepted: true,
-    consentTimestamp: '07.11.2026 13:10',
-    consentId: 'KVKK-TR-2026-849102',
-  });
-
-  const [criminalAnalysis, setCriminalAnalysis] = useState<CriminalRecordAnalysis>({
+function createInitialCriminalState(): CriminalRecordAnalysis {
+  return {
     status: 'not_uploaded',
     uploaded: false,
     adliSicilKaydiYoktur: false,
@@ -95,7 +62,36 @@ export function App() {
       'Henüz e-Devlet Adli Sicil PDF belgesi yüklenmedi. Yüklemediğiniz sürece eşleştiğiniz adaylarda "Adli Sicil Belgesi: Yüklenmedi" yazar.',
     profileAutoStamp: 'Adli Sicil Belgesi: Yüklenmedi',
     detectedClauses: [],
-  });
+  };
+}
+
+function createInitialKvkkState(): KvkkConsentRecord {
+  return {
+    generalIlluminationAccepted: false,
+    specialCategoryExplicitConsent: false,
+    zeroRetentionPdfAccepted: false,
+    trServerTransferAccepted: false,
+  };
+}
+
+export function App() {
+  const [activeSection, setActiveSection] = useState<
+    'kayit' | 'sorular' | 'sabika' | 'eslesmeler'
+  >('kayit');
+  const [isKvkkModalOpen, setIsKvkkModalOpen] = useState(false);
+  const [criminalStepCompleted, setCriminalStepCompleted] = useState(false);
+
+  const [profile, setProfile] = useState<UserSelfProfile>(createInitialProfile);
+  const [answers, setAnswers] = useState<Record<string, UserAnswer>>({});
+  const [kvkkConsent, setKvkkConsent] =
+    useState<KvkkConsentRecord>(createInitialKvkkState);
+  const [criminalAnalysis, setCriminalAnalysis] = useState<CriminalRecordAnalysis>(
+    createInitialCriminalState
+  );
+
+  useEffect(() => {
+    enforceZeroBrowserStorageLeak();
+  }, []);
 
   const completedQuestionsCount = useMemo(
     () =>
@@ -107,12 +103,29 @@ export function App() {
     profile.registrationCompleted &&
     completedQuestionsCount === QUESTIONS.length;
 
+  const hasAnySessionData =
+    Boolean(profile.firstName) ||
+    Boolean(profile.phoneNumber) ||
+    Boolean(profile.email) ||
+    Object.keys(answers).length > 0;
+
+  const handleResetSession = () => {
+    enforceZeroBrowserStorageLeak();
+    setProfile(createInitialProfile());
+    setAnswers({});
+    setKvkkConsent(createInitialKvkkState());
+    setCriminalAnalysis(createInitialCriminalState());
+    setCriminalStepCompleted(false);
+    setActiveSection('kayit');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   // Sıralı Adım Kilidi: Bir önceki adım tamamlanmadan sonraki adıma geçilemez
   const handleSafeNavigate = (
-    target: 'kayit' | 'sorular' | 'sabika' | 'eslesmeler' | 'kvkk'
+    target: 'kayit' | 'sorular' | 'sabika' | 'eslesmeler'
   ) => {
-    if (target === 'kvkk' || target === 'kayit') {
-      setActiveSection(target);
+    if (target === 'kayit') {
+      setActiveSection('kayit');
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
@@ -148,224 +161,6 @@ export function App() {
     }));
   };
 
-  const handleApplyPresetPersona = (
-    persona: 'muhafazakar' | 'sentez' | 'ataturkcu_sekuler'
-  ) => {
-    if (!profile.registrationCompleted) return;
-
-    if (persona === 'muhafazakar') {
-      setAnswers({
-        q_inanc: {
-          questionId: 'q_inanc',
-          selectedOptionId: 'inanc_islam_pratik',
-          followUpSingleAnswers: {
-            f_mezhep_secimi: 'mezhep_hanefi',
-            f_kendi_cemaati: 'cem_bagimsiz',
-          },
-          followUpCustomTexts: {},
-          excludedRedIds: [],
-        },
-        q_cemaat_mezhep_ret: {
-          questionId: 'q_cemaat_mezhep_ret',
-          selectedOptionId: 'cemaat_bireysel_saygi',
-          followUpSingleAnswers: {},
-          followUpCustomTexts: {},
-          excludedRedIds: ['cem_furkan', 'inanc_ateist'],
-        },
-        q_siyasi_gorus: {
-          questionId: 'q_siyasi_gorus',
-          selectedOptionId: 'siy_muhafazakar',
-          followUpSingleAnswers: {},
-          followUpCustomTexts: {},
-          excludedRedIds: ['siy_sosyalist', 'siy_kurt_hareketi'],
-        },
-        q_meslek: {
-          questionId: 'q_meslek',
-          selectedOptionId: 'mes_ticaret',
-          followUpSingleAnswers: { f_maddi_yaklasim: 'mad_centilmen' },
-          followUpCustomTexts: {},
-          excludedRedIds: [],
-        },
-        q_takim: {
-          questionId: 'q_takim',
-          selectedOptionId: 'tak_fb',
-          followUpSingleAnswers: { f_fanatiklik: 'fan_derbi' },
-          followUpCustomTexts: {},
-          excludedRedIds: [],
-        },
-        q_spor: {
-          questionId: 'q_spor',
-          selectedOptionId: 'sp_fitness',
-          followUpSingleAnswers: { f_haftasonu: 'hs_sakin' },
-          followUpCustomTexts: {},
-          excludedRedIds: [],
-        },
-        q_alkol_sosyal: {
-          questionId: 'q_alkol_sosyal',
-          selectedOptionId: 'alk_kesin_yok',
-          followUpSingleAnswers: {},
-          followUpCustomTexts: {},
-          excludedRedIds: ['alk_sosyal', 'alk_gece_hayati'],
-        },
-        q_giyim: {
-          questionId: 'q_giyim',
-          selectedOptionId: 'giy_tesettur',
-          followUpSingleAnswers: { f_karsi_giyim_beklentisi: 'kb_tesettur_sart' },
-          followUpCustomTexts: {},
-          excludedRedIds: [],
-        },
-        q_kiskanclik_sinirlar: {
-          questionId: 'q_kiskanclik_sinirlar',
-          selectedOptionId: 'sin_kati',
-          followUpSingleAnswers: {},
-          followUpCustomTexts: {},
-          excludedRedIds: ['dav_eski_sevgili', 'dav_karsi_cins_kanka'],
-        },
-      });
-      return;
-    }
-
-    if (persona === 'sentez') {
-      setAnswers({
-        q_inanc: {
-          questionId: 'q_inanc',
-          selectedOptionId: 'inanc_islam_geleneksel',
-          followUpSingleAnswers: {
-            f_mezhep_secimi: 'mezhep_hanefi',
-            f_kendi_cemaati: 'cem_bagimsiz',
-          },
-          followUpCustomTexts: {},
-          excludedRedIds: [],
-        },
-        q_cemaat_mezhep_ret: {
-          questionId: 'q_cemaat_mezhep_ret',
-          selectedOptionId: 'cemaat_tamamen_karsi',
-          followUpSingleAnswers: {},
-          followUpCustomTexts: {},
-          excludedRedIds: ['cem_ismailaga', 'cem_menzil', 'cem_suleymancilar', 'cem_hepsi'],
-        },
-        q_siyasi_gorus: {
-          questionId: 'q_siyasi_gorus',
-          selectedOptionId: 'siy_ataturkcu',
-          followUpSingleAnswers: {},
-          followUpCustomTexts: {},
-          excludedRedIds: ['siy_islamci', 'siy_kurt_hareketi'],
-        },
-        q_meslek: {
-          questionId: 'q_meslek',
-          selectedOptionId: 'mes_yazilim',
-          followUpSingleAnswers: { f_maddi_yaklasim: 'mad_ortak' },
-          followUpCustomTexts: {},
-          excludedRedIds: [],
-        },
-        q_takim: {
-          questionId: 'q_takim',
-          selectedOptionId: 'tak_gs',
-          followUpSingleAnswers: { f_fanatiklik: 'fan_derbi' },
-          followUpCustomTexts: {},
-          excludedRedIds: [],
-        },
-        q_spor: {
-          questionId: 'q_spor',
-          selectedOptionId: 'sp_fitness',
-          followUpSingleAnswers: { f_haftasonu: 'hs_kafe' },
-          followUpCustomTexts: {},
-          excludedRedIds: [],
-        },
-        q_alkol_sosyal: {
-          questionId: 'q_alkol_sosyal',
-          selectedOptionId: 'alk_icmem_esnek',
-          followUpSingleAnswers: {},
-          followUpCustomTexts: {},
-          excludedRedIds: ['alk_gece_hayati'],
-        },
-        q_giyim: {
-          questionId: 'q_giyim',
-          selectedOptionId: 'giy_klasik_sik',
-          followUpSingleAnswers: { f_karsi_giyim_beklentisi: 'kb_olculu_olmali' },
-          followUpCustomTexts: {},
-          excludedRedIds: [],
-        },
-        q_kiskanclik_sinirlar: {
-          questionId: 'q_kiskanclik_sinirlar',
-          selectedOptionId: 'sin_dengeli',
-          followUpSingleAnswers: {},
-          followUpCustomTexts: {},
-          excludedRedIds: ['dav_eski_sevgili'],
-        },
-      });
-      return;
-    }
-
-    if (persona === 'ataturkcu_sekuler') {
-      setAnswers({
-        q_inanc: {
-          questionId: 'q_inanc',
-          selectedOptionId: 'inanc_deist',
-          followUpSingleAnswers: { f_sekuler_beklenti: 'sek_muhafazakar_olmasin' },
-          followUpCustomTexts: {},
-          excludedRedIds: [],
-        },
-        q_cemaat_mezhep_ret: {
-          questionId: 'q_cemaat_mezhep_ret',
-          selectedOptionId: 'cemaat_tamamen_karsi',
-          followUpSingleAnswers: {},
-          followUpCustomTexts: {},
-          excludedRedIds: ['cem_hepsi'],
-        },
-        q_siyasi_gorus: {
-          questionId: 'q_siyasi_gorus',
-          selectedOptionId: 'siy_ataturkcu',
-          followUpSingleAnswers: {},
-          followUpCustomTexts: {},
-          excludedRedIds: ['siy_muhafazakar', 'siy_islamci'],
-        },
-        q_meslek: {
-          questionId: 'q_meslek',
-          selectedOptionId: 'mes_muhendis',
-          followUpSingleAnswers: { f_maddi_yaklasim: 'mad_ortak' },
-          followUpCustomTexts: {},
-          excludedRedIds: [],
-        },
-        q_takim: {
-          questionId: 'q_takim',
-          selectedOptionId: 'tak_bjk',
-          followUpSingleAnswers: { f_fanatiklik: 'fan_koyu' },
-          followUpCustomTexts: {},
-          excludedRedIds: [],
-        },
-        q_spor: {
-          questionId: 'q_spor',
-          selectedOptionId: 'sp_tenis',
-          followUpSingleAnswers: { f_haftasonu: 'hs_etkinlik' },
-          followUpCustomTexts: {},
-          excludedRedIds: [],
-        },
-        q_alkol_sosyal: {
-          questionId: 'q_alkol_sosyal',
-          selectedOptionId: 'alk_sosyal',
-          followUpSingleAnswers: {},
-          followUpCustomTexts: {},
-          excludedRedIds: ['alk_kesin_yok'],
-        },
-        q_giyim: {
-          questionId: 'q_giyim',
-          selectedOptionId: 'giy_modern_ozgur',
-          followUpSingleAnswers: { f_karsi_giyim_beklentisi: 'kb_karismam' },
-          followUpCustomTexts: {},
-          excludedRedIds: [],
-        },
-        q_kiskanclik_sinirlar: {
-          questionId: 'q_kiskanclik_sinirlar',
-          selectedOptionId: 'sin_ozgur',
-          followUpSingleAnswers: {},
-          followUpCustomTexts: {},
-          excludedRedIds: ['dav_asiri_kiskanc'],
-        },
-      });
-    }
-  };
-
   const calculatedMatches = useMemo(() => {
     const targetCandidates = CANDIDATE_POOL.filter(
       (c) => c.gender === profile.lookingFor
@@ -375,15 +170,22 @@ export function App() {
       .sort((a, b) => b.overallScore - a.overallScore);
   }, [answers, profile]);
 
+  const compatibleCandidatesCount = useMemo(
+    () => calculatedMatches.filter((m) => !m.isBlockedByRedFilter).length,
+    [calculatedMatches]
+  );
+
   return (
     <div className="min-h-screen flex flex-col bg-[#FAF8F5] text-zinc-900 overflow-x-hidden">
       <Navbar
         activeSection={activeSection}
         onNavigate={handleSafeNavigate}
+        onOpenKvkkModal={() => setIsKvkkModalOpen(true)}
+        onResetSession={handleResetSession}
+        hasAnySessionData={hasAnySessionData}
         registrationCompleted={profile.registrationCompleted}
         questionnaireCompleted={questionnaireCompleted}
         criminalStepCompleted={criminalStepCompleted}
-        criminalUploaded={criminalAnalysis.uploaded}
         completedQuestionsCount={completedQuestionsCount}
         totalQuestionsCount={QUESTIONS.length}
       />
@@ -404,15 +206,19 @@ export function App() {
             onUpdateProfile={setProfile}
             answers={answers}
             onUpdateAnswer={handleUpdateAnswer}
-            onApplyPresetPersona={handleApplyPresetPersona}
+            compatibleCandidatesCount={compatibleCandidatesCount}
+            totalPoolCount={calculatedMatches.length}
             kvkkApproved={kvkkConsent.specialCategoryExplicitConsent}
             onToggleKvkkApproved={(approved) =>
               setKvkkConsent((prev) => ({
                 ...prev,
+                generalIlluminationAccepted: approved,
                 specialCategoryExplicitConsent: approved,
+                zeroRetentionPdfAccepted: approved,
+                trServerTransferAccepted: approved,
               }))
             }
-            onRequestKvkkModal={() => setActiveSection('kvkk')}
+            onRequestKvkkModal={() => setIsKvkkModalOpen(true)}
             onFinishQuestionnaire={() => {
               if (!profile.registrationCompleted || !questionnaireCompleted) return;
               setActiveSection('sabika');
@@ -452,27 +258,36 @@ export function App() {
               onGoToQuestionnaire={() => setActiveSection('sorular')}
             />
           )}
-
-        {activeSection === 'kvkk' && (
-          <KvkkConsentSection
-            consent={kvkkConsent}
-            onSaveConsent={setKvkkConsent}
-            onContinueToQuestionnaire={() => setActiveSection('kayit')}
-          />
-        )}
       </main>
 
+      {/* KVKK Modal (Kullanıcının bulunduğu formu ve ilerlemesini bozmadan açılır) */}
+      {isKvkkModalOpen && (
+        <KvkkConsentSection
+          consent={kvkkConsent}
+          onSaveConsent={setKvkkConsent}
+          onClose={() => setIsKvkkModalOpen(false)}
+          isModal
+        />
+      )}
+
       {/* Alt Bilgi */}
-      <footer className="border-t border-zinc-300 bg-white py-6 mt-12">
+      <footer className="border-t border-zinc-200/90 bg-white py-6 mt-12">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-zinc-500">
-          <div>
-            <span className="font-serif font-bold text-zinc-900 mr-2">MİZAN</span>
-            <span>
-              Uyum & Güven Doğrulamalı Tanışma Uygulaması • 6698 Sayılı KVKK Uyumlu
-            </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-serif font-bold text-zinc-900">MİZAN</span>
+            <span>•</span>
+            <span>Güven & Uyum Doğrulamalı Tanışma Uygulaması</span>
+            <span>•</span>
+            <button
+              type="button"
+              onClick={() => setIsKvkkModalOpen(true)}
+              className="text-[#0F6E45] font-semibold hover:underline"
+            >
+              KVKK Aydınlatma Metni
+            </button>
           </div>
           <div className="font-mono text-[11px] text-zinc-500">
-            Sunucu Bölgesi: TÜRKİYE (AES-256-GCM Şifreli Kasa)
+            Sunucu Bölgesi: TÜRKİYE • AES-256-GCM • Sıfır Tarayıcı Kaydı
           </div>
         </div>
       </footer>

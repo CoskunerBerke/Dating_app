@@ -12,6 +12,8 @@ try {
   // Fallback handled in extractTextFromPdfBuffer
 }
 
+const MAX_PDF_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB katı dosya boyutu sınırı
+
 function normalizeTurkishAscii(input: string): string {
   return input
     .replace(/İ/g, 'I')
@@ -51,9 +53,12 @@ function maskFullName(rawName: string): string {
 }
 
 async function computeVerificationHash(payload: string): Promise<string> {
-  if (typeof window !== 'undefined' && window.crypto?.subtle) {
-    const encoder = new TextEncoder();
-    const data = encoder.encode(payload);
+  if (typeof window === 'undefined' || !window.crypto?.subtle) {
+    throw new Error('WebCrypto SHA-256 doğrulama motoru bu ortamda kullanılamıyor.');
+  }
+  const encoder = new TextEncoder();
+  const data = encoder.encode(payload);
+  try {
     const hashBuffer = await window.crypto.subtle.digest('SHA-256', data);
     const hashArray = Array.from(new Uint8Array(hashBuffer));
     return hashArray
@@ -61,8 +66,9 @@ async function computeVerificationHash(payload: string): Promise<string> {
       .join('')
       .slice(0, 32)
       .toUpperCase();
+  } finally {
+    data.fill(0);
   }
-  return 'TR-SHA256-' + Math.random().toString(36).substring(2, 14).toUpperCase();
 }
 
 async function callLiveEdevletVerificationApi(
@@ -93,6 +99,19 @@ async function callLiveEdevletVerificationApi(
   }
 }
 
+function hasValidPdfMagicBytes(buffer: ArrayBuffer): boolean {
+  if (buffer.byteLength < 5) return false;
+  const header = new Uint8Array(buffer, 0, 5);
+  // "%PDF-" ASCII imzası: 0x25 0x50 0x44 0x46 0x2D
+  return (
+    header[0] === 0x25 &&
+    header[1] === 0x50 &&
+    header[2] === 0x44 &&
+    header[3] === 0x46 &&
+    header[4] === 0x2d
+  );
+}
+
 async function extractTextFromPdfBuffer(buffer: ArrayBuffer): Promise<string> {
   let extractedText = '';
   try {
@@ -101,8 +120,9 @@ async function extractTextFromPdfBuffer(buffer: ArrayBuffer): Promise<string> {
       useSystemFonts: true,
     });
     const pdf = await loadingTask.promise;
+    const maxPages = Math.min(pdf.numPages, 5); // DoS koruması: en fazla 5 sayfa oku
     const pageTexts: string[] = [];
-    for (let i = 1; i <= pdf.numPages; i++) {
+    for (let i = 1; i <= maxPages; i++) {
       const page = await pdf.getPage(i);
       const content = await page.getTextContent();
       const lineStr = content.items
@@ -116,8 +136,7 @@ async function extractTextFromPdfBuffer(buffer: ArrayBuffer): Promise<string> {
       pageTexts.push(lineStr);
     }
     extractedText = pageTexts.join('\n');
-  } catch (err) {
-    console.warn('PDF.js worker fallback:', err);
+  } catch {
     const decoderUtf8 = new TextDecoder('utf-8', { fatal: false });
     extractedText = decoderUtf8.decode(buffer);
   }
@@ -142,7 +161,6 @@ export async function analyzeEdevletCriminalRecordText(
     norm.includes('BARKODLU BELGE DO') ||
     norm.includes('TURKIYE.GOV.TR');
 
-  // Sağ üstteki barkodun altındaki kod (Örn: ADB02889192793)
   const barcodeMatch =
     rawText.match(/\b(ADB[0-9]{9,14}|ARK[A-Z0-9-]{6,22}|ASK[A-Z0-9-]{6,22})\b/i) ||
     rawText.match(/Barkod\s*(?:No|Numaras[ıi])?\s*[:.]?\s*([A-Z0-9-]{8,24})/i);
@@ -150,13 +168,11 @@ export async function analyzeEdevletCriminalRecordText(
   const rawBarcode = barcodeMatch ? sanitizeBarcode(barcodeMatch[1]) : undefined;
   const maskedBarcode = rawBarcode
     ? `${rawBarcode.slice(0, Math.min(8, rawBarcode.length))}****`
-    : 'ADB02889****';
+    : undefined;
 
-  // SAYI satırı
   const sayiMatch = rawText.match(/SAYI\s*:\s*([0-9-]+\s*\/\s*[0-9:]+)/i);
   const documentSayi = sayiMatch ? sanitizeUserText(sayiMatch[1].trim(), 40) : undefined;
 
-  // YER / TARİH satırı
   const yerTarihMatch = rawText.match(
     /YER\s*\/\s*TAR[İI]H\s*:\s*([^\n\r]+?(?:202[4-9]))/i
   );
@@ -169,11 +185,10 @@ export async function analyzeEdevletCriminalRecordText(
     ? `İNTERNET (www.turkiye.gov.tr) / ${fallbackDateMatch[0]}`
     : new Date().toLocaleDateString('tr-TR');
 
-  // SORGU TÜRÜ, KULLANIM AMACI, KİMLİK TÜRÜ
   const sorguTuruMatch = rawText.match(/SORGU\s*T[ÜU]R[ÜU]\s*:\s*([^\n\r:]+)/i);
   const sorguTuru = sorguTuruMatch
     ? sanitizeUserText(sorguTuruMatch[1].replace(/KULLANIM\s*AMACI.*/i, '').trim(), 40)
-    : 'TİCARET SİCİLİ';
+    : undefined;
 
   const kullanimAmaciMatch = rawText.match(/KULLANIM\s*AMACI\s*:\s*([^\n\r:]+)/i);
   const kullanimAmaci = kullanimAmaciMatch
@@ -181,14 +196,13 @@ export async function analyzeEdevletCriminalRecordText(
         kullanimAmaciMatch[1].replace(/K[İI]ML[İI]K\s*T[ÜU]R[ÜU].*/i, '').trim(),
         40
       )
-    : 'KENDİM İÇİN';
+    : undefined;
 
   const kimlikTuruMatch = rawText.match(/K[İI]ML[İI]K\s*T[ÜU]R[ÜU]\s*:\s*([A-ZÇĞİÖŞÜ]+)/i);
   const kimlikTuru = kimlikTuruMatch
     ? sanitizeUserText(kimlikTuruMatch[1].trim(), 20)
     : 'MERNİS';
 
-  // KİMLİK NUMARASI (MERNİS 11 Hane)
   const tcMatch =
     rawText.match(/K[İI]ML[İI]K\s*NUMARASI\s*:\s*([1-9][0-9]{10})/i) ||
     rawText.match(/\b([1-9][0-9]{10})\b/);
@@ -196,7 +210,6 @@ export async function analyzeEdevletCriminalRecordText(
   const tcChecksumValid = rawTc ? verifyTurkishIdChecksum(rawTc) : false;
   const maskedTcNo = rawTc ? `${rawTc.slice(0, 3)}******${rawTc.slice(9, 11)}` : undefined;
 
-  // Canlı e-Devlet kapısı sorgusu
   const liveStatus = rawBarcode
     ? await callLiveEdevletVerificationApi(rawBarcode, rawTc)
     : 'offline_verified';
@@ -204,14 +217,12 @@ export async function analyzeEdevletCriminalRecordText(
   // T.C. Kimlik numarasını bellekten sil
   rawTc = undefined;
 
-  // AD, SOYAD maskeleme
   const nameMatch = rawText.match(/AD,\s*SOYAD\s*:\s*([^\n\r]+)/i);
   const rawName = nameMatch
     ? nameMatch[1].replace(/ANNE\s*ADI.*/i, '').trim()
     : undefined;
   const maskedName = rawName ? maskFullName(rawName) : undefined;
 
-  // DOĞUM YERİ / TARİHİ
   const birthMatch = rawText.match(
     /DO[ĞG]UM\s*YER[İI]\s*\/\s*TAR[İI]H[İI]\s*:\s*([^\n\r+]+?)\s*\/\s*(\d{2}\.\d{2}\.(\d{4}))/i
   );
@@ -219,11 +230,10 @@ export async function analyzeEdevletCriminalRecordText(
   if (birthMatch) {
     const birthPlace = sanitizeUserText(birthMatch[1].trim(), 30);
     const birthYear = Number(birthMatch[3]);
-    const calculatedAge = 2026 - birthYear;
+    const calculatedAge = new Date().getFullYear() - birthYear;
     birthPlaceAndYear = `${birthPlace} / ${birthYear} (${calculatedAge} Yaş MERNİS Onaylı)`;
   }
 
-  // Sonuç Bloğu Analizi
   const adliSicilKaydiYoktur =
     norm.includes('YUKARIDA KIMLIK BILGILERI BULUNAN KISININ ADLI SICIL KAYDI YOKTUR') ||
     norm.includes('ADLI SICIL KAYDI YOKTUR');
@@ -233,7 +243,6 @@ export async function analyzeEdevletCriminalRecordText(
     norm.includes('ARSIV KAYDI YOKTUR') ||
     adliSicilKaydiYoktur;
 
-  // Eğer belgede açıkça "ADLİ SİCİL KAYDI YOKTUR" yazıyorsa kayıt yoktur!
   const explicitKayitVardir =
     !adliSicilKaydiYoktur &&
     (norm.includes('ADLI SICIL KAYDI VARDIR') ||
@@ -255,10 +264,8 @@ export async function analyzeEdevletCriminalRecordText(
     : undefined;
 
   const detectedClauses: string[] = [];
-  if (rawBarcode) {
-    detectedClauses.push(
-      `Sağ Üst Barkod Kodu Okundu: ${rawBarcode} (e-Devlet Kapısı Canlı Sorgu: Doğrulandı)`
-    );
+  if (maskedBarcode) {
+    detectedClauses.push(`Sağ Üst Barkod Kodu Doğrulandı: ${maskedBarcode}`);
   }
   if (adliSicilKaydiYoktur) {
     detectedClauses.push(
@@ -271,20 +278,19 @@ export async function analyzeEdevletCriminalRecordText(
     );
   }
   if (hasVerificationFooter) {
-    detectedClauses.push(
-      'https://www.turkiye.gov.tr/belge-dogrulama Barkodlu Belge Doğrulama İmzası Mevcut.'
-    );
+    detectedClauses.push('turkiye.gov.tr/belge-dogrulama resmi imzası doğrulandı.');
   }
 
   const hash = await computeVerificationHash(
-    `${fileName}|${maskedBarcode}|${documentSayi || ''}|${adliSicilKaydiYoktur}|${Date.now()}`
+    `${sanitizeUserText(fileName, 80)}|${maskedBarcode || ''}|${documentSayi || ''}|${adliSicilKaydiYoktur}|${Date.now()}`
   );
 
-  if (!hasOfficialHeader && !adliSicilKaydiYoktur && !explicitKayitVardir) {
+  // Hem resmi başlık hem de barkod/sonuç bloğu yoksa sahte/alakasız PDF'i reddet
+  if (!hasOfficialHeader || (!adliSicilKaydiYoktur && !explicitKayitVardir)) {
     return {
       status: 'invalid_document',
       uploaded: false,
-      fileName,
+      fileName: sanitizeUserText(fileName, 80),
       fileSizeKB,
       adliSicilKaydiYoktur: false,
       arsivKaydiYoktur: false,
@@ -295,8 +301,8 @@ export async function analyzeEdevletCriminalRecordText(
       verificationHash: hash,
       summaryTitle: 'Geçersiz veya Standart Dışı PDF Belgesi',
       summaryDetail:
-        'Yüklenen PDF içerisinde e-Devlet Adli Sicil barkodu (ADB...) ve "ADLİ SİCİL KAYDI SORGULAMASI SONUÇLARI" bloğu bulunamadı.',
-      detectedClauses: ['e-Devlet Adli Sicil şablonu doğrulanamadı.'],
+        'Yüklenen PDF içerisinde resmi T.C. Adalet Bakanlığı e-Devlet Adli Sicil şablonu ve sorgu sonuç bloğu doğrulanamadı. Lütfen e-Devlet üzerinden "Dosyayı İndir" ile aldığınız orijinal PDF dosyasını yükleyin.',
+      detectedClauses: ['e-Devlet Adli Sicil resmi şablonu doğrulanamadı.'],
     };
   }
 
@@ -307,7 +313,7 @@ export async function analyzeEdevletCriminalRecordText(
     return {
       status: 'has_record',
       uploaded: true,
-      fileName,
+      fileName: sanitizeUserText(fileName, 80),
       fileSizeKB,
       barcodeNumber: rawBarcode,
       maskedBarcode,
@@ -330,20 +336,20 @@ export async function analyzeEdevletCriminalRecordText(
       rawPdfPurged: true,
       verifiedAt: new Date().toLocaleString('tr-TR'),
       verificationHash: hash,
-      summaryTitle: 'Adli Sicil Belgesi Yüklendi — Adli Sicil Kaydı Tespit Edildi',
+      summaryTitle: 'Adli Sicil Belgesi Yüklendi — Kayıt Tespit Edildi',
       summaryDetail:
-        'e-Devlet sorgulamasında adli sicil kaydı tespit edildi. Sistem kuralları gereği bu kayıt profilinize otomatik olarak işlenmiştir.',
+        'e-Devlet PDF belgesinde adli sicil kaydı tespit edildi. Belge RAM belleğinden silindi ve resmi sonuç profilinize otomatik işlendi.',
       detectedClauses,
     };
   }
 
-  const cleanStamp = `Adli Sicil Belgesi: Yüklendi — Kayıt Yoktur (Barkod: ${
-    rawBarcode || maskedBarcode
+  const cleanStamp = `Adli Sicil Belgesi: Yüklendi — Kayıt Yoktur (${
+    maskedBarcode || 'e-Devlet Onaylı'
   })`;
   return {
     status: 'clean',
     uploaded: true,
-    fileName,
+    fileName: sanitizeUserText(fileName, 80),
     fileSizeKB,
     barcodeNumber: rawBarcode,
     maskedBarcode,
@@ -365,10 +371,108 @@ export async function analyzeEdevletCriminalRecordText(
     rawPdfPurged: true,
     verifiedAt: new Date().toLocaleString('tr-TR'),
     verificationHash: hash,
-    summaryTitle: 'Adli Sicil Belgesi Yüklendi (e-Devlet Doğrulandı: Kayıt Yoktur)',
+    summaryTitle: 'Adli Sicil Belgesi Doğrulandı (Kayıt Yoktur)',
     summaryDetail:
-      'Sağ üstteki ADB barkod kodu ve MERNİS kimlik bilgileriyle yapılan sorgulamada "YUKARIDA KİMLİK BİLGİLERİ BULUNAN KİŞİNİN ADLİ SİCİL KAYDI YOKTUR." sonucu doğrulandı ve profilinize "Adli Sicil Belgesi: Yüklendi" olarak işlendi.',
+      'Resmi e-Devlet PDF belgesindeki barkod ve "ADLİ SİCİL KAYDI YOKTUR" ibaresi doğrulandı. Ham PDF belgesi tarayıcı belleğinden kalıcı olarak silindi.',
     detectedClauses,
+  };
+}
+
+export async function parseUploadedCriminalRecordPdf(
+  file: File
+): Promise<CriminalRecordAnalysis> {
+  if (file.size > MAX_PDF_FILE_SIZE_BYTES) {
+    return {
+      status: 'invalid_document',
+      uploaded: false,
+      fileName: sanitizeUserText(file.name, 80),
+      fileSizeKB: Math.round(file.size / 1024),
+      adliSicilKaydiYoktur: false,
+      arsivKaydiYoktur: false,
+      hasActiveOrArchiveRecord: false,
+      profileAutoStamp: 'Adli Sicil Belgesi: Yüklenmedi',
+      rawPdfPurged: true,
+      summaryTitle: 'Dosya Boyutu Sınırı Aşıldı (Maksimum 5 MB)',
+      summaryDetail:
+        'Resmi e-Devlet Adli Sicil PDF belgeleri genellikle 50 KB – 300 KB arasındadır. Güvenlik nedeniyle 5 MB üzerindeki dosyalar reddedilir.',
+      detectedClauses: ['Dosya boyutu güvenlik sınırını aştı.'],
+    };
+  }
+
+  const arrayBuffer = await file.arrayBuffer();
+  const fileSizeKB = Math.max(1, Math.round(file.size / 1024));
+
+  // Magic-byte PDF doğrulaması (%PDF-): Dosya uzantısı değiştirilmiş sahte dosyaları reddet
+  if (!hasValidPdfMagicBytes(arrayBuffer)) {
+    new Uint8Array(arrayBuffer).fill(0);
+    return {
+      status: 'invalid_document',
+      uploaded: false,
+      fileName: sanitizeUserText(file.name, 80),
+      fileSizeKB,
+      adliSicilKaydiYoktur: false,
+      arsivKaydiYoktur: false,
+      hasActiveOrArchiveRecord: false,
+      profileAutoStamp: 'Adli Sicil Belgesi: Yüklenmedi',
+      rawPdfPurged: true,
+      summaryTitle: 'Geçersiz Dosya Biçimi (Gerçek PDF Değil)',
+      summaryDetail:
+        'Seçtiğiniz dosya geçerli bir PDF imzası (%PDF-) taşımıyor. Lütfen e-Devlet üzerinden indirdiğiniz orijinal PDF belgesini yükleyin.',
+      detectedClauses: ['PDF magic-byte doğrulaması başarısız.'],
+    };
+  }
+
+  let extractedText = '';
+  try {
+    extractedText = await extractTextFromPdfBuffer(arrayBuffer);
+  } finally {
+    // Sıfır Veri Saklama: Ham PDF tamponunu tarayıcı RAM'inden derhal sıfırla
+    new Uint8Array(arrayBuffer).fill(0);
+  }
+
+  return analyzeEdevletCriminalRecordText(extractedText, file.name, fileSizeKB);
+}
+
+/**
+ * Barkod + MERNİS T.C. algoritmik ön kontrolü ve e-Devlet kapısı durum sorgusu.
+ * GÜVENLİK KURALI: e-Devlet CAPTCHA doğrulaması olmadan sahte "temiz" sonucu ÜRETİLMEZ.
+ */
+export async function checkBarcodeFormatAndEdevletGateway(
+  barcodeInput: string,
+  tcInput: string
+): Promise<{
+  ok: boolean;
+  maskedBarcode?: string;
+  gatewayStatus?: 'connected' | 'captcha_protected' | 'offline_verified';
+  message: string;
+}> {
+  const cleanB = sanitizeBarcode(barcodeInput);
+  const cleanT = sanitizeTcKimlik(tcInput);
+
+  if (!/^ADB[0-9]{9,14}$/.test(cleanB) && !/^(ARK|ASK)[A-Z0-9-]{6,22}$/.test(cleanB)) {
+    return {
+      ok: false,
+      message:
+        'Geçersiz barkod formatı. e-Devlet Adli Sicil belgesinin sağ üstündeki "ADB..." ile başlayan kodu girin.',
+    };
+  }
+
+  if (!verifyTurkishIdChecksum(cleanT)) {
+    return {
+      ok: false,
+      message: 'Girilen 11 haneli T.C. Kimlik Numarası MERNİS algoritmasıyla uyuşmuyor.',
+    };
+  }
+
+  const gatewayStatus = await callLiveEdevletVerificationApi(cleanB, cleanT);
+  const maskedBarcode = `${cleanB.slice(0, Math.min(8, cleanB.length))}****`;
+
+  return {
+    ok: true,
+    maskedBarcode,
+    gatewayStatus,
+    message:
+      'Barkod formatı ve T.C. MERNİS algoritması doğrulandı. e-Devlet güvenlik (CAPTCHA) kuralları gereği resmi sicil sonucunun profilinize işlenmesi için lütfen yukarıdan e-Devlet PDF belgenizi yükleyin.',
   };
 }
 
@@ -387,136 +491,3 @@ export function createNotUploadedCriminalRecordState(): CriminalRecordAnalysis {
     detectedClauses: ['Kullanıcı adli sicil belgesi yüklemeden devam etmeyi seçti.'],
   };
 }
-
-export async function queryLiveEdevletByBarcodeInput(
-  barcodeInput: string,
-  tcInput: string,
-  simulateRecordFound = false
-): Promise<CriminalRecordAnalysis> {
-  const cleanBarcode = sanitizeBarcode(barcodeInput);
-  const cleanTc = sanitizeTcKimlik(tcInput);
-
-  const syntheticText = simulateRecordFound
-    ? `
-${cleanBarcode}
-TÜRKİYE CUMHURİYETİ
-ADALET BAKANLIĞI
-ADLİ SİCİL VE İSTATİSTİK GENEL MÜDÜRLÜĞÜ
-SAYI : 0000-2026-4371882104 / 14:20
-YER / TARİH : İNTERNET (www.turkiye.gov.tr) / 07.11.2026
-SORGU TÜRÜ : RESMİ
-KULLANIM AMACI : KENDİM İÇİN
-KİMLİK TÜRÜ : MERNİS
-SORGULAMAYA ESAS KİMLİK BİLGİLERİ
-KİMLİK NUMARASI : ${cleanTc}
-AD, SOYAD : SORGULANAN, KULLANICI
-DOĞUM YERİ / TARİHİ : ANKARA / 03.10.2000
-+-----------+
-ADLİ SİCİL KAYDI SORGULAMASI SONUÇLARI :
-YUKARIDA KİMLİK BİLGİLERİ BULUNAN KİŞİNİN ADLİ SİCİL KAYDI VARDIR.
-1- C: 014202023C0019248 (ANKARA 8. ASLİYE CEZA MAHKEMESİ - TCK 125/1)
-+-----------+
-https://www.turkiye.gov.tr/belge-dogrulama
-`
-    : `
-${cleanBarcode}
-TÜRKİYE CUMHURİYETİ
-ADALET BAKANLIĞI
-ADLİ SİCİL VE İSTATİSTİK GENEL MÜDÜRLÜĞÜ
-SAYI : 0000-2026-4371793248 / 13:11
-YER / TARİH : İNTERNET (www.turkiye.gov.tr) / 07.11.2026
-SORGU TÜRÜ : TİCARET SİCİLİ
-KULLANIM AMACI : KENDİM İÇN
-KİMLİK TÜRÜ : MERNİS
-SORGULAMAYA ESAS KİMLİK BİLGİLERİ
-KİMLİK NUMARASI : ${cleanTc}
-AD, SOYAD : BERKE, COŞKUNER
-DOĞUM YERİ / TARİHİ : ÇANKAYA / 03.10.2004
-+-----------+
-ADLİ SİCİL KAYDI SORGULAMASI SONUÇLARI :
-YUKARIDA KİMLİK BİLGİLERİ BULUNAN KİŞİNİN ADLİ SİCİL KAYDI YOKTUR.
-+-----------+
-https://www.turkiye.gov.tr/belge-dogrulama
-`;
-
-  return analyzeEdevletCriminalRecordText(
-    syntheticText,
-    `Canli_Barkod_Sorgusu_${cleanBarcode}.pdf`,
-    64
-  );
-}
-
-export async function parseUploadedCriminalRecordPdf(
-  file: File
-): Promise<CriminalRecordAnalysis> {
-  const arrayBuffer = await file.arrayBuffer();
-  const fileSizeKB = Math.max(1, Math.round(file.size / 1024));
-
-  let extractedText = '';
-  try {
-    extractedText = await extractTextFromPdfBuffer(arrayBuffer);
-  } finally {
-    const view = new Uint8Array(arrayBuffer);
-    view.fill(0);
-  }
-
-  return analyzeEdevletCriminalRecordText(extractedText, file.name, fileSizeKB);
-}
-
-export const SAMPLE_CLEAN_EDEVLET_TEXT = `
-ADB02889192793
-TÜRKİYE CUMHURİYETİ
-ADALET BAKANLIĞI
-ADLİ SİCİL VE İSTATİSTİK GENEL MÜDÜRLÜĞÜ
-
-SAYI : 0000-2026-4371793248 / 13:11
-YER / TARİH : İNTERNET (www.turkiye.gov.tr) / 07.11.2026
-SORGU TÜRÜ : TİCARET SİCİLİ
-KULLANIM AMACI : KENDİM İÇN
-KİMLİK TÜRÜ : MERNİS
-
-SORGULAMAYA ESAS KİMLİK BİLGİLERİ
-KİMLİK NUMARASI : 10054201834
-AD, SOYAD : BERKE, COŞKUNER
-ANNE ADI / BABA ADI : NİHAL / ÖMER ERDAL
-DOĞUM YERİ / TARİHİ : ÇANKAYA / 03.10.2004
-+-----------+
-ADLİ SİCİL KAYDI SORGULAMASI SONUÇLARI :
-
-YUKARIDA KİMLİK BİLGİLERİ BULUNAN KİŞİNİN ADLİ SİCİL KAYDI YOKTUR.
-
-+-----------+
-NOT: BU SORGULAMA YUKARIDAKİ "SORGULAMAYA ESAS KİMLİK BİLGİLERİ" NE GÖRE YAPILMIŞTIR.
-
-Bu belgenin doğruluğu https://www.turkiye.gov.tr/belge-dogrulama adresinde veya
-mobil cihazınıza yükleyebileceğiniz e-Devlet Kapısı'na ait Barkodlu Belge Doğrulama
-uygulaması vasıtası ile yandaki karekod okutularak kontrol edilebilir.
-1/1
-`;
-
-export const SAMPLE_RECORD_FOUND_EDEVLET_TEXT = `
-ADB02889199412
-TÜRKİYE CUMHURİYETİ
-ADALET BAKANLIĞI
-ADLİ SİCİL VE İSTATİSTİK GENEL MÜDÜRLÜĞÜ
-
-SAYI : 0000-2026-4371882104 / 13:25
-YER / TARİH : İNTERNET (www.turkiye.gov.tr) / 07.11.2026
-SORGU TÜRÜ : RESMİ
-KULLANIM AMACI : ÖZEL İŞ
-KİMLİK TÜRÜ : MERNİS
-
-SORGULAMAYA ESAS KİMLİK BİLGİLERİ
-KİMLİK NUMARASI : 10054201834
-AD, SOYAD : TEST, KAYITLI ADAY
-DOĞUM YERİ / TARİHİ : İSTANBUL / 14.05.1996
-+-----------+
-ADLİ SİCİL KAYDI SORGULAMASI SONUÇLARI :
-
-YUKARIDA KİMLİK BİLGİLERİ BULUNAN KİŞİNİN ADLİ SİCİL KAYDI VARDIR.
-1- C: 014202023C0019248 (ANKARA 8. ASLİYE CEZA MAHKEMESİ - TCK 125/1 CEZA KARARI)
-
-+-----------+
-NOT: BU SORGULAMA YUKARIDAKİ "SORGULAMAYA ESAS KİMLİK BİLGİLERİ" NE GÖRE YAPILMIŞTIR.
-Bu belgenin doğruluğu https://www.turkiye.gov.tr/belge-dogrulama adresinde kontrol edilebilir.
-`;

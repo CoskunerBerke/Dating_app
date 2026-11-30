@@ -1,22 +1,22 @@
 // =============================================================================
 // MİZAN — SIFIR SIZINTI SMS OTP & CANLI KAMERA (LIVENESS) GÜVENLİK MOTORU
 // Güvenlik İlkeleri:
-//   1. CSPRNG (crypto.getRandomValues) ile Modulo-Bias İçermeyen 6 Haneli OTP Üretimi
-//   2. Ham OTP Kodu Bellekte (State) Tutulmaz; Yalnızca Tuzlanmış (Salted) SHA-256 Özeti Saklanır
-//   3. Timing Attack Koruması: Sabit Zamanlı (Constant-Time XOR) Özet Karşılaştırması
-//   4. Brute-Force Koruması: Maksimum 3 Yanlış Deneme Sonrası Otomatik Kilitlenme ve 120 Sn Süre Sınırı
-//   5. Sıfır Biyometrik Veri Saklama (Zero-Retention Camera Liveness):
-//      Kamera pikselleri yalnızca RAM'de 2 ardışık kare (450ms aralıklı) üzerinden analiz edilir,
-//      canlılık (mikro-hareket + kontrast + parlaklık) doğrulandıktan sonra piksel tamponları
-//      Uint8ClampedArray.fill(0) ile sıfırlanır ve kamera donanımı (MediaStreamTrack.stop()) kapatılır.
-//      Sunucuya veya tarayıcı hafızasına ASLA fotoğraf (base64/blob) kaydedilmez!
+//   1. Üretimde Sunucu Taraflı HMAC-SHA256 + crypto.timingSafeEqual (/api/verify-sms-otp)
+//   2. Yerel geliştirme ortamında (localhost) otomatik CSPRNG + Salted SHA-256 + XOR fallback
+//   3. Brute-Force Koruması: Maksimum 3 Yanlış Deneme Sonrası Otomatik Kilitlenme & 120 Sn Süre
+//   4. Sıfır Biyometrik Veri Saklama (Zero-Retention Camera Liveness):
+//      Kamera pikselleri yalnızca RAM'de 2 ardışık kare (450ms aralıklı) üzerinden analiz edilir;
+//      parlaklık, doku kontrastı, merkez yüz bölgesi ışık dengesi ve canlı mikro-hareket doğrulanır.
+//      Ardından piksel tamponları Uint8ClampedArray.fill(0) ile sıfırlanır ve kamera kapatılır.
 // =============================================================================
 
 export interface SmsOtpChallenge {
   challengeId: string;
   normalizedPhone: string;
-  saltHex: string;
-  commitmentHashHex: string; // SHA-256(salt || normalizedPhone || otpCode)
+  mode: 'server_hmac' | 'local_dev_crypto';
+  serverChallengeToken?: string;
+  saltHex?: string;
+  commitmentHashHex?: string;
   issuedAtMs: number;
   expiresAtMs: number;
   attempts: number;
@@ -26,7 +26,7 @@ export interface SmsOtpChallenge {
 
 export interface CameraLivenessProof {
   verified: boolean;
-  proofHash: string; // Örn: LIVENESS-TR-9F4A2C...
+  proofHash: string;
   verifiedAt: string;
   lumaScore: number;
   contrastScore: number;
@@ -52,9 +52,6 @@ export function normalizeTurkishMobileDigits(raw: string): string {
   return digits;
 }
 
-/**
- * Zamanlama saldırılarına (Timing Side-Channel Attack) karşı sabit zamanlı karşılaştırma
- */
 export function constantTimeHexEqual(a: string, b: string): boolean {
   if (a.length !== b.length || a.length === 0) {
     return false;
@@ -66,10 +63,7 @@ export function constantTimeHexEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
-/**
- * CSPRNG ile modulo-bias olmadan 6 haneli (100000 - 999999) güvenli OTP üretir
- */
-function generateSecureSixDigitOtp(): string {
+function generateSecureSixDigitOtpLocal(): string {
   const array = new Uint32Array(1);
   const range = 900_000;
   const maxUnbiased = Math.floor(0xffffffff / range) * range;
@@ -83,74 +77,126 @@ function generateSecureSixDigitOtp(): string {
   return String(code);
 }
 
-async function computeSaltedOtpHash(
+async function computeSaltedOtpHashLocal(
   saltHex: string,
   normalizedPhone: string,
   otpCode: string
 ): Promise<string> {
   const encoder = new TextEncoder();
-  const data = encoder.encode(`MIZAN-OTP-V1|${saltHex}|${normalizedPhone}|${otpCode.trim()}`);
+  const data = encoder.encode(`MIZAN-OTP-V2|${saltHex}|${normalizedPhone}|${otpCode.trim()}`);
   const digest = await window.crypto.subtle.digest('SHA-256', data);
+  data.fill(0);
   return bytesToHex(new Uint8Array(digest));
 }
 
+function isLocalDevelopmentHost(): boolean {
+  if (typeof window === 'undefined') return false;
+  const h = window.location.hostname;
+  return h === 'localhost' || h === '127.0.0.1';
+}
+
 /**
- * Yeni bir SMS OTP doğrulama oturumu başlatır.
- * Ham OTP kodu state içinde saklanmaz; yalnızca kriptografik SHA-256 özeti tutulur.
+ * Sunucu imzalı SMS OTP doğrulama oturumu başlatır.
+ * Üretimde (Vercel) /api/verify-sms-otp HMAC-SHA256 motorunu kullanır;
+ * yalnızca localhost geliştirme ortamında yerel WebCrypto fallback'e düşer.
  */
 export async function issueSecureSmsOtpChallenge(phoneNumber: string): Promise<{
-  challenge: SmsOtpChallenge;
-  simulatedSmsCode: string;
+  ok: boolean;
+  challenge?: SmsOtpChallenge;
+  sandboxPreviewCode?: string;
+  gatewayMode?: 'live_tr_operator' | 'sandbox_preview' | 'local_dev';
+  errorMessage?: string;
 }> {
   const normalizedPhone = normalizeTurkishMobileDigits(phoneNumber);
 
-  // Sunucu tarafı rate-limit kontrolü
   try {
-    await fetch('/api/verify-sms-otp', {
+    const resp = await fetch('/api/verify-sms-otp', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        action: 'dispatch',
+        action: 'send',
         phoneNumber: normalizedPhone,
       }),
     });
+
+    const contentType = resp.headers.get('content-type') || '';
+    if (contentType.includes('application/json')) {
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) {
+        return {
+          ok: false,
+          errorMessage: data?.error || 'SMS kodu gönderilemedi. Lütfen tekrar deneyin.',
+        };
+      }
+      const now = Date.now();
+      return {
+        ok: true,
+        gatewayMode: data.gatewayMode === 'live_tr_operator' ? 'live_tr_operator' : 'sandbox_preview',
+        sandboxPreviewCode: data.sandboxPreviewCode,
+        challenge: {
+          challengeId: String(data.challengeId),
+          normalizedPhone,
+          mode: 'server_hmac',
+          serverChallengeToken: String(data.challengeToken),
+          issuedAtMs: now,
+          expiresAtMs: now + Number(data.expiresInSec || 120) * 1000,
+          attempts: 0,
+          maxAttempts: 3,
+          lockedOut: false,
+        },
+      };
+    }
   } catch {
-    // Çevrimdışı / yerel geliştirme ortamında kriptografik doğrulama devam eder
+    if (!isLocalDevelopmentHost()) {
+      return {
+        ok: false,
+        errorMessage: 'Güvenli SMS doğrulama sunucusuna ulaşılamadı. Lütfen bağlantınızı kontrol edip tekrar deneyin.',
+      };
+    }
+  }
+
+  // Yalnızca yerel geliştirme (vite dev) fallback
+  if (!isLocalDevelopmentHost()) {
+    return {
+      ok: false,
+      errorMessage: 'SMS doğrulama servisi şu an yanıt vermiyor. Lütfen birkaç saniye sonra tekrar deneyin.',
+    };
   }
 
   const saltBytes = window.crypto.getRandomValues(new Uint8Array(16));
-  const idBytes = window.crypto.getRandomValues(new Uint8Array(6));
+  const idBytes = window.crypto.getRandomValues(new Uint8Array(5));
   const saltHex = bytesToHex(saltBytes);
   const challengeId = `SMS-TR-${bytesToHex(idBytes)}`;
 
-  const otpCode = generateSecureSixDigitOtp();
-  const commitmentHashHex = await computeSaltedOtpHash(
+  const otpCode = generateSecureSixDigitOtpLocal();
+  const commitmentHashHex = await computeSaltedOtpHashLocal(
     saltHex,
     normalizedPhone,
     otpCode
   );
 
   const now = Date.now();
-  const challenge: SmsOtpChallenge = {
-    challengeId,
-    normalizedPhone,
-    saltHex,
-    commitmentHashHex,
-    issuedAtMs: now,
-    expiresAtMs: now + 120_000, // 120 saniye geçerlilik süresi
-    attempts: 0,
-    maxAttempts: 3, // Maksimum 3 deneme hakkı (Brute-force koruması)
-    lockedOut: false,
-  };
-
   return {
-    challenge,
-    simulatedSmsCode: otpCode,
+    ok: true,
+    gatewayMode: 'local_dev',
+    sandboxPreviewCode: otpCode,
+    challenge: {
+      challengeId,
+      normalizedPhone,
+      mode: 'local_dev_crypto',
+      saltHex,
+      commitmentHashHex,
+      issuedAtMs: now,
+      expiresAtMs: now + 120_000,
+      attempts: 0,
+      maxAttempts: 3,
+      lockedOut: false,
+    },
   };
 }
 
 /**
- * Kullanıcının girdiği 6 haneli kodu sabit zamanlı (constant-time) olarak doğrular.
+ * 6 haneli SMS kodunu sunucu tarafında (HMAC-SHA256 + timingSafeEqual) doğrular.
  */
 export async function verifySmsOtpCode(
   challenge: SmsOtpChallenge,
@@ -158,6 +204,7 @@ export async function verifySmsOtpCode(
   currentPhoneInput: string
 ): Promise<{
   verified: boolean;
+  verificationId?: string;
   updatedChallenge: SmsOtpChallenge;
   errorMessage?: string;
 }> {
@@ -198,16 +245,66 @@ export async function verifySmsOtpCode(
     };
   }
 
-  const candidateHash = await computeSaltedOtpHash(
+  // Sunucu Taraflı Doğrulama (Üretim)
+  if (challenge.mode === 'server_hmac' && challenge.serverChallengeToken) {
+    try {
+      const resp = await fetch('/api/verify-sms-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'verify',
+          phoneNumber: normalizedCurrentPhone,
+          challengeToken: challenge.serverChallengeToken,
+          code: cleanCode,
+        }),
+      });
+      const data = await resp.json();
+      if (resp.ok && data.ok && data.verified) {
+        return {
+          verified: true,
+          verificationId: String(data.verificationId || challenge.challengeId),
+          updatedChallenge: {
+            ...challenge,
+            attempts: challenge.attempts + 1,
+          },
+        };
+      }
+
+      const nextAttempts = challenge.attempts + 1;
+      const locked = Boolean(data.lockedOut) || nextAttempts >= challenge.maxAttempts;
+      return {
+        verified: false,
+        updatedChallenge: {
+          ...challenge,
+          attempts: nextAttempts,
+          lockedOut: locked,
+        },
+        errorMessage: data?.error || 'SMS kodu doğrulanamadı.',
+      };
+    } catch {
+      return {
+        verified: false,
+        updatedChallenge: challenge,
+        errorMessage: 'Doğrulama sunucusuna bağlanılamadı. Lütfen tekrar deneyin.',
+      };
+    }
+  }
+
+  // Yerel Geliştirme Doğrulaması
+  if (!challenge.saltHex || !challenge.commitmentHashHex) {
+    return {
+      verified: false,
+      updatedChallenge: { ...challenge, lockedOut: true },
+      errorMessage: 'Doğrulama oturumu geçersiz. Lütfen yeni SMS kodu isteyin.',
+    };
+  }
+
+  const candidateHash = await computeSaltedOtpHashLocal(
     challenge.saltHex,
     normalizedCurrentPhone,
     cleanCode
   );
-
-  const isMatch = constantTimeHexEqual(
-    candidateHash,
-    challenge.commitmentHashHex
-  );
+  const isMatch = constantTimeHexEqual(candidateHash, challenge.commitmentHashHex);
 
   if (!isMatch) {
     const nextAttempts = challenge.attempts + 1;
@@ -221,13 +318,14 @@ export async function verifySmsOtpCode(
         lockedOut: isNowLocked,
       },
       errorMessage: isNowLocked
-        ? '3 hatalı deneme yapıldı. Güvenlik nedeniyle kod iptal edildi; lütfen yeni kod isteyin.'
+        ? '3 hatalı deneme yapıldı. Güvenlik nedeniyle kod iptal edildi; yeni kod isteyin.'
         : `Hatalı SMS kodu girdiniz. Kalan deneme hakkınız: ${remaining}`,
     };
   }
 
   return {
     verified: true,
+    verificationId: challenge.challengeId,
     updatedChallenge: {
       ...challenge,
       attempts: challenge.attempts + 1,
@@ -237,8 +335,8 @@ export async function verifySmsOtpCode(
 
 /**
  * Canlı Kamera (Selfie) Canlılık Analizi — Sıfır Fotoğraf Kaydı (Zero-Retention Biometric Check)
- * Video akışından 450ms arayla 2 kare alır, parlaklık, doku kontrastı ve canlı mikro-hareketi
- * analiz eder, ardından piksel tamponlarını (Uint8ClampedArray) sıfırlayarak bellekten siler.
+ * Video akışından 450ms arayla 2 kare alır; parlaklık, doku kontrastı, merkez bölge doluluğu
+ * ve canlı mikro-hareketi analiz eder, ardından piksel tamponlarını sıfırlayarak bellekten siler.
  */
 export async function analyzeLiveCameraFramesZeroRetention(
   videoElement: HTMLVideoElement
@@ -277,14 +375,11 @@ export async function analyzeLiveCameraFramesZeroRetention(
   let frame2Data: ImageData | null = null;
 
   try {
-    // 1. Kareyi yakala
     ctx.drawImage(videoElement, 0, 0, sampleWidth, sampleHeight);
     frame1Data = ctx.getImageData(0, 0, sampleWidth, sampleHeight);
 
-    // Canlılık (mikro-hareket) tespiti için 450ms bekle
     await new Promise((resolve) => setTimeout(resolve, 450));
 
-    // 2. Kareyi yakala
     ctx.drawImage(videoElement, 0, 0, sampleWidth, sampleHeight);
     frame2Data = ctx.getImageData(0, 0, sampleWidth, sampleHeight);
 
@@ -295,23 +390,33 @@ export async function analyzeLiveCameraFramesZeroRetention(
     let sumLuma = 0;
     let sumLumaSq = 0;
     let sumMotionDiff = 0;
+    let centerLumaSum = 0;
+    let centerCount = 0;
 
-    for (let i = 0; i < p2.length; i += 4) {
-      const luma1 = 0.299 * p1[i] + 0.587 * p1[i + 1] + 0.114 * p1[i + 2];
-      const luma2 = 0.299 * p2[i] + 0.587 * p2[i + 1] + 0.114 * p2[i + 2];
+    for (let y = 0; y < sampleHeight; y++) {
+      for (let x = 0; x < sampleWidth; x++) {
+        const i = (y * sampleWidth + x) * 4;
+        const luma1 = 0.299 * p1[i] + 0.587 * p1[i + 1] + 0.114 * p1[i + 2];
+        const luma2 = 0.299 * p2[i] + 0.587 * p2[i + 1] + 0.114 * p2[i + 2];
 
-      sumLuma += luma2;
-      sumLumaSq += luma2 * luma2;
-      sumMotionDiff += Math.abs(luma2 - luma1);
+        sumLuma += luma2;
+        sumLumaSq += luma2 * luma2;
+        sumMotionDiff += Math.abs(luma2 - luma1);
+
+        if (x >= 40 && x <= 120 && y >= 20 && y <= 100) {
+          centerLumaSum += luma2;
+          centerCount += 1;
+        }
+      }
     }
 
     const avgLuma = sumLuma / totalPixels;
+    const centerAvgLuma = centerCount > 0 ? centerLumaSum / centerCount : avgLuma;
     const variance = Math.max(0, sumLumaSq / totalPixels - avgLuma * avgLuma);
     const stdDevContrast = Math.sqrt(variance);
     const avgMotionDelta = sumMotionDiff / totalPixels;
 
-    // 1. Karanlık / Kapatılmış Kamera Kontrolü
-    if (avgLuma < 16) {
+    if (avgLuma < 18 || centerAvgLuma < 18) {
       return {
         ok: false,
         errorMessage:
@@ -319,8 +424,7 @@ export async function analyzeLiveCameraFramesZeroRetention(
       };
     }
 
-    // 2. Aşırı Parlak / Beyaz Ekran Kontrolü
-    if (avgLuma > 248) {
+    if (avgLuma > 246) {
       return {
         ok: false,
         errorMessage:
@@ -328,17 +432,15 @@ export async function analyzeLiveCameraFramesZeroRetention(
       };
     }
 
-    // 3. Düz Renk / Sahte Görüntü Kontrolü (Yüz hatları için minimum doku kontrastı)
-    if (stdDevContrast < 9) {
+    if (stdDevContrast < 10) {
       return {
         ok: false,
         errorMessage:
-          'Kamerada gerçek bir yüz dokusu algılanamadı. Lütfen kameranın önünde durduğunuzdan emin olun.',
+          'Kamerada gerçek bir yüz dokusu algılanamadı. Lütfen kameranın karşısında net biçimde durun.',
       };
     }
 
-    // 4. Donmuş Kare (Static Frame Spoofing) Kontrolü
-    if (avgMotionDelta < 0.08) {
+    if (avgMotionDelta < 0.1) {
       return {
         ok: false,
         errorMessage:
@@ -346,13 +448,13 @@ export async function analyzeLiveCameraFramesZeroRetention(
       };
     }
 
-    // Kriptografik Canlılık Kanıt Özeti (Fotoğrafın kendisi değil, yalnızca entropi imzası)
     const nonce = bytesToHex(window.crypto.getRandomValues(new Uint8Array(8)));
     const encoder = new TextEncoder();
     const rawProofPayload = encoder.encode(
-      `MIZAN-LIVENESS-V1|${avgLuma.toFixed(2)}|${stdDevContrast.toFixed(2)}|${avgMotionDelta.toFixed(3)}|${nonce}|${Date.now()}`
+      `MIZAN-LIVENESS-V2|${avgLuma.toFixed(2)}|${stdDevContrast.toFixed(2)}|${avgMotionDelta.toFixed(3)}|${nonce}|${Date.now()}`
     );
     const digest = await window.crypto.subtle.digest('SHA-256', rawProofPayload);
+    rawProofPayload.fill(0);
     const proofHash = `LIVENESS-TR-${bytesToHex(new Uint8Array(digest)).slice(0, 24)}`;
 
     return {
@@ -372,7 +474,6 @@ export async function analyzeLiveCameraFramesZeroRetention(
       },
     };
   } finally {
-    // KRİTİK GÜVENLİK ADIMI: Tüm kamera piksel verilerini RAM'den kalıcı olarak sıfırla
     if (frame1Data?.data) {
       frame1Data.data.fill(0);
     }
