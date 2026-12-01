@@ -1,29 +1,29 @@
 import { EncryptedIdentityEnvelope } from '../utils/cryptoVault';
 
 export type QuestionCategory =
-  | 'inanc_cemaat'
-  | 'siyaset_dunya_gorusu'
-  | 'meslek_yasam'
-  | 'takim_spor_hobi'
-  | 'sosyal_aliskanlik'
-  | 'iliski_sinirlari';
+  | 'iliski_beklenti'
+  | 'sosyal_ritim'
+  | 'iletisim_uyum'
+  | 'aliskanlik_ortam'
+  | 'kariyer_duzen'
+  | 'yasam_dunya';
 
 export interface QuestionOption {
   id: string;
   label: string;
   groupTag?:
-    | 'islam_muhafazakar'
-    | 'islam_geleneksel'
-    | 'sekuler'
-    | 'diger_inanc'
-    | 'ataturkcu'
-    | 'milliyetci'
-    | 'muhafazakar'
-    | 'sol_sosyal'
-    | 'liberal'
-    | 'apolitik'
+    | 'ciddi'
+    | 'rahat'
+    | 'sakin'
+    | 'sosyal'
+    | 'acik_iletisim'
+    | 'sakin_iletisim'
+    | 'mesafeli'
     | 'dengeli'
-    | 'diger';
+    | 'ozgur'
+    | 'sekuler'
+    | 'geleneksel'
+    | 'muhafazakar';
 }
 
 export interface FollowUpOption {
@@ -137,14 +137,14 @@ export interface CandidateProfile {
   smsVerified?: boolean;
   preferNotToSayTopics?: string[];
   tags: {
-    inanc: string;
-    mezhep: string;
-    cemaat: string;
-    siyaset: string;
-    takim: string;
-    spor: string;
-    alkol: string;
+    iliski: string;
+    ritim: string;
+    iletisim: string;
+    aliskanlik: string;
+    duzen: string;
+    hobi: string;
     giyim: string;
+    yasamTarzi: string;
   };
   allTraitIds: string[];
   excludedTraitIds: string[];

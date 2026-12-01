@@ -73,12 +73,12 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
     {
       num: '02',
       title: 'İşlenen Kişisel Veri Kategorileri ve Toplama Yöntemi',
-      body: 'Üyelik formu ve 6 haneli e-posta doğrulaması aracılığıyla elektronik ortamda; kimlik (ad, soyad, doğum tarihi, cinsiyet), iletişim (e-posta adresi ile yalnızca tercih etmeniz halinde cep telefonu veya Instagram kullanıcı adı), profil bilgileri (şehir, memleket, boy, fiziksel yapı, ilgi alanları), işlem güvenliği kayıtları (anahtarlı IP özeti, açık rıza zaman damgası) ve kendi tercihinizle paylaştığınız özel nitelikli kişisel veriler (inanç, mezhep, topluluk, siyasi görüş, yaşam tarzı) işlenir. Tüm sorularda ve alt sorularda "Bahsetmek İstemiyorum" seçeneği mevcuttur.',
+      body: 'Üyelik formu ve 6 haneli e-posta doğrulaması aracılığıyla elektronik ortamda; kimlik (ad, soyad, doğum tarihi, cinsiyet), iletişim (e-posta adresi ile yalnızca tercih etmeniz halinde cep telefonu veya Instagram kullanıcı adı), profil bilgileri (şehir, memleket, boy, fiziksel yapı, ilgi alanları), işlem güvenliği kayıtları (anahtarlı IP özeti, açık rıza zaman damgası) ve kendi tercihinizle paylaştığınız özel nitelikli kişisel veriler (yaşam tarzı, ilişki beklentisi ve dünya görüşü tercihleri) işlenir. Tüm sorularda ve alt sorularda "Bahsetmek İstemiyorum" seçeneği mevcuttur.',
     },
     {
       num: '03',
       title: 'İşleme Amaçları ve Hukuki Sebepleri (KVKK m.5 ve m.6)',
-      body: 'Kimlik, iletişim ve profil verileriniz üyelik sözleşmesinin kurulması ve ifası (KVKK m.5/2-c), 18+ yaş ve tekil hesap güvenliği ile yasal yükümlülüklerin yerine getirilmesi (m.5/2-ç) ve kötüye kullanım/saldırı önleme meşru menfaati (m.5/2-f) kapsamında işlenir. İnanç, mezhep, topluluk ve siyasi görüş yanıtlarınız ise yalnızca ayrı olarak verdiğiniz açık rızanıza (KVKK m.6/3-a) dayanarak uyum puanı hesaplamak ve kırmızı çizgi filtresi uygulamak amacıyla işlenir; kimlik tablonuzdan ayrı izole tabloda saklanır.',
+      body: 'Kimlik, iletişim ve profil verileriniz üyelik sözleşmesinin kurulması ve ifası (KVKK m.5/2-c), 18+ yaş ve tekil hesap güvenliği ile yasal yükümlülüklerin yerine getirilmesi (m.5/2-ç) ve kötüye kullanım/saldırı önleme meşru menfaati (m.5/2-f) kapsamında işlenir. Yaşam tarzı, ilişki beklentisi ve dünya görüşü yanıtlarınız ise yalnızca ayrı olarak verdiğiniz açık rızanıza (KVKK m.6/3-a) dayanarak uyum puanı hesaplamak ve kırmızı çizgi filtresi uygulamak amacıyla işlenir; kimlik tablonuzdan ayrı izole tabloda saklanır.',
     },
     {
       num: '04',
@@ -113,7 +113,7 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
       onChange: setC2,
       tag: 'KVKK m.6 Açık Rıza',
       title: 'Özel Nitelikli Kişisel Verilerimin İşlenmesine Açık Rıza Veriyorum',
-      desc: 'Her soruda ve alt soruda "Bahsetmek İstemiyorum" seçeneğini kullanabileceğimi bilerek; kendi irademle paylaşacağım inanç, mezhep, topluluk, siyasi görüş ve yaşam tarzı tercihlerimin yalnızca uyum analizi ve kırmızı çizgi elemesi amacıyla işlenmesine açık rıza veriyorum.',
+      desc: 'Her soruda ve alt soruda "Bahsetmek İstemiyorum" seçeneğini kullanabileceğimi bilerek; kendi irademle paylaşacağım yaşam tarzı, ilişki beklentisi ve dünya görüşü tercihlerimin yalnızca uyum analizi ve kırmızı çizgi elemesi amacıyla işlenmesine açık rıza veriyorum.',
     },
     {
       id: 'kvkk-c3',

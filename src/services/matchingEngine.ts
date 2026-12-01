@@ -34,42 +34,71 @@ function getOptionLabel(questionId: string, optionId: string, customText?: strin
   return optionId;
 }
 
+function isCompatibleGroupPair(a?: string, b?: string): boolean {
+  if (!a || !b) return false;
+  if (a === 'dengeli' || b === 'dengeli') return true;
+  if ((a === 'sekuler' && b === 'ozgur') || (a === 'ozgur' && b === 'sekuler')) return true;
+  if (
+    (a === 'geleneksel' && b === 'muhafazakar') ||
+    (a === 'muhafazakar' && b === 'geleneksel')
+  ) {
+    return true;
+  }
+  if (
+    (a === 'acik_iletisim' && b === 'sakin_iletisim') ||
+    (a === 'sakin_iletisim' && b === 'acik_iletisim')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+const NEUTRAL_FOLLOWUP_IDS = new Set([
+  'aile_net_degil',
+  'tempo_esnek',
+  'msg_dengeli',
+  'kb_karismam',
+  'kb_dengeli',
+  'dg_saygi_yeter',
+  'dg_farketmez',
+]);
+
 const QUESTION_TOPIC_MAP: Record<string, { main: string; subTopics: string[] }> = {
-  q_inanc: {
-    main: 'Dini çizgi ★',
-    subTopics: ['Dini yaşantı', 'Manevi uyum', 'Bayram & aile ritmi'],
+  q_iliski_amaci: {
+    main: 'İlişki beklentisi ★',
+    subTopics: ['Gelecek planı', 'Aile yaklaşımı'],
   },
-  q_cemaat_mezhep_ret: {
-    main: 'Mezhep & topluluk ★',
-    subTopics: ['Topluluk mesafesi ★', 'Aile sınırları'],
+  q_haftasonu_enerji: {
+    main: 'Hafta sonu ritmi',
+    subTopics: ['Sosyal enerji', 'Birlikte vakit geçirme'],
   },
-  q_siyasi_gorus: {
-    main: 'Siyasi görüş ★',
-    subTopics: ['Toplumsal bakış', 'Dünya görüşü'],
+  q_iletisim_tarzi: {
+    main: 'İletişim dili ★',
+    subTopics: ['Sorun çözme tarzı', 'Haberleşme dengesi'],
   },
-  q_meslek: {
-    main: 'Para yönetimi ★',
-    subTopics: ['Çalışma hayatı', 'Gelecek ve yerleşim'],
+  q_aliskanliklar: {
+    main: 'Sosyal ortam & alışkanlıklar ★',
+    subTopics: ['Akşam & eğlence ritmi', 'Alışkanlık uyumu'],
   },
-  q_takim: {
-    main: 'Yaşam temposu',
-    subTopics: ['Sosyal heyecan', 'Ortak aktivite'],
+  q_kariyer_paylasim: {
+    main: 'Ortak düzen & paylaşım',
+    subTopics: ['Maddi yaklaşım', 'Şehir ve gelecek düzeni'],
   },
-  q_spor: {
-    main: 'Düzen ve sorumluluk',
-    subTopics: ['Hafta sonu ritmi', 'Tatil ve dinlenme'],
+  q_hobi_kultur: {
+    main: 'Hobiler & ortak keyifler',
+    subTopics: ['Aktif yaşam', 'Günlük ilgi alanları'],
   },
-  q_alkol_sosyal: {
-    main: 'Sosyal ortam sınırları ★',
-    subTopics: ['Sosyal hayat', 'Alışkanlık uyumu'],
-  },
-  q_giyim: {
-    main: 'Giyim ayrıntıları',
-    subTopics: ['Estetik ve bakım', 'Dış görünüm uyumu'],
-  },
-  q_kiskanclik_sinirlar: {
+  q_iliski_sinirlari: {
     main: 'Güven ve özel alan ★',
-    subTopics: ['Sosyal medya sınırları', 'İletişim tarzı'],
+    subTopics: ['Sosyal medya sınırları', 'Karşılıklı özen'],
+  },
+  q_giyim_estetik: {
+    main: 'Stil & dış görünüş',
+    subTopics: ['Estetik ve bakım', 'Tarz uyumu'],
+  },
+  q_yasam_dunya: {
+    main: 'Yaşam tarzı & dünya görüşü ★',
+    subTopics: ['Hayata bakış', 'Temel değerler'],
   },
 };
 
@@ -79,12 +108,12 @@ export function analyzeCompatibility(
   userProfile?: UserSelfProfile
 ): MatchAnalysisResult {
   const categoryScoresMap: Record<QuestionCategory, { points: number; maxPoints: number }> = {
-    inanc_cemaat: { points: 0, maxPoints: 0 },
-    siyaset_dunya_gorusu: { points: 0, maxPoints: 0 },
-    meslek_yasam: { points: 0, maxPoints: 0 },
-    takim_spor_hobi: { points: 0, maxPoints: 0 },
-    sosyal_aliskanlik: { points: 0, maxPoints: 0 },
-    iliski_sinirlari: { points: 0, maxPoints: 0 },
+    iliski_beklenti: { points: 0, maxPoints: 0 },
+    sosyal_ritim: { points: 0, maxPoints: 0 },
+    iletisim_uyum: { points: 0, maxPoints: 0 },
+    aliskanlik_ortam: { points: 0, maxPoints: 0 },
+    kariyer_duzen: { points: 0, maxPoints: 0 },
+    yasam_dunya: { points: 0, maxPoints: 0 },
   };
 
   const sharedStrengths: string[] = [];
@@ -105,12 +134,6 @@ export function analyzeCompatibility(
     ) {
       userTraitIds.add(ans.selectedOptionId);
     }
-    if (
-      ans.questionId === 'q_siyasi_gorus' &&
-      ans.selectedOptionId === 'prefer_not_to_say'
-    ) {
-      userTraitIds.add('siy_belirtmeyen');
-    }
     for (const [fKey, subId] of Object.entries(ans.followUpSingleAnswers || {})) {
       if (
         !fKey.startsWith('red_') &&
@@ -127,23 +150,18 @@ export function analyzeCompatibility(
     }
   }
 
-  // Adayın siyasi görüşte "Bahsetmek İstemiyorum" seçmiş olması durumunda 'siy_belirtmeyen' kontrolü
   const effectiveCandTraitIds = new Set(candidate.allTraitIds);
-  if (candidate.preferNotToSayTopics?.includes('q_siyasi_gorus')) {
-    effectiveCandTraitIds.add('siy_belirtmeyen');
-  }
 
   // 1. Kırmızı Kutucuk (Kesinlikle Birlikte Olmam) Kontrolü
   evaluatedCriteriaCount += userRedExcludedIds.size + candidate.excludedTraitIds.length;
 
   if (
-    userRedExcludedIds.has('cem_hepsi') &&
-    Array.from(effectiveCandTraitIds).some(
-      (id) => id.startsWith('cem_') && id !== 'cem_bagimsiz'
-    )
+    userRedExcludedIds.has('alk_sosyal') &&
+    effectiveCandTraitIds.has('alk_gece_hayati') &&
+    !userRedExcludedIds.has('alk_gece_hayati')
   ) {
     blockedReasons.push(
-      `Topluluk Kırmızı Çizginiz: Aday "${candidate.tags.cemaat || 'seçtiğiniz bir topluluk'}" yapısına yakın.`
+      'Kırmızı Kutucuk Filtreniz: "Alkol kullanması" seçeneğini kesinlikle istemediğinizi belirttiniz.'
     );
   }
 
@@ -163,10 +181,8 @@ export function analyzeCompatibility(
   }
 
   if (
-    candidate.excludedTraitIds.includes('cem_hepsi') &&
-    Array.from(userTraitIds).some(
-      (id) => id.startsWith('cem_') && id !== 'cem_bagimsiz'
-    )
+    candidate.excludedTraitIds.includes('alk_sosyal') &&
+    userTraitIds.has('alk_gece_hayati')
   ) {
     blockedReasons.push('Karşı tarafın kırmızı çizgi filtresiyle uyuşmazlık tespit edildi.');
   }
@@ -178,7 +194,7 @@ export function analyzeCompatibility(
     }
   }
 
-  // 2. Soru Bazlı + Alt Soru Bazlı Hassas Uyum Hesaplama
+  // 2. Soru Bazlı + Alt Soru Bazlı Dengeli Uyum Hesaplama
   for (const q of QUESTIONS) {
     const ans = userAnswers[q.id];
     const catBucket = categoryScoresMap[q.category];
@@ -213,19 +229,12 @@ export function analyzeCompatibility(
 
       if (userGroup && candGroup && userGroup === candGroup) {
         catBucket.points += 88;
-        sharedStrengths.push(`${q.categoryLabel} konusunda hayata bakışınız birbirine çok yakın.`);
+        sharedStrengths.push(`${q.categoryLabel} konusunda yaklaşımınız birbirine çok yakın.`);
         if (topicBundle) {
           matchedSet.add(topicBundle.main);
           topicBundle.subTopics.forEach((t) => matchedSet.add(t));
         }
-      } else if (
-        (userGroup === 'dengeli' &&
-          (candGroup === 'muhafazakar' || candGroup === 'sekuler' || candGroup === 'ataturkcu')) ||
-        (candGroup === 'dengeli' &&
-          (userGroup === 'muhafazakar' || userGroup === 'sekuler' || userGroup === 'ataturkcu')) ||
-        (userGroup === 'islam_muhafazakar' && candGroup === 'islam_geleneksel') ||
-        (userGroup === 'islam_geleneksel' && candGroup === 'islam_muhafazakar')
-      ) {
+      } else if (isCompatibleGroupPair(userGroup, candGroup)) {
         catBucket.points += 76;
         if (topicBundle) {
           matchedSet.add(topicBundle.main);
@@ -237,14 +246,24 @@ export function analyzeCompatibility(
             `${q.categoryLabel}: Sen "${userOptLabel}" derken aday "${candMatchingOption.label}" diyor.`
           );
         }
-      } else if (q.category === 'takim_spor_hobi' || q.category === 'meslek_yasam') {
+      } else if (q.id === 'q_hobi_kultur') {
         catBucket.points += 82;
         if (topicBundle) {
           matchedSet.add(topicBundle.main);
           if (topicBundle.subTopics[0]) matchedSet.add(topicBundle.subTopics[0]);
         }
+      } else if (q.category === 'sosyal_ritim' || q.category === 'kariyer_duzen') {
+        catBucket.points += 64;
+        if (topicBundle) {
+          if (topicBundle.subTopics[0]) differingSet.add(topicBundle.subTopics[0]);
+        }
+        if (candMatchingOption) {
+          talkingPoints.push(
+            `${q.categoryLabel}: Sen "${userOptLabel}" seçtin, aday ise "${candMatchingOption.label}" diyor.`
+          );
+        }
       } else {
-        catBucket.points += 34;
+        catBucket.points += 38;
         if (topicBundle) {
           differingSet.add(topicBundle.main);
           if (topicBundle.subTopics[0]) differingSet.add(topicBundle.subTopics[0]);
@@ -257,7 +276,7 @@ export function analyzeCompatibility(
       }
     }
 
-    // Alt soru (Follow-Up) puanlaması (Mezhep, Cemaat, Maddi Yaklaşım, Giyim Beklentisi, Hafta Sonu)
+    // Alt soru (Follow-Up) puanlaması
     const followUpEntries = Object.entries(ans.followUpSingleAnswers || {});
     for (const [fKey, subSelectedId] of followUpEntries) {
       if (
@@ -273,10 +292,10 @@ export function analyzeCompatibility(
       evaluatedCriteriaCount += 1;
       if (candidate.allTraitIds.includes(subSelectedId)) {
         catBucket.points += 35;
-      } else if (subSelectedId === 'mezhep_ayrim_yok' || subSelectedId === 'sek_farketmez') {
+      } else if (NEUTRAL_FOLLOWUP_IDS.has(subSelectedId)) {
         catBucket.points += 30;
       } else {
-        catBucket.points += 14;
+        catBucket.points += 15;
       }
     }
   }
@@ -318,12 +337,12 @@ export function analyzeCompatibility(
   });
 
   const weights: Record<QuestionCategory, number> = {
-    inanc_cemaat: 1.55,
-    siyaset_dunya_gorusu: 1.4,
-    sosyal_aliskanlik: 1.35,
-    iliski_sinirlari: 1.3,
-    meslek_yasam: 1.0,
-    takim_spor_hobi: 0.9,
+    iliski_beklenti: 1.45,
+    iletisim_uyum: 1.4,
+    yasam_dunya: 1.35,
+    aliskanlik_ortam: 1.25,
+    sosyal_ritim: 1.05,
+    kariyer_duzen: 1.05,
   };
 
   let weightedTotal = 0;
@@ -356,16 +375,16 @@ export function analyzeCompatibility(
     tier = 'yuksek_uyum';
     verdictBadge = 'Çok yüksek uyum';
     topPercentileLabel = 'adaylarınız arasında ilk %2';
-    verdictHeadline = `Yüzde ${overallScore} uyumlu: Temel değerleriniz neredeyse birebir örtüşüyor.`;
+    verdictHeadline = `Yüzde ${overallScore} uyumlu: İlişki beklentiniz ve yaşam ritminiz neredeyse birebir örtüşüyor.`;
     verdictAdvice =
-      'İnanç, siyasi duruş, sosyal ortam sınırları ve ilişki beklentileriniz son derece uyumlu.';
+      'İlişki amacı, iletişim tarzı, alışkanlıklar ve yaşam çizginiz son derece uyumlu.';
   } else if (overallScore >= 78) {
     tier = 'ciddi_uyum';
     verdictBadge = 'Yüksek uyum';
     topPercentileLabel = 'adaylarınız arasında ilk %5';
     verdictHeadline = `Yüzde ${overallScore} uyumlu: Çok sağlam ve dengeli bir tanışma potansiyeli var.`;
     verdictAdvice =
-      'Ana çizgileriniz güçlü biçimde uyuşuyor. Ufak alışkanlık farkları sohbetinize zenginlik katacaktır.';
+      'Ana çizgileriniz güçlü biçimde uyuşuyor. Ufak ritim farkları sohbetinize zenginlik katacaktır.';
   } else if (overallScore >= 60) {
     tier = 'sans_denenebilir';
     verdictBadge = 'Dengeli uyum';
@@ -377,7 +396,7 @@ export function analyzeCompatibility(
     tier = 'dusuk_uyum';
     verdictBadge = 'Düşük uyum';
     topPercentileLabel = isBlockedByRedFilter ? 'kırmızı çizgi uyuşmazlığı' : 'düşük kriter uyumu';
-    verdictHeadline = `Yüzde ${overallScore} uyumlu: Seçtiğiniz kırmızı kutucuklarda veya temel görüşlerde zıtlık var.`;
+    verdictHeadline = `Yüzde ${overallScore} uyumlu: Seçtiğiniz kırmızı çizgilerde veya temel beklentilerde fark var.`;
     verdictAdvice =
       'Kesinlikle istemediğinizi belirttiğiniz kriterlerden en az biri bu adayda mevcut veya yaşam tarzlarınız uzak.';
   }

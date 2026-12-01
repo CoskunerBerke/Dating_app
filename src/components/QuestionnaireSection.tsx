@@ -531,24 +531,9 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
   const handleToggleRedExclusion = (fBlock: FollowUpBlock, optionId: string) => {
     const blockOptionIds = new Set(fBlock.options.map((o) => o.id));
     const exists = currentAnswer.excludedRedIds.includes(optionId);
-    let updatedRed: string[];
-
-    if (exists) {
-      updatedRed = currentAnswer.excludedRedIds.filter((id) => id !== optionId);
-    } else if (optionId === 'cem_hepsi') {
-      // "Tüm Cemaat Yapıları" seçilince aynı bloktaki tekil cemaat seçimlerini sadeleştir
-      updatedRed = [
-        ...currentAnswer.excludedRedIds.filter((id) => !blockOptionIds.has(id)),
-        'cem_hepsi',
-      ];
-    } else {
-      updatedRed = [
-        ...(blockOptionIds.has('cem_hepsi')
-          ? currentAnswer.excludedRedIds.filter((id) => id !== 'cem_hepsi')
-          : currentAnswer.excludedRedIds),
-        optionId,
-      ];
-    }
+    const updatedRed = exists
+      ? currentAnswer.excludedRedIds.filter((id) => id !== optionId)
+      : [...currentAnswer.excludedRedIds, optionId];
 
     const nextFollowUpSingle = { ...currentAnswer.followUpSingleAnswers };
     if (updatedRed.some((id) => blockOptionIds.has(id))) {
@@ -1733,12 +1718,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                           {selectedSingle === 'no_restriction' && (
                             <Check className="w-3.5 h-3.5 shrink-0" />
                           )}
-                          <span>
-                            {fBlock.id === 'red_aliskanliklar' ||
-                            fBlock.id === 'red_iliski_davranislari'
-                              ? 'Kısıtlamam yok / Fark etmez'
-                              : 'Kısıtlamam yok / Hepsiyle olabilir'}
-                          </span>
+                          <span>Kısıtlamam yok / Fark etmez</span>
                         </button>
 
                         {fBlock.allowPreferNotToSay && (

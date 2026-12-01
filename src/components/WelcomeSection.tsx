@@ -16,7 +16,7 @@ export const WelcomeSection: React.FC<WelcomeSectionProps> = ({
   const steps = [
     {
       title: 'Kırmızı çizgini baştan çiz',
-      desc: 'İnanç, yaşam tarzı, alışkanlıklar ve ilişki sınırlarını ilk gün netleştir. Anlaşamayacağın profiller karşına hiç çıkmaz.',
+      desc: 'İlişki beklentin, alışkanlıkların, yaşam tarzın ve sınırlarını ilk gün netleştir. Anlaşamayacağın profiller karşına hiç çıkmaz.',
     },
     {
       title: 'Kaydırmak yok, net uyum var',
@@ -150,7 +150,7 @@ export const WelcomeSection: React.FC<WelcomeSectionProps> = ({
                         Zeynep, 27
                       </div>
                       <div className="text-xs text-neutral-500 mt-0.5">
-                        İstanbul · 9 soruda temel değerler örtüşüyor
+                        İstanbul · 9 soruda yaşam ritmi ve beklenti örtüşüyor
                       </div>
                     </div>
                     <div className="text-right shrink-0">

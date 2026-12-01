@@ -748,15 +748,22 @@ function decodeStoredAnswerRow(row) {
   };
 }
 
+function isActiveValidAnswer(a) {
+  if (!a || !a.question_id) return false;
+  const allowedOpts = VALID_OPTIONS_BY_QUESTION.get(a.question_id);
+  return Boolean(allowedOpts && allowedOpts.has(a.selected_option_id));
+}
+
 function extractPreferNotToSayTopics(answerRows) {
   const topics = new Set();
   for (const a of answerRows || []) {
+    if (!isActiveValidAnswer(a)) continue;
     if (a.selected_option_id === 'prefer_not_to_say' && a.question_id) {
       topics.add(String(a.question_id));
     }
     if (a.follow_up_answers && typeof a.follow_up_answers === 'object') {
       for (const [fuId, val] of Object.entries(a.follow_up_answers)) {
-        if (val === 'prefer_not_to_say' && fuId) {
+        if (val === 'prefer_not_to_say' && fuId && VALID_FOLLOWUP_OPTIONS.has(String(fuId))) {
           topics.add(String(fuId));
         }
       }
@@ -844,7 +851,9 @@ const server = http.createServer(async (req, res) => {
          FROM kullanici_cevaplari WHERE blind_user_token = $1`,
         [session.blindUserToken]
       );
-      const selfAnswers = selfAnsRes.rows.map(decodeStoredAnswerRow);
+      const selfAnswers = selfAnsRes.rows
+        .map(decodeStoredAnswerRow)
+        .filter(isActiveValidAnswer);
 
       // SUNUCU İÇİ 9 SORU KAPISI: 9 soruyu tamamlamadan üye havuzu kazınamaz!
       if (selfAnswers.length < 9) {
@@ -913,7 +922,9 @@ const server = http.createServer(async (req, res) => {
           continue;
         }
 
-        const candAnswers = answersByToken.get(row.blind_user_token) || [];
+        const candAnswers = (answersByToken.get(row.blind_user_token) || []).filter(
+          isActiveValidAnswer
+        );
         // 9 soruyu henüz bitirmemiş yarım profilleri havuzda gösterme
         if (candAnswers.length < 9) {
           continue;
@@ -975,14 +986,14 @@ const server = http.createServer(async (req, res) => {
           relationState,
           ...(isMutual ? { preferNotToSayTopics } : {}),
           tags: {
-            inanc: '',
-            mezhep: '',
-            cemaat: '',
-            siyaset: '',
-            takim: '',
-            spor: '',
-            alkol: '',
+            iliski: '',
+            ritim: '',
+            iletisim: '',
+            aliskanlik: '',
+            duzen: '',
+            hobi: '',
             giyim: '',
+            yasamTarzi: '',
           },
           allTraitIds: [],
           excludedTraitIds: [],
@@ -1415,6 +1426,7 @@ const server = http.createServer(async (req, res) => {
       const answersMap = {};
       for (const rawAns of ansRes.rows) {
         const a = decodeStoredAnswerRow(rawAns);
+        if (!isActiveValidAnswer(a)) continue;
         answersMap[a.question_id] = {
           questionId: a.question_id,
           selectedOptionId: a.selected_option_id,
@@ -1890,6 +1902,15 @@ const server = http.createServer(async (req, res) => {
         savedCount += 1;
       }
 
+      if (savedCount > 0) {
+        await client.query(
+          `DELETE FROM kullanici_cevaplari
+           WHERE blind_user_token = $1
+             AND NOT (question_id = ANY($2::varchar[]))`,
+          [session.blindUserToken, Array.from(VALID_OPTIONS_BY_QUESTION.keys())]
+        );
+      }
+
       await writeAuditLog(client, session.blindUserToken, 'SPECIAL_CATEGORY_ANSWERS_SAVED', ipHash);
       await client.query('COMMIT');
       return sendJson(res, 200, { ok: true, savedCount });
@@ -1983,8 +2004,12 @@ const server = http.createServer(async (req, res) => {
         ),
       ]);
 
-      const decodedSelfAnswers = selfAnsRes.rows.map(decodeStoredAnswerRow);
-      const decodedTargetAnswers = targetAnsRes.rows.map(decodeStoredAnswerRow);
+      const decodedSelfAnswers = selfAnsRes.rows
+        .map(decodeStoredAnswerRow)
+        .filter(isActiveValidAnswer);
+      const decodedTargetAnswers = targetAnsRes.rows
+        .map(decodeStoredAnswerRow)
+        .filter(isActiveValidAnswer);
 
       if (decodedSelfAnswers.length < 9 || decodedTargetAnswers.length < 9) {
         await client.query('ROLLBACK');
