@@ -206,7 +206,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
               {profile.age} yaş · {profile.city} (Aslen {profile.hometown})
             </div>
             <div className="text-xs text-[#6B665D] mt-0.5">
-              SMS doğrulandı · 9 soru tamamlandı
+              E-posta doğrulandı · 9 soru tamamlandı
             </div>
           </div>
         </div>

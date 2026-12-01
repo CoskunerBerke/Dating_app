@@ -105,7 +105,7 @@ export async function sealIdentityWithAes256Gcm(identityPayload: {
     // Oturuma özel 128-bit CSPRNG tuz ile tek yönlü SHA-256 Blind Token üret
     const sessionSalt = bytesToHex(window.crypto.getRandomValues(new Uint8Array(16)));
     const blindSeed = encoder.encode(
-      `${identityPayload.phoneNumber}|${identityPayload.birthDate}|${sessionSalt}`
+      `${identityPayload.email.toLowerCase()}|${identityPayload.birthDate}|${sessionSalt}`
     );
     const hashBuffer = await window.crypto.subtle.digest('SHA-256', blindSeed);
     const blindUserToken = `BLIND-TR-${bytesToHex(new Uint8Array(hashBuffer)).slice(0, 24)}`;

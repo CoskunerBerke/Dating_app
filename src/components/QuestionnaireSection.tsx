@@ -41,9 +41,9 @@ import {
 } from '../utils/security';
 import { sealIdentityWithAes256Gcm } from '../utils/cryptoVault';
 import {
-  SmsOtpChallenge,
-  issueSecureSmsOtpChallenge,
-  verifySmsOtpCode,
+  EmailOtpChallenge,
+  issueSecureEmailOtpChallenge,
+  verifyEmailOtpCode,
 } from '../utils/verificationSecurity';
 import {
   registerUserOnTurkiyeServer,
@@ -127,26 +127,26 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
   const [alreadyRegisteredConflict, setAlreadyRegisteredConflict] = useState(false);
   const [isSealingVault, setIsSealingVault] = useState(false);
 
-  // SMS OTP Durumları
-  const [smsChallenge, setSmsChallenge] = useState<SmsOtpChallenge | null>(null);
+  // E-posta 6 Haneli OTP Durumları
+  const [emailChallenge, setEmailChallenge] = useState<EmailOtpChallenge | null>(null);
   const [otpInput, setOtpInput] = useState('');
   const [sandboxPreviewCode, setSandboxPreviewCode] = useState<string | null>(null);
-  const [smsError, setSmsError] = useState<string | null>(null);
-  const [smsCooldownSec, setSmsCooldownSec] = useState(0);
+  const [otpError, setOtpError] = useState<string | null>(null);
+  const [otpCooldownSec, setOtpCooldownSec] = useState(0);
   const [otpExpirySec, setOtpExpirySec] = useState(0);
-  const [isDispatchingSms, setIsDispatchingSms] = useState(false);
-  const [isVerifyingSms, setIsVerifyingSms] = useState(false);
+  const [isDispatchingOtp, setIsDispatchingOtp] = useState(false);
+  const [isVerifyingOtp, setIsVerifyingOtp] = useState(false);
 
   const maxAdultBirthDate = getMaxAdultBirthDateIso();
 
   useEffect(() => {
-    if (smsCooldownSec <= 0 && otpExpirySec <= 0) return;
+    if (otpCooldownSec <= 0 && otpExpirySec <= 0) return;
     const timer = setInterval(() => {
-      setSmsCooldownSec((prev) => Math.max(0, prev - 1));
+      setOtpCooldownSec((prev) => Math.max(0, prev - 1));
       setOtpExpirySec((prev) => Math.max(0, prev - 1));
     }, 1000);
     return () => clearInterval(timer);
-  }, [smsCooldownSec, otpExpirySec]);
+  }, [otpCooldownSec, otpExpirySec]);
 
   const currentQuestion = QUESTIONS[currentIndex] || QUESTIONS[0];
   const currentAnswer: UserAnswer = answers[currentQuestion.id] || {
@@ -186,60 +186,59 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
   });
 
   // =========================================================================
-  // SMS OTP GÖNDERİM & DOĞRULAMA
+  // E-POSTA 6 HANELİ OTP GÖNDERİM & DOĞRULAMA
   // =========================================================================
-  const handleSendSmsOtp = async () => {
-    setSmsError(null);
+  const handleSendEmailOtp = async () => {
+    setOtpError(null);
     setValidationError(null);
     setAlreadyRegisteredConflict(false);
 
-    if (!isValidTurkishMobile(profile.phoneNumber)) {
-      setSmsError(
-        'Geçerli bir Türkiye cep telefonu numarası gir (05XX XXX XX XX).'
-      );
+    const cleanEmail = sanitizeEmail(profile.email);
+    if (!isValidEmail(cleanEmail)) {
+      setOtpError('Lütfen geçerli bir e-posta adresi gir.');
       return;
     }
 
-    if (smsCooldownSec > 0) {
-      setSmsError(`Yeni kod istemek için ${smsCooldownSec} saniye bekleyin.`);
+    if (otpCooldownSec > 0) {
+      setOtpError(`Yeni kod istemek için ${otpCooldownSec} saniye bekleyin.`);
       return;
     }
 
-    setIsDispatchingSms(true);
+    setIsDispatchingOtp(true);
     try {
-      const resp = await issueSecureSmsOtpChallenge(profile.phoneNumber);
+      const resp = await issueSecureEmailOtpChallenge(cleanEmail);
       if (!resp.ok || !resp.challenge) {
-        setSmsError(resp.errorMessage || 'SMS doğrulama kodu gönderilemedi.');
+        setOtpError(resp.errorMessage || 'Doğrulama kodu gönderilemedi.');
         return;
       }
-      setSmsChallenge(resp.challenge);
+      setEmailChallenge(resp.challenge);
       setSandboxPreviewCode(resp.sandboxPreviewCode || null);
       setOtpInput('');
-      setSmsCooldownSec(45);
+      setOtpCooldownSec(45);
       setOtpExpirySec(120);
     } finally {
-      setIsDispatchingSms(false);
+      setIsDispatchingOtp(false);
     }
   };
 
-  const handleVerifySmsOtp = async () => {
-    setSmsError(null);
-    if (!smsChallenge) {
-      setSmsError('Önce SMS doğrulama kodu göndermelisin.');
+  const handleVerifyEmailOtp = async () => {
+    setOtpError(null);
+    if (!emailChallenge) {
+      setOtpError('Önce e-posta doğrulama kodu göndermelisin.');
       return;
     }
 
-    setIsVerifyingSms(true);
+    setIsVerifyingOtp(true);
     try {
-      const result = await verifySmsOtpCode(
-        smsChallenge,
+      const result = await verifyEmailOtpCode(
+        emailChallenge,
         otpInput,
-        profile.phoneNumber
+        profile.email
       );
-      setSmsChallenge(result.updatedChallenge);
+      setEmailChallenge(result.updatedChallenge);
 
       if (!result.verified) {
-        setSmsError(result.errorMessage || 'SMS kodu doğrulanamadı.');
+        setOtpError(result.errorMessage || 'Doğrulama kodu hatalı.');
         return;
       }
 
@@ -248,13 +247,14 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
       setOtpExpirySec(0);
       onUpdateProfile({
         ...profile,
+        emailVerified: true,
         smsVerified: true,
-        smsVerificationId:
+        emailVerificationId:
           result.verificationId || result.updatedChallenge.challengeId,
-        smsVerificationProof: result.verificationProof,
+        emailVerificationProof: result.verificationProof,
       });
     } finally {
-      setIsVerifyingSms(false);
+      setIsVerifyingOtp(false);
     }
   };
 
@@ -274,11 +274,8 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
     if (!isValidEmail(profile.email)) {
       return 'Lütfen geçerli bir e-posta adresi gir.';
     }
-    if (!isValidTurkishMobile(profile.phoneNumber)) {
-      return 'Lütfen geçerli bir Türkiye cep telefonu numarası gir (05XX XXX XX XX).';
-    }
-    if (!profile.smsVerified) {
-      return 'Devam etmek için telefon numaranı 6 haneli SMS koduyla doğrulamalısın.';
+    if (!profile.emailVerified) {
+      return 'Devam etmek için e-posta adresini 6 haneli doğrulama koduyla onaylamalısın.';
     }
     return null;
   };
@@ -291,16 +288,16 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
       return 'Lütfen memleketini seç.';
     }
     if (
+      profile.preferredContactPlatform === 'whatsapp' &&
+      !isValidTurkishMobile(profile.phoneNumber)
+    ) {
+      return 'İletişim kanalı WhatsApp seçili olduğu için geçerli bir Türkiye cep telefonu numarası gir (05XX XXX XX XX).';
+    }
+    if (
       profile.preferredContactPlatform === 'instagram' &&
       !isValidInstagramHandle(profile.instagramHandle)
     ) {
       return 'İletişim kanalı Instagram seçili olduğu için geçerli bir kullanıcı adı gir.';
-    }
-    if (
-      profile.instagramHandle.trim().length > 0 &&
-      !isValidInstagramHandle(profile.instagramHandle)
-    ) {
-      return 'Instagram kullanıcı adı geçersiz karakter içeriyor.';
     }
     if (profile.characterTraits.length < 2) {
       return 'Lütfen seni tanımlayan en az 2 özellik seç.';
@@ -343,29 +340,40 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
     setIsSealingVault(true);
     try {
       const calculatedAge = calculateAgeFromBirthDate(profile.birthDate);
+      const effectivePhone =
+        profile.preferredContactPlatform === 'whatsapp'
+          ? profile.phoneNumber.trim()
+          : '';
+      const effectiveInstagram =
+        profile.preferredContactPlatform === 'instagram'
+          ? profile.instagramHandle.trim()
+          : '';
+
       const envelope = await sealIdentityWithAes256Gcm({
         firstName: profile.firstName.trim(),
         lastName: profile.lastName.trim(),
-        phoneNumber: profile.phoneNumber.trim(),
+        phoneNumber: effectivePhone,
         email: profile.email.trim(),
         birthDate: profile.birthDate,
         hometown: profile.hometown,
         city: profile.city,
-        instagramHandle: profile.instagramHandle.trim(),
+        instagramHandle: effectiveInstagram,
         preferredContactChannel: profile.preferredContactPlatform,
       });
 
       const nextProfile: UserSelfProfile = {
         ...profile,
         age: calculatedAge,
-        whatsappNumber: profile.phoneNumber.trim(),
+        phoneNumber: effectivePhone,
+        whatsappNumber: effectivePhone,
+        instagramHandle: effectiveInstagram,
         contactPreferenceConfirmed: true,
         registrationCompleted: true,
         encryptedEnvelope: envelope,
       };
 
       if (profile.serverSessionToken) {
-        // Oturumu zaten açık üye profilini güncelliyor (yeni SMS gerekmez)
+        // Oturumu zaten açık üye profilini güncelliyor (yeni doğrulama kodu gerekmez)
         const updResp = await updateProfileOnTurkiyeServer(
           profile.serverSessionToken,
           nextProfile
@@ -539,7 +547,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
               {
                 num: 1 as const,
                 code: '1A',
-                label: 'Kimlik & SMS',
+                label: 'Kimlik & E-posta',
                 unlocked: true,
                 done: isSubStep1Done,
               },
@@ -586,7 +594,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
             })}
           </div>
 
-          {/* KART 1A: KİMLİK & SMS DOĞRULAMA */}
+          {/* KART 1A: KİMLİK & E-POSTA DOĞRULAMA */}
           {regSubStep === 1 && (
             <div className="bg-white rounded-lg border border-[#E2DDD3] p-6 sm:p-8 space-y-6 animate-section-enter">
               <div className="border-b border-[#EBE6DD] pb-5 flex flex-wrap items-end justify-between gap-3">
@@ -595,10 +603,10 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     Adım 01 · Yeni Üyelik
                   </p>
                   <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#141413] mt-1">
-                    Temel bilgilerin ve telefon doğrulaması
+                    Temel bilgilerin ve e-posta doğrulaması
                   </h1>
                   <p className="text-xs sm:text-sm text-[#5C574F] mt-1.5">
-                    Soyadın, e-posta adresin ve numaran diğer üyelere görünmez.
+                    Soyadın ve e-posta adresin diğer üyelere görünmez.
                   </p>
                 </div>
                 {!profile.registrationCompleted && (
@@ -666,9 +674,9 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                   />
                 </div>
 
-                <div>
+                <div className="sm:col-span-2">
                   <label className="flex items-center justify-between text-xs font-semibold text-[#141413] mb-1.5">
-                    <span>Doğum Tarihi</span>
+                    <span>Doğum Tarihi (18+ Zorunlu)</span>
                     {agePreview >= 18 && (
                       <span className="text-[11px] font-semibold text-[#1B4D3E]">
                         {agePreview} yaş
@@ -693,40 +701,15 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4CEC3] bg-[#FAF8F4] text-[#141413] focus:outline-none focus:border-[#141413] focus:bg-white transition-colors"
                   />
                 </div>
-
-                <div>
-                  <label className="flex items-center justify-between text-xs font-semibold text-[#141413] mb-1.5">
-                    <span>E-posta Adresi</span>
-                    {isValidEmail(profile.email) && (
-                      <Check className="w-3.5 h-3.5 text-[#1B4D3E]" />
-                    )}
-                  </label>
-                  <input
-                    type="email"
-                    maxLength={80}
-                    autoComplete="email"
-                    value={profile.email}
-                    onChange={(e) => {
-                      setValidationError(null);
-                      onUpdateProfile({
-                        ...profile,
-                        email: sanitizeEmail(e.target.value),
-                        registrationCompleted: false,
-                      });
-                    }}
-                    placeholder="ornek@eposta.com"
-                    className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4CEC3] bg-[#FAF8F4] text-[#141413] focus:outline-none focus:border-[#141413] focus:bg-white transition-colors"
-                  />
-                </div>
               </div>
 
-              {/* Cep Telefonu & 6 Haneli SMS Doğrulama */}
+              {/* E-posta Adresi & 6 Haneli Doğrulama Kodu */}
               <div className="p-4 sm:p-5 rounded-md bg-[#FAF8F4] border border-[#E2DDD3] space-y-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="text-xs font-semibold text-[#141413]">
-                    Cep Telefonu ve SMS Doğrulaması
+                    E-posta Adresi ve 6 Haneli Doğrulama Kodu
                   </label>
-                  {profile.smsVerified && (
+                  {profile.emailVerified && (
                     <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#1B4D3E]">
                       <Check className="w-3.5 h-3.5" />
                       <span>Doğrulandı</span>
@@ -736,59 +719,57 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
 
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
                   <input
-                    type="tel"
-                    inputMode="tel"
-                    maxLength={16}
-                    autoComplete="tel"
+                    type="email"
+                    maxLength={100}
+                    autoComplete="email"
                     disabled={Boolean(profile.serverSessionToken)}
-                    value={profile.phoneNumber}
+                    value={profile.email}
                     onChange={(e) => {
                       if (profile.serverSessionToken) return;
                       setValidationError(null);
-                      setSmsError(null);
+                      setOtpError(null);
                       setAlreadyRegisteredConflict(false);
-                      const formatted = formatTurkishMobileInput(e.target.value);
                       onUpdateProfile({
                         ...profile,
-                        phoneNumber: formatted,
-                        whatsappNumber: formatted,
+                        email: sanitizeEmail(e.target.value),
+                        emailVerified: false,
                         smsVerified: false,
-                        smsVerificationId: undefined,
-                        smsVerificationProof: undefined,
+                        emailVerificationId: undefined,
+                        emailVerificationProof: undefined,
                         registrationCompleted: false,
                       });
                     }}
-                    placeholder="0532 123 45 67"
-                    className={`flex-1 px-3.5 py-2.5 text-sm rounded-md border border-[#D4CEC3] font-mono font-medium text-[#141413] focus:outline-none focus:border-[#141413] ${
+                    placeholder="ornek@eposta.com"
+                    className={`flex-1 px-3.5 py-2.5 text-sm rounded-md border border-[#D4CEC3] font-medium text-[#141413] focus:outline-none focus:border-[#141413] ${
                       profile.serverSessionToken
                         ? 'bg-[#F0ECE4] text-[#5C574F] cursor-not-allowed'
                         : 'bg-white'
                     }`}
                   />
 
-                  {!profile.smsVerified && (
+                  {!profile.emailVerified && (
                     <button
                       type="button"
                       disabled={
-                        isDispatchingSms ||
-                        smsCooldownSec > 0 ||
-                        !isValidTurkishMobile(profile.phoneNumber)
+                        isDispatchingOtp ||
+                        otpCooldownSec > 0 ||
+                        !isValidEmail(profile.email)
                       }
-                      onClick={handleSendSmsOtp}
+                      onClick={handleSendEmailOtp}
                       className="px-4 py-2.5 rounded-md bg-[#141413] hover:bg-[#2A2A28] disabled:opacity-40 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
                     >
-                      {isDispatchingSms
+                      {isDispatchingOtp
                         ? 'Gönderiliyor...'
-                        : smsCooldownSec > 0
-                        ? `Yeni Kod (${smsCooldownSec}s)`
-                        : smsChallenge
+                        : otpCooldownSec > 0
+                        ? `Yeni Kod (${otpCooldownSec}s)`
+                        : emailChallenge
                         ? 'Yeni Kod Gönder'
-                        : 'SMS Kodu Gönder'}
+                        : 'Kod Gönder'}
                     </button>
                   )}
                 </div>
 
-                {!profile.smsVerified && (
+                {!profile.emailVerified && (
                   <>
                     {sandboxPreviewCode && (
                       <div className="p-3 rounded-md bg-[#141413] text-[#F7F5F0] flex flex-wrap items-center justify-between gap-3 text-xs animate-section-enter">
@@ -810,8 +791,13 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                       </div>
                     )}
 
-                    {smsChallenge && !smsChallenge.lockedOut && (
+                    {emailChallenge && !emailChallenge.lockedOut && (
                       <div className="space-y-2.5 pt-1 animate-section-enter">
+                        {!sandboxPreviewCode && (
+                          <p className="text-xs text-[#1B4D3E] bg-[#F4F9F6] border border-[#CFE0D7] rounded-md px-3 py-2">
+                            6 haneli kod <strong>{emailChallenge.normalizedEmail}</strong> adresine gönderildi. Gelen kutusu veya Gereksiz/Spam klasörünü kontrol et.
+                          </p>
+                        )}
                         <div className="flex items-center justify-between text-[11px] text-[#6B665D]">
                           <span className="inline-flex items-center gap-1">
                             <Clock className="w-3.5 h-3.5" />
@@ -821,9 +807,9 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                             Kalan hak:{' '}
                             {Math.max(
                               0,
-                              smsChallenge.maxAttempts - smsChallenge.attempts
+                              emailChallenge.maxAttempts - emailChallenge.attempts
                             )}{' '}
-                            / {smsChallenge.maxAttempts}
+                            / {emailChallenge.maxAttempts}
                           </span>
                         </div>
                         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
@@ -834,7 +820,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                             maxLength={6}
                             value={otpInput}
                             onChange={(e) => {
-                              setSmsError(null);
+                              setOtpError(null);
                               setOtpInput(
                                 e.target.value.replace(/\D/g, '').slice(0, 6)
                               );
@@ -844,19 +830,19 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                           />
                           <button
                             type="button"
-                            disabled={isVerifyingSms || otpInput.length !== 6}
-                            onClick={handleVerifySmsOtp}
+                            disabled={isVerifyingOtp || otpInput.length !== 6}
+                            onClick={handleVerifyEmailOtp}
                             className="px-5 py-2.5 rounded-md bg-[#1B4D3E] hover:bg-[#143B2F] disabled:opacity-45 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
                           >
-                            {isVerifyingSms ? 'Doğrulanıyor...' : 'Kodu Doğrula'}
+                            {isVerifyingOtp ? 'Doğrulanıyor...' : 'Kodu Doğrula'}
                           </button>
                         </div>
                       </div>
                     )}
 
-                    {smsError && (
+                    {otpError && (
                       <div className="p-3 rounded-md bg-[#FDF2F2] border border-[#F2CACA] text-xs text-[#991B1B]">
-                        {smsError}
+                        {otpError}
                       </div>
                     )}
                   </>
@@ -1087,30 +1073,62 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                   })}
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-[#433F39] mb-1">
-                    Instagram Kullanıcı Adın{' '}
-                    <span className="font-normal text-[#7A746B]">
-                      {profile.preferredContactPlatform === 'instagram'
-                        ? '(Zorunlu)'
-                        : '(İsteğe bağlı)'}
-                    </span>
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={35}
-                    value={profile.instagramHandle}
-                    onChange={(e) => {
-                      setValidationError(null);
-                      onUpdateProfile({
-                        ...profile,
-                        instagramHandle: sanitizeInstagramHandle(e.target.value),
-                      });
-                    }}
-                    placeholder="kullanici_adin"
-                    className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4CEC3] bg-white text-[#141413] focus:outline-none focus:border-[#141413]"
-                  />
-                </div>
+                {profile.preferredContactPlatform === 'whatsapp' && (
+                  <div>
+                    <label className="block text-xs font-semibold text-[#433F39] mb-1">
+                      WhatsApp / Cep Telefonu Numaran{' '}
+                      <span className="font-normal text-[#7A746B]">(Zorunlu)</span>
+                    </label>
+                    <input
+                      type="tel"
+                      inputMode="tel"
+                      maxLength={16}
+                      autoComplete="tel"
+                      value={profile.phoneNumber}
+                      onChange={(e) => {
+                        setValidationError(null);
+                        const formatted = formatTurkishMobileInput(e.target.value);
+                        onUpdateProfile({
+                          ...profile,
+                          phoneNumber: formatted,
+                          whatsappNumber: formatted,
+                        });
+                      }}
+                      placeholder="0532 123 45 67"
+                      className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4CEC3] bg-white font-mono font-medium text-[#141413] focus:outline-none focus:border-[#141413]"
+                    />
+                  </div>
+                )}
+
+                {profile.preferredContactPlatform === 'instagram' && (
+                  <div>
+                    <label className="block text-xs font-semibold text-[#433F39] mb-1">
+                      Instagram Kullanıcı Adın{' '}
+                      <span className="font-normal text-[#7A746B]">(Zorunlu)</span>
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={35}
+                      value={profile.instagramHandle}
+                      onChange={(e) => {
+                        setValidationError(null);
+                        onUpdateProfile({
+                          ...profile,
+                          instagramHandle: sanitizeInstagramHandle(e.target.value),
+                        });
+                      }}
+                      placeholder="kullanici_adin"
+                      className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4CEC3] bg-white text-[#141413] focus:outline-none focus:border-[#141413]"
+                    />
+                  </div>
+                )}
+
+                {profile.preferredContactPlatform === 'email' && (
+                  <div className="px-3.5 py-2.5 rounded-md bg-white border border-[#D4CEC3] text-xs text-[#433F39]">
+                    Karşılıklı eşleşmede doğruladığın e-posta adresin paylaşılır:{' '}
+                    <strong className="text-[#141413]">{profile.email}</strong>
+                  </div>
+                )}
               </div>
 
               {/* Kişisel Özellikler */}

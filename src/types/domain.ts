@@ -70,8 +70,8 @@ export interface UserSelfProfile {
   aliasCode: string;
   firstName: string; // İsim (Zorunlu)
   lastName: string; // Soy İsim (Zorunlu - Şifreli Kasa)
-  phoneNumber: string; // Telefon Numarası (Zorunlu)
-  email: string; // E-posta Adresi (Zorunlu)
+  phoneNumber: string; // Cep Telefonu / WhatsApp (WhatsApp seçilirse zorunlu)
+  email: string; // E-posta Adresi (Zorunlu - Doğrulama Kimliği)
   birthDate: string; // Doğum Tarihi (YYYY-MM-DD - Zorunlu)
   hometown: string; // Nereli Olduğu / Memleket (Zorunlu)
   city: string; // Yaşadığı Şehir (Zorunlu)
@@ -90,9 +90,10 @@ export interface UserSelfProfile {
   whatsappNumber: string;
   instagramHandle: string; // Opsiyonel (İletişim kanalı Instagram seçilmediyse)
   contactPreferenceConfirmed: boolean;
-  smsVerified: boolean; // 6 Haneli SMS OTP Doğrulaması (Zorunlu)
-  smsVerificationId?: string;
-  smsVerificationProof?: string; // Sunucu imzalı tek kullanımlık SMS kanıtı (RAM-only)
+  emailVerified: boolean; // 6 Haneli E-posta OTP Doğrulaması (Zorunlu)
+  emailVerificationId?: string;
+  emailVerificationProof?: string; // Sunucu imzalı tek kullanımlık e-posta kanıtı (RAM-only)
+  smsVerified?: boolean; // Geriye dönük uyumluluk / gelecek SMS opsiyonu
   serverSessionToken?: string; // Türkiye API oturum belirteci (RAM-only)
   registrationCompleted: boolean;
   encryptedEnvelope?: EncryptedIdentityEnvelope;

@@ -19,13 +19,22 @@ import {
   isMutuallyBlockedByRedFilter,
   scoreLiveCandidateServerSide,
 } from './matching.mjs';
+import {
+  canonicalizeEmailForBlindHash,
+  isDisposableEmailDomain,
+  isSmtpConfigured,
+  isValidStrictEmail,
+  normalizeEmailInput,
+  sendBuDevirOtpEmail,
+} from './mailer.mjs';
 
 // =============================================================================
 // BUDEVİR (budevir.com) — %100 TÜRKİYE İÇİ SERTLEŞTİRİLMİŞ ÜRETİM API SUNUCUSU
 // - Yalnızca 127.0.0.1 üzerinde dinler (Nginx TLS 1.3 ters vekili arkasında)
 // - PostgreSQL 16 + Row-Level Security (RLS) + AES-256-GCM Sütun Şifreleme
+// - Türkiye İçi Kurumsal SMTP (İsimtescil TR TLS 465) 6 Haneli E-posta Doğrulama
 // - Kalıcı PostgreSQL İptal/Anti-Replay Tablosu (Yeniden başlatmada / DDoS'ta fail-closed)
-// - Küresel SMS Finansal Devre Kesici (Botnet SMS kredisi tüketme koruması)
+// - Küresel E-posta & SMS Devre Kesici (Botnet saldırı ve kota tüketme koruması)
 // - Sunucu İçi 9 Soru Kapısı + Beyaz Listeli Seçenek Doğrulaması + Sıfır Veri Sızıntısı
 // - O(1) DDoS Hız Sınırı + 5sn DB Sorgu Zaman Aşımı + TCK m.138 Kalıcı Veri İmhası
 // =============================================================================
@@ -44,6 +53,9 @@ const PORT = Number(process.env.PORT || 4000);
 const BIND_HOST = process.env.BIND_HOST || '127.0.0.1';
 const ALLOWED_ORIGIN = String(process.env.ALLOWED_ORIGIN || '').trim();
 const SERVER_REGION = process.env.SERVER_REGION || 'TR-ISTANBUL-DC1';
+const SMS_AUTH_ENABLED = process.env.SMS_AUTH_ENABLED === 'true';
+const EMAIL_OTP_GLOBAL_HOURLY_CAP = Math.max(10, Number(process.env.EMAIL_OTP_GLOBAL_HOURLY_CAP || 60));
+const EMAIL_OTP_GLOBAL_DAILY_CAP = Math.max(20, Number(process.env.EMAIL_OTP_GLOBAL_DAILY_CAP || 300));
 const SMS_GLOBAL_HOURLY_CAP = Math.max(5, Number(process.env.SMS_GLOBAL_HOURLY_CAP || 40));
 const SMS_GLOBAL_DAILY_CAP = Math.max(10, Number(process.env.SMS_GLOBAL_DAILY_CAP || 200));
 
@@ -77,6 +89,15 @@ async function ensureSchemaMigrations() {
       CREATE UNIQUE INDEX IF NOT EXISTS idx_kullanici_phone_blind_hash
         ON kullanici_profilleri (phone_blind_hash)
         WHERE phone_blind_hash IS NOT NULL;
+    `);
+    await client.query(`
+      ALTER TABLE kullanici_profilleri
+        ADD COLUMN IF NOT EXISTS email_blind_hash VARCHAR(64);
+    `);
+    await client.query(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_kullanici_email_blind_hash
+        ON kullanici_profilleri (email_blind_hash)
+        WHERE email_blind_hash IS NOT NULL;
     `);
     await client.query(`
       ALTER TABLE eslesme_ve_iletisim_onaylari
@@ -140,13 +161,44 @@ async function ensureSchemaMigrations() {
           OR receiver_alias = current_setting('app.current_alias_code', true)
         );
     `);
+
+    // Eski test kayıtlarında email_blind_hash boşsa şifreli e-postadan güvenli backfill yap
+    await client.query('BEGIN');
+    try {
+      await client.query(`SELECT set_config('app.server_query_scope', 'login_lookup', true)`);
+      const missingRes = await client.query(
+        `SELECT id, blind_user_token, encrypted_email
+         FROM kullanici_profilleri
+         WHERE email_blind_hash IS NULL`
+      );
+      for (const row of missingRes.rows) {
+        try {
+          const decEmail = decryptFieldAes256Gcm(row.encrypted_email);
+          const clean = normalizeEmailInput(decEmail);
+          if (!isValidStrictEmail(clean)) continue;
+          const eHash = hmacSha256Hex('EMAIL-BLIND-V1', canonicalizeEmailForBlindHash(clean));
+          await client.query(`SELECT set_config('app.current_blind_user_token', $1, true)`, [
+            row.blind_user_token,
+          ]);
+          await client.query(
+            `UPDATE kullanici_profilleri SET email_blind_hash = $1 WHERE id = $2`,
+            [eHash, row.id]
+          );
+        } catch {
+          // Çakışan eski test satırı varsa başlangıcı engelleme
+        }
+      }
+      await client.query('COMMIT');
+    } catch {
+      await client.query('ROLLBACK');
+    }
   } finally {
     client.release();
   }
 }
 
 // =============================================================================
-// O(1) ANTI-DDOS HIZ SINIRLAMA & KÜRESEL SMS FİNANSAL DEVRE KESİCİ
+// O(1) ANTI-DDOS HIZ SINIRLAMA & KÜRESEL E-POSTA/SMS DEVRE KESİCİ
 // =============================================================================
 const MAX_RATE_MAP_SIZE = 5000;
 
@@ -155,6 +207,8 @@ function createRateStore() {
 }
 
 const ipGlobalRate = createRateStore();
+const ipEmailOtpSendRate = createRateStore();
+const emailOtpRate = createRateStore();
 const ipSmsSendRate = createRateStore();
 const phoneSmsRate = createRateStore();
 const ipAuthRate = createRateStore();
@@ -165,7 +219,26 @@ const sessionWriteRate = createRateStore();
 const otpChallengeMap = new Map();
 let lastOtpSweepAt = 0;
 
-// Küresel SMS Finansal Devre Kesici (Botnet'e karşı kesin bakiye sınırı)
+// Küresel E-posta OTP Devre Kesici (Botnet'e karşı SMTP itibar ve kota koruması)
+let emailOtpHourlyWindow = { count: 0, resetAt: Date.now() + 60 * 60_000 };
+let emailOtpDailyWindow = { count: 0, resetAt: Date.now() + 24 * 60 * 60_000 };
+
+function allowGlobalEmailOtpCircuit() {
+  const now = Date.now();
+  if (now > emailOtpHourlyWindow.resetAt) {
+    emailOtpHourlyWindow = { count: 0, resetAt: now + 60 * 60_000 };
+  }
+  if (now > emailOtpDailyWindow.resetAt) {
+    emailOtpDailyWindow = { count: 0, resetAt: now + 24 * 60 * 60_000 };
+  }
+  if (emailOtpHourlyWindow.count >= EMAIL_OTP_GLOBAL_HOURLY_CAP) return false;
+  if (emailOtpDailyWindow.count >= EMAIL_OTP_GLOBAL_DAILY_CAP) return false;
+  emailOtpHourlyWindow.count += 1;
+  emailOtpDailyWindow.count += 1;
+  return true;
+}
+
+// Küresel SMS Finansal Devre Kesici (İleride SMS açılırsa bakiye sınırı)
 let smsHourlyWindow = { count: 0, resetAt: Date.now() + 60 * 60_000 };
 let smsDailyWindow = { count: 0, resetAt: Date.now() + 24 * 60 * 60_000 };
 
@@ -796,9 +869,172 @@ const server = http.createServer(async (req, res) => {
   }
 
   // =========================================================================
-  // 4. POST /api/verify-sms-otp (Netgsm TR + Küresel Devre Kesici + Anti-Bombing)
+  // 4A. POST /api/verify-email-otp (Türkiye İçi SMTP TLS + Anti-Bombing)
+  // =========================================================================
+  if (method === 'POST' && path === '/api/verify-email-otp') {
+    const action = String(body.action || '');
+    const email = normalizeEmailInput(body.email);
+    if (!isValidStrictEmail(email)) {
+      return sendJson(res, 400, { ok: false, error: 'Geçerli bir e-posta adresi giriniz.' });
+    }
+    if (isDisposableEmailDomain(email)) {
+      return sendJson(res, 400, {
+        ok: false,
+        error: 'Tek kullanımlık veya geçici e-posta adresleri güvenlik nedeniyle kabul edilmez.',
+      });
+    }
+    const canonicalEmail = canonicalizeEmailForBlindHash(email);
+    const emailBlindHash = hmacSha256Hex('EMAIL-BLIND-V1', canonicalEmail);
+
+    if (action === 'send') {
+      if (!allowRate(ipEmailOtpSendRate, ipHash, 5, 15 * 60_000)) {
+        return sendJson(res, 429, {
+          ok: false,
+          error: 'Bu bağlantıdan çok fazla doğrulama kodu istendi. Lütfen 15 dakika sonra tekrar deneyin.',
+        });
+      }
+      if (!allowRate(emailOtpRate, emailBlindHash, 3, 10 * 60_000)) {
+        return sendJson(res, 429, {
+          ok: false,
+          error: 'Bu e-posta adresi için çok fazla kod istendi. Lütfen 10 dakika bekleyin.',
+        });
+      }
+
+      const hasSmtp = isSmtpConfigured();
+      const allowSandbox =
+        !hasSmtp &&
+        (process.env.OTP_SANDBOX_MODE === 'true' || process.env.SMS_SANDBOX_MODE === 'true');
+
+      if (!hasSmtp && !allowSandbox) {
+        return sendJson(res, 503, {
+          ok: false,
+          error: 'E-posta doğrulama servisi şu an yapılandırılmamış. Lütfen daha sonra tekrar deneyin.',
+        });
+      }
+
+      if (!allowGlobalEmailOtpCircuit()) {
+        return sendJson(res, 429, {
+          ok: false,
+          error: 'Sistem yoğunluğu nedeniyle e-posta doğrulaması geçici olarak sınırlandı. Lütfen daha sonra tekrar deneyin.',
+        });
+      }
+
+      sweepOtpChallenges();
+      const cid = `EMAIL-TR-${generateSecureHex(6)}`;
+      const salt = generateSecureHex(16);
+      const otpCode = generateCsprngCode6();
+      const commitment = hmacSha256Hex('OTP-EMAIL-COMMIT-V1', `${salt}|${emailBlindHash}|${otpCode}`);
+      const exp = Date.now() + 120_000;
+
+      otpChallengeMap.set(cid, { attempts: 0, consumed: false, expiresAt: exp });
+      const challengeToken = signToken({
+        typ: 'email_challenge',
+        cid,
+        eh: emailBlindHash,
+        s: salt,
+        c: commitment,
+        exp,
+      });
+
+      if (hasSmtp) {
+        try {
+          await sendBuDevirOtpEmail(email, otpCode);
+        } catch (err) {
+          otpChallengeMap.delete(cid);
+          const errCode = err && typeof err === 'object' && 'code' in err ? String(err.code) : 'SMTP_ERR';
+          console.error('[BUDEVİR TR-API] E-posta OTP gönderim hatası:', errCode);
+          return sendJson(res, 502, {
+            ok: false,
+            error: 'Doğrulama e-postası gönderilemedi. E-posta adresini kontrol edip tekrar deneyin.',
+          });
+        }
+      }
+
+      return sendJson(res, 200, {
+        ok: true,
+        challengeId: cid,
+        challengeToken,
+        expiresInSec: 120,
+        gatewayMode: hasSmtp ? 'live_tr_smtp' : 'sandbox_preview',
+        ...(allowSandbox ? { sandboxPreviewCode: otpCode } : {}),
+      });
+    }
+
+    if (action === 'verify') {
+      if (!allowRate(ipAuthRate, ipHash, 15, 15 * 60_000)) {
+        return sendJson(res, 429, {
+          ok: false,
+          error: 'Çok fazla doğrulama denemesi yapıldı. Lütfen 15 dakika bekleyin.',
+        });
+      }
+      const code = String(body.code || '').replace(/\D/g, '').slice(0, 6);
+      const decoded = verifyToken(String(body.challengeToken || ''));
+      if (!decoded || decoded.typ !== 'email_challenge' || !decoded.cid) {
+        return sendJson(res, 400, {
+          ok: false,
+          error: 'Doğrulama oturumu geçersiz veya süresi doldu. Lütfen yeni kod isteyin.',
+        });
+      }
+      if (!timingSafeEqualStr(decoded.eh, emailBlindHash)) {
+        return sendJson(res, 400, { ok: false, error: 'E-posta adresi doğrulama ile uyuşmuyor.' });
+      }
+
+      const st = otpChallengeMap.get(decoded.cid);
+      if (!st || st.consumed) {
+        return sendJson(res, 400, { ok: false, error: 'Kod daha önce kullanıldı veya geçersiz.' });
+      }
+      if (st.attempts >= 3) {
+        return sendJson(res, 429, {
+          ok: false,
+          lockedOut: true,
+          error: '3 hatalı deneme yapıldı; lütfen yeni kod isteyin.',
+        });
+      }
+
+      const candidateCommit = hmacSha256Hex('OTP-EMAIL-COMMIT-V1', `${decoded.s}|${emailBlindHash}|${code}`);
+      if (!timingSafeEqualStr(candidateCommit, decoded.c)) {
+        st.attempts += 1;
+        otpChallengeMap.set(decoded.cid, st);
+        const rem = Math.max(0, 3 - st.attempts);
+        return sendJson(res, 400, {
+          ok: false,
+          lockedOut: rem === 0,
+          remainingAttempts: rem,
+          error: rem === 0 ? 'Güvenlik kilidi devreye girdi.' : `Hatalı kod. Kalan hak: ${rem}`,
+        });
+      }
+
+      st.consumed = true;
+      otpChallengeMap.set(decoded.cid, st);
+
+      const verificationProof = signToken({
+        typ: 'email_proof',
+        cid: decoded.cid,
+        eh: emailBlindHash,
+        exp: Date.now() + 15 * 60_000,
+      });
+
+      return sendJson(res, 200, {
+        ok: true,
+        verified: true,
+        verificationId: decoded.cid,
+        verificationProof,
+      });
+    }
+
+    return sendJson(res, 400, { ok: false, error: 'Geçersiz doğrulama işlemi.' });
+  }
+
+  // =========================================================================
+  // 4B. POST /api/verify-sms-otp (İsteğe Bağlı Gelecek SMS Modülü — Varsayılan Kapalı)
   // =========================================================================
   if (method === 'POST' && path === '/api/verify-sms-otp') {
+    if (!SMS_AUTH_ENABLED) {
+      return sendJson(res, 410, {
+        ok: false,
+        error: 'SMS doğrulaması şu an devre dışıdır. Lütfen e-posta doğrulama kodunu kullanın.',
+      });
+    }
     const action = String(body.action || '');
     const normPhone = normalizeTrPhone(body.phoneNumber);
     if (!isValidTrPhone(normPhone)) {
@@ -936,7 +1172,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   // =========================================================================
-  // 5. POST /api/login (Kayıtlı Üye Telefon + Kalıcı Anti-Replay SMS Kanıtı)
+  // 5. POST /api/login (Kayıtlı Üye E-posta + Kalıcı Anti-Replay OTP Kanıtı)
   // =========================================================================
   if (method === 'POST' && path === '/api/login') {
     if (!allowRate(ipAuthRate, ipHash, 15, 15 * 60_000)) {
@@ -946,21 +1182,24 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
-    const smsProof = verifyToken(String(body.smsVerificationProof || ''));
-    if (!smsProof || smsProof.typ !== 'sms_proof' || !smsProof.cid) {
-      return sendJson(res, 401, { ok: false, error: 'Geçerli SMS doğrulaması zorunludur.' });
+    const emailProof = verifyToken(String(body.emailVerificationProof || ''));
+    if (!emailProof || emailProof.typ !== 'email_proof' || !emailProof.cid) {
+      return sendJson(res, 401, { ok: false, error: 'Geçerli e-posta doğrulaması zorunludur.' });
     }
-    if (await isTokenBlacklisted(`proof:${smsProof.cid}`)) {
-      return sendJson(res, 401, { ok: false, error: 'Bu doğrulama kanıtı daha önce kullanıldı. Yeni SMS kodu isteyin.' });
+    if (await isTokenBlacklisted(`proof:${emailProof.cid}`)) {
+      return sendJson(res, 401, {
+        ok: false,
+        error: 'Bu doğrulama kanıtı daha önce kullanıldı. Lütfen yeni doğrulama kodu isteyin.',
+      });
     }
 
-    const normPhone = normalizeTrPhone(body.phoneNumber);
-    if (!isValidTrPhone(normPhone)) {
-      return sendJson(res, 400, { ok: false, error: 'Geçersiz cep telefonu numarası.' });
+    const email = normalizeEmailInput(body.email);
+    if (!isValidStrictEmail(email)) {
+      return sendJson(res, 400, { ok: false, error: 'Geçerli bir e-posta adresi giriniz.' });
     }
-    const phoneHash = hmacSha256Hex('PHONE-BLIND-V2', normPhone);
-    if (!timingSafeEqualStr(smsProof.ph, phoneHash)) {
-      return sendJson(res, 401, { ok: false, error: 'Telefon numarası doğrulama ile uyuşmuyor.' });
+    const emailBlindHash = hmacSha256Hex('EMAIL-BLIND-V1', canonicalizeEmailForBlindHash(email));
+    if (!timingSafeEqualStr(emailProof.eh, emailBlindHash)) {
+      return sendJson(res, 401, { ok: false, error: 'E-posta adresi doğrulama ile uyuşmuyor.' });
     }
 
     const client = await dbPool.connect();
@@ -969,8 +1208,8 @@ const server = http.createServer(async (req, res) => {
       await client.query(`SELECT set_config('app.server_query_scope', 'login_lookup', true)`);
 
       const userRes = await client.query(
-        `SELECT * FROM kullanici_profilleri WHERE phone_blind_hash = $1 LIMIT 1`,
-        [phoneHash]
+        `SELECT * FROM kullanici_profilleri WHERE email_blind_hash = $1 LIMIT 1`,
+        [emailBlindHash]
       );
 
       if (userRes.rows.length === 0) {
@@ -978,7 +1217,7 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 404, {
           ok: false,
           notRegistered: true,
-          error: 'Bu telefon numarasıyla kayıtlı hesap bulunamadı. Yeni kayıt oluşturabilirsiniz.',
+          error: 'Bu e-posta adresiyle kayıtlı hesap bulunamadı. Yeni üyelik oluşturabilirsiniz.',
         });
       }
 
@@ -993,10 +1232,10 @@ const server = http.createServer(async (req, res) => {
         [row.blind_user_token]
       );
 
-      await writeAuditLog(client, row.blind_user_token, 'USER_LOGGED_IN_SMS', ipHash);
+      await writeAuditLog(client, row.blind_user_token, 'USER_LOGGED_IN_EMAIL', ipHash);
       await client.query('COMMIT');
 
-      await blacklistToken(`proof:${smsProof.cid}`, 'sms_proof_login', smsProof.exp);
+      await blacklistToken(`proof:${emailProof.cid}`, 'email_proof_login', emailProof.exp);
 
       const sessionToken = signToken({
         typ: 'session',
@@ -1018,8 +1257,9 @@ const server = http.createServer(async (req, res) => {
         };
       }
 
-      const decryptedPhone = decryptFieldAes256Gcm(row.encrypted_phone_number) || normPhone;
-      const decryptedEmail = decryptFieldAes256Gcm(row.encrypted_email) || '';
+      const decryptedPhoneRaw = decryptFieldAes256Gcm(row.encrypted_phone_number) || '';
+      const decryptedPhone = decryptedPhoneRaw === 'BELIRTILMEDI' ? '' : decryptedPhoneRaw;
+      const decryptedEmail = decryptFieldAes256Gcm(row.encrypted_email) || email;
       const decryptedLastName = decryptFieldAes256Gcm(row.encrypted_last_name) || '';
       const decryptedBirthDate = decryptFieldAes256Gcm(row.encrypted_birth_date) || '';
       const decryptedInstagram = decryptFieldAes256Gcm(row.encrypted_instagram) || '';
@@ -1045,9 +1285,11 @@ const server = http.createServer(async (req, res) => {
           instagramHandle: decryptedInstagram,
           characterTraits: row.character_traits || [],
           interests: row.interests || [],
-          preferredContactPlatform: row.preferred_contact_platform || 'whatsapp',
+          preferredContactPlatform: row.preferred_contact_platform || 'email',
+          emailVerified: true,
+          emailVerificationId: emailProof.cid,
           smsVerified: true,
-          smsVerificationId: smsProof.cid,
+          smsVerificationId: emailProof.cid,
           registrationCompleted: true,
         },
         answers: answersMap,
@@ -1061,7 +1303,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   // =========================================================================
-  // 6. POST /api/register (AES-256-GCM Şifreli Kayıt + Tekil Telefon Koruması)
+  // 6. POST /api/register (AES-256-GCM Şifreli Kayıt + Tekil E-posta Koruması)
   // =========================================================================
   if (method === 'POST' && path === '/api/register') {
     if (!allowRate(ipAuthRate, ipHash, 15, 15 * 60_000)) {
@@ -1071,21 +1313,24 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
-    const smsProof = verifyToken(String(body.smsVerificationProof || ''));
-    if (!smsProof || smsProof.typ !== 'sms_proof' || !smsProof.cid) {
-      return sendJson(res, 401, { ok: false, error: 'Geçerli SMS doğrulama kanıtı zorunludur.' });
+    const emailProof = verifyToken(String(body.emailVerificationProof || ''));
+    if (!emailProof || emailProof.typ !== 'email_proof' || !emailProof.cid) {
+      return sendJson(res, 401, { ok: false, error: 'Geçerli e-posta doğrulama kanıtı zorunludur.' });
     }
-    if (await isTokenBlacklisted(`proof:${smsProof.cid}`)) {
-      return sendJson(res, 401, { ok: false, error: 'Bu doğrulama kanıtı daha önce kullanıldı. Yeni SMS kodu isteyin.' });
+    if (await isTokenBlacklisted(`proof:${emailProof.cid}`)) {
+      return sendJson(res, 401, {
+        ok: false,
+        error: 'Bu doğrulama kanıtı daha önce kullanıldı. Lütfen yeni doğrulama kodu isteyin.',
+      });
     }
 
-    const normPhone = normalizeTrPhone(body.phoneNumber);
-    if (!isValidTrPhone(normPhone)) {
-      return sendJson(res, 400, { ok: false, error: 'Geçersiz cep telefonu numarası.' });
+    const email = normalizeEmailInput(body.email);
+    if (!isValidStrictEmail(email) || isDisposableEmailDomain(email)) {
+      return sendJson(res, 400, { ok: false, error: 'Geçerli bir e-posta adresi zorunludur.' });
     }
-    const phoneHash = hmacSha256Hex('PHONE-BLIND-V2', normPhone);
-    if (!timingSafeEqualStr(smsProof.ph, phoneHash)) {
-      return sendJson(res, 401, { ok: false, error: 'SMS doğrulaması ile telefon numarası uyuşmuyor.' });
+    const emailBlindHash = hmacSha256Hex('EMAIL-BLIND-V1', canonicalizeEmailForBlindHash(email));
+    if (!timingSafeEqualStr(emailProof.eh, emailBlindHash)) {
+      return sendJson(res, 401, { ok: false, error: 'E-posta doğrulaması ile girilen adres uyuşmuyor.' });
     }
 
     if (body.kvkkAccepted !== true) {
@@ -1094,7 +1339,6 @@ const server = http.createServer(async (req, res) => {
 
     const firstName = cleanSafeText(body.firstName, 35);
     const lastName = cleanSafeText(body.lastName, 40);
-    const email = cleanSafeText(body.email, 100).toLowerCase();
     const birthDate = cleanSafeText(body.birthDate, 10);
     const verifiedAge = calculateVerifiedAdultAge(birthDate);
     const hometown = cleanSafeText(body.hometown, 40);
@@ -1103,9 +1347,6 @@ const server = http.createServer(async (req, res) => {
 
     if (firstName.length < 2 || lastName.length < 2) {
       return sendJson(res, 400, { ok: false, error: 'Geçerli ad ve soyad zorunludur.' });
-    }
-    if (!isValidEmailAddress(email)) {
-      return sendJson(res, 400, { ok: false, error: 'Geçerli e-posta adresi zorunludur.' });
     }
     if (verifiedAge === null) {
       return sendJson(res, 400, { ok: false, error: 'Geçerli doğum tarihi (18 yaş ve üzeri) zorunludur.' });
@@ -1116,12 +1357,28 @@ const server = http.createServer(async (req, res) => {
 
     const preferredContact = ['whatsapp', 'instagram', 'email'].includes(body.preferredContactPlatform)
       ? body.preferredContactPlatform
-      : 'whatsapp';
+      : 'email';
+
+    const rawPhone = String(body.phoneNumber || '').trim();
+    const normPhone = rawPhone ? normalizeTrPhone(rawPhone) : '';
+    if (preferredContact === 'whatsapp' && !isValidTrPhone(normPhone)) {
+      return sendJson(res, 400, {
+        ok: false,
+        error: 'WhatsApp iletişimi için geçerli bir Türkiye cep telefonu numarası zorunludur.',
+      });
+    }
+    if (rawPhone && !isValidTrPhone(normPhone)) {
+      return sendJson(res, 400, { ok: false, error: 'Geçersiz cep telefonu numarası.' });
+    }
     if (preferredContact === 'instagram' && !/^[a-zA-Z0-9._]{2,30}$/.test(instagramHandle)) {
       return sendJson(res, 400, { ok: false, error: 'Geçerli Instagram kullanıcı adı zorunludur.' });
     }
+    if (instagramHandle && !/^[a-zA-Z0-9._]{2,30}$/.test(instagramHandle)) {
+      return sendJson(res, 400, { ok: false, error: 'Geçersiz Instagram kullanıcı adı.' });
+    }
 
-    const blindUserToken = `BLIND-TR-${hmacSha256Hex('USER-BLIND-V1', `${phoneHash}|${birthDate}`).slice(0, 32).toUpperCase()}`;
+    const phoneHash = normPhone ? hmacSha256Hex('PHONE-BLIND-V2', normPhone) : null;
+    const blindUserToken = `BLIND-TR-${hmacSha256Hex('USER-BLIND-V1', `${emailBlindHash}|${birthDate}`).slice(0, 32).toUpperCase()}`;
     const aliasCode = `UYE-${generateSecureHex(4)}`;
     const consentCode = `KVKK-TR-${new Date().getFullYear()}-${generateSecureHex(4)}`;
 
@@ -1129,19 +1386,35 @@ const server = http.createServer(async (req, res) => {
     try {
       await client.query('BEGIN');
       await client.query(`SELECT set_config('app.server_query_scope', 'login_lookup', true)`);
-      const existingPhone = await client.query(
-        `SELECT alias_code FROM kullanici_profilleri WHERE phone_blind_hash = $1 LIMIT 1`,
-        [phoneHash]
+
+      const existingEmail = await client.query(
+        `SELECT alias_code FROM kullanici_profilleri WHERE email_blind_hash = $1 LIMIT 1`,
+        [emailBlindHash]
       );
-      if (existingPhone.rows.length > 0) {
+      if (existingEmail.rows.length > 0) {
         await client.query('ROLLBACK');
         return sendJson(res, 409, {
           ok: false,
           alreadyRegistered: true,
           error:
-            'Bu telefon numarasıyla zaten kayıtlı bir hesap bulunuyor. Lütfen "Giriş Yap" ekranından devam edin.',
+            'Bu e-posta adresiyle zaten kayıtlı bir hesap bulunuyor. Lütfen "Giriş Yap" ekranından devam edin.',
         });
       }
+
+      if (phoneHash) {
+        const existingPhone = await client.query(
+          `SELECT alias_code FROM kullanici_profilleri WHERE phone_blind_hash = $1 LIMIT 1`,
+          [phoneHash]
+        );
+        if (existingPhone.rows.length > 0) {
+          await client.query('ROLLBACK');
+          return sendJson(res, 409, {
+            ok: false,
+            error: 'Bu cep telefonu numarası başka bir hesapta kayıtlı.',
+          });
+        }
+      }
+
       await client.query(`SELECT set_config('app.server_query_scope', '', true)`);
       await client.query(`SELECT set_config('app.current_blind_user_token', $1, true)`, [
         blindUserToken,
@@ -1158,24 +1431,25 @@ const server = http.createServer(async (req, res) => {
 
       await client.query(
         `INSERT INTO kullanici_profilleri (
-          alias_code, blind_user_token, phone_blind_hash, first_name,
+          alias_code, blind_user_token, phone_blind_hash, email_blind_hash, first_name,
           encrypted_last_name, encrypted_phone_number, encrypted_email,
           encrypted_birth_date, encrypted_instagram,
           hometown, city, gender, looking_for, age, height_cm, body_type,
           character_traits, interests, preferred_contact_platform,
           sms_verified, sms_verification_id
         ) VALUES (
-          $1, $2, $3, $4, $5, $6, $7, $8, $9,
-          $10, $11, $12, $13, $14, $15, $16,
-          $17, $18, $19, TRUE, $20
+          $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
+          $11, $12, $13, $14, $15, $16, $17,
+          $18, $19, $20, TRUE, $21
         )`,
         [
           aliasCode,
           blindUserToken,
           phoneHash,
+          emailBlindHash,
           firstName,
           encryptFieldAes256Gcm(lastName),
-          encryptFieldAes256Gcm(normPhone),
+          encryptFieldAes256Gcm(normPhone || ''),
           encryptFieldAes256Gcm(email),
           encryptFieldAes256Gcm(birthDate),
           instagramHandle ? encryptFieldAes256Gcm(instagramHandle) : null,
@@ -1189,14 +1463,14 @@ const server = http.createServer(async (req, res) => {
           cleanStringArray(body.characterTraits, 15, 40),
           cleanStringArray(body.interests, 15, 40),
           preferredContact,
-          String(smsProof.cid),
+          String(emailProof.cid),
         ]
       );
 
-      await writeAuditLog(client, blindUserToken, 'USER_REGISTERED_AES256', ipHash);
+      await writeAuditLog(client, blindUserToken, 'USER_REGISTERED_EMAIL_AES256', ipHash);
       await client.query('COMMIT');
 
-      await blacklistToken(`proof:${smsProof.cid}`, 'sms_proof_register', smsProof.exp);
+      await blacklistToken(`proof:${emailProof.cid}`, 'email_proof_register', emailProof.exp);
 
       const sessionToken = signToken({
         typ: 'session',
@@ -1222,7 +1496,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   // =========================================================================
-  // 7. POST /api/profile (Oturumlu Üye Profil Güncelleme + Hız Sınırı)
+  // 7. POST /api/profile (Oturumlu Üye Profil Güncelleme + Doğrulanmış E-posta Kilitli)
   // =========================================================================
   if (method === 'POST' && path === '/api/profile') {
     const session = await getVerifiedBearerSession(req);
@@ -1235,7 +1509,6 @@ const server = http.createServer(async (req, res) => {
 
     const firstName = cleanSafeText(body.firstName, 35);
     const lastName = cleanSafeText(body.lastName, 40);
-    const email = cleanSafeText(body.email, 100).toLowerCase();
     const birthDate = cleanSafeText(body.birthDate, 10);
     const verifiedAge = calculateVerifiedAdultAge(birthDate);
     const hometown = cleanSafeText(body.hometown, 40);
@@ -1244,9 +1517,6 @@ const server = http.createServer(async (req, res) => {
 
     if (firstName.length < 2 || lastName.length < 2) {
       return sendJson(res, 400, { ok: false, error: 'Geçerli ad ve soyad zorunludur.' });
-    }
-    if (!isValidEmailAddress(email)) {
-      return sendJson(res, 400, { ok: false, error: 'Geçerli e-posta adresi zorunludur.' });
     }
     if (verifiedAge === null) {
       return sendJson(res, 400, { ok: false, error: 'Geçerli doğum tarihi (18 yaş ve üzeri) zorunludur.' });
@@ -1257,14 +1527,49 @@ const server = http.createServer(async (req, res) => {
 
     const preferredContact = ['whatsapp', 'instagram', 'email'].includes(body.preferredContactPlatform)
       ? body.preferredContactPlatform
-      : 'whatsapp';
+      : 'email';
+
+    const rawPhone = String(body.phoneNumber || '').trim();
+    const normPhone = rawPhone ? normalizeTrPhone(rawPhone) : '';
+    if (preferredContact === 'whatsapp' && !isValidTrPhone(normPhone)) {
+      return sendJson(res, 400, {
+        ok: false,
+        error: 'WhatsApp iletişimi için geçerli bir Türkiye cep telefonu numarası zorunludur.',
+      });
+    }
+    if (rawPhone && !isValidTrPhone(normPhone)) {
+      return sendJson(res, 400, { ok: false, error: 'Geçersiz cep telefonu numarası.' });
+    }
     if (preferredContact === 'instagram' && !/^[a-zA-Z0-9._]{2,30}$/.test(instagramHandle)) {
       return sendJson(res, 400, { ok: false, error: 'Geçerli Instagram kullanıcı adı zorunludur.' });
     }
+    if (instagramHandle && !/^[a-zA-Z0-9._]{2,30}$/.test(instagramHandle)) {
+      return sendJson(res, 400, { ok: false, error: 'Geçersiz Instagram kullanıcı adı.' });
+    }
+
+    const phoneHash = normPhone ? hmacSha256Hex('PHONE-BLIND-V2', normPhone) : null;
 
     const client = await dbPool.connect();
     try {
       await client.query('BEGIN');
+      if (phoneHash) {
+        await client.query(`SELECT set_config('app.server_query_scope', 'login_lookup', true)`);
+        const conflictPhone = await client.query(
+          `SELECT alias_code FROM kullanici_profilleri
+           WHERE phone_blind_hash = $1 AND blind_user_token <> $2
+           LIMIT 1`,
+          [phoneHash, session.blindUserToken]
+        );
+        if (conflictPhone.rows.length > 0) {
+          await client.query('ROLLBACK');
+          return sendJson(res, 409, {
+            ok: false,
+            error: 'Bu cep telefonu numarası başka bir hesapta kayıtlı.',
+          });
+        }
+        await client.query(`SELECT set_config('app.server_query_scope', '', true)`);
+      }
+
       await client.query(`SELECT set_config('app.current_blind_user_token', $1, true)`, [
         session.blindUserToken,
       ]);
@@ -1273,26 +1578,28 @@ const server = http.createServer(async (req, res) => {
         `UPDATE kullanici_profilleri SET
            first_name = $2,
            encrypted_last_name = $3,
-           encrypted_email = $4,
-           encrypted_birth_date = $5,
-           encrypted_instagram = $6,
-           hometown = $7,
-           city = $8,
-           gender = $9,
-           looking_for = $10,
-           age = $11,
-           height_cm = $12,
-           body_type = $13,
-           character_traits = $14,
-           interests = $15,
-           preferred_contact_platform = $16,
+           phone_blind_hash = $4,
+           encrypted_phone_number = $5,
+           encrypted_birth_date = $6,
+           encrypted_instagram = $7,
+           hometown = $8,
+           city = $9,
+           gender = $10,
+           looking_for = $11,
+           age = $12,
+           height_cm = $13,
+           body_type = $14,
+           character_traits = $15,
+           interests = $16,
+           preferred_contact_platform = $17,
            updated_at = NOW()
          WHERE blind_user_token = $1`,
         [
           session.blindUserToken,
           firstName,
           encryptFieldAes256Gcm(lastName),
-          encryptFieldAes256Gcm(email),
+          phoneHash,
+          encryptFieldAes256Gcm(normPhone || ''),
           encryptFieldAes256Gcm(birthDate),
           instagramHandle ? encryptFieldAes256Gcm(instagramHandle) : null,
           hometown,

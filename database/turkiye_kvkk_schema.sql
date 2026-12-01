@@ -37,7 +37,8 @@ CREATE TABLE IF NOT EXISTS kullanici_profilleri (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     alias_code VARCHAR(32) UNIQUE NOT NULL,             -- Örn: ADAY #TR-8941
     blind_user_token VARCHAR(64) UNIQUE NOT NULL,       -- HMAC-SHA256 Kör İndeks (Cevap tablosuyla tek bağ)
-    phone_blind_hash VARCHAR(64) UNIQUE,                -- SMS ile tekrar giriş (Login) için tek yönlü HMAC telefon özeti
+    phone_blind_hash VARCHAR(64) UNIQUE,                -- İsteğe bağlı WhatsApp/telefon kör özeti
+    email_blind_hash VARCHAR(64) UNIQUE,                -- E-posta OTP ile tekrar giriş (Login) için tek yönlü HMAC özeti
     first_name VARCHAR(40) NOT NULL,                    -- Örn: Can, Zeynep (Aday kartında görünen ad)
     -- Soyisim, Telefon, E-posta, Doğum Tarihi ve Instagram AES-256-GCM / pgp_sym_encrypt ile şifreli saklanır
     encrypted_last_name BYTEA NOT NULL,

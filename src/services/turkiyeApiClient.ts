@@ -26,7 +26,7 @@ export async function registerUserOnTurkiyeServer(
   alreadyRegistered?: boolean;
   errorMessage?: string;
 }> {
-  if (!profile.smsVerificationProof) {
+  if (!profile.emailVerificationProof) {
     return { synced: false };
   }
 
@@ -38,7 +38,7 @@ export async function registerUserOnTurkiyeServer(
         ...CLIENT_SECURITY_HEADERS,
       },
       body: JSON.stringify({
-        smsVerificationProof: profile.smsVerificationProof,
+        emailVerificationProof: profile.emailVerificationProof,
         kvkkAccepted,
         firstName: profile.firstName,
         lastName: profile.lastName,
@@ -103,7 +103,7 @@ export async function updateProfileOnTurkiyeServer(
       body: JSON.stringify({
         firstName: profile.firstName,
         lastName: profile.lastName,
-        email: profile.email,
+        phoneNumber: profile.phoneNumber,
         birthDate: profile.birthDate,
         hometown: profile.hometown,
         city: profile.city,
@@ -142,8 +142,8 @@ export interface LiveLoginResult {
 }
 
 export async function loginOnTurkiyeServer(
-  phoneNumber: string,
-  smsVerificationProof: string
+  email: string,
+  emailVerificationProof: string
 ): Promise<LiveLoginResult> {
   try {
     const resp = await fetch('/api/login', {
@@ -153,8 +153,8 @@ export async function loginOnTurkiyeServer(
         ...CLIENT_SECURITY_HEADERS,
       },
       body: JSON.stringify({
-        phoneNumber,
-        smsVerificationProof,
+        email,
+        emailVerificationProof,
       }),
     });
 

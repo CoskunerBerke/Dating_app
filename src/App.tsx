@@ -52,6 +52,7 @@ function createInitialProfile(): UserSelfProfile {
     whatsappNumber: '',
     instagramHandle: '',
     contactPreferenceConfirmed: true,
+    emailVerified: false,
     smsVerified: false,
     registrationCompleted: false,
   };
@@ -181,7 +182,7 @@ export function App() {
     }
   };
 
-  // Kayıtlı Üye Telefon + SMS Giriş Başarılı
+  // Kayıtlı Üye E-posta + 6 Haneli Kod Giriş Başarılı
   const handleLoginSuccess = (result: LiveLoginResult) => {
     const base = createInitialProfile();
     const serverProfile = result.profile || {};
@@ -189,6 +190,7 @@ export function App() {
       ...base,
       ...serverProfile,
       serverSessionToken: result.sessionToken,
+      emailVerified: true,
       smsVerified: true,
       registrationCompleted: true,
     };
@@ -298,14 +300,14 @@ export function App() {
           <LoginSection
             onLoginSuccess={handleLoginSuccess}
             onSwitchToRegister={(prefill) => {
-              if (prefill?.phoneNumber) {
+              if (prefill?.email) {
                 setProfile((prev) => ({
                   ...prev,
-                  phoneNumber: prefill.phoneNumber,
-                  whatsappNumber: prefill.phoneNumber,
-                  smsVerified: Boolean(prefill.smsVerificationProof),
-                  smsVerificationId: prefill.smsVerificationId,
-                  smsVerificationProof: prefill.smsVerificationProof,
+                  email: prefill.email,
+                  emailVerified: Boolean(prefill.emailVerificationProof),
+                  smsVerified: Boolean(prefill.emailVerificationProof),
+                  emailVerificationId: prefill.emailVerificationId,
+                  emailVerificationProof: prefill.emailVerificationProof,
                 }));
               }
               setActiveSection('kayit');
@@ -417,7 +419,7 @@ export function App() {
                 Sadece oturumu kapat
               </div>
               <p className="text-xs text-[#5C574F] leading-relaxed">
-                Tarayıcı belleği temizlenir ve aktif oturum anahtarın sunucuda iptal edilir. Hesabın Türkiye sunucusunda şifreli olarak saklanmaya devam eder; telefon numaranla dilediğin zaman yeniden giriş yapabilirsin.
+                Tarayıcı belleği temizlenir ve aktif oturum anahtarın sunucuda iptal edilir. Hesabın Türkiye sunucusunda şifreli olarak saklanmaya devam eder; e-posta adresinle dilediğin zaman yeniden giriş yapabilirsin.
               </p>
               <button
                 type="button"

@@ -1,14 +1,16 @@
 // =============================================================================
-// BUDEVİR (budevir.com) — SIFIR SIZINTI SMS OTP GÜVENLİK MOTORU
+// BUDEVİR (budevir.com) — SIFIR SIZINTI E-POSTA 6 HANELİ OTP GÜVENLİK MOTORU
 // Güvenlik İlkeleri:
-//   1. Üretimde Sunucu Taraflı HMAC-SHA256 + crypto.timingSafeEqual (/api/verify-sms-otp)
-//   2. Yerel geliştirme ortamında (localhost) otomatik CSPRNG + Salted SHA-256 + XOR fallback
+//   1. Üretimde Sunucu Taraflı HMAC-SHA256 + Türkiye İçi SMTP TLS (/api/verify-email-otp)
+//   2. Yerel geliştirme ortamında (localhost) otomatik CSPRNG + Salted SHA-256 fallback
 //   3. Brute-Force Koruması: Maksimum 3 Yanlış Deneme Sonrası Otomatik Kilitlenme & 120 Sn Süre
 // =============================================================================
 
-export interface SmsOtpChallenge {
+import { sanitizeEmail } from './security';
+
+export interface EmailOtpChallenge {
   challengeId: string;
-  normalizedPhone: string;
+  normalizedEmail: string;
   mode: 'server_hmac' | 'local_dev_crypto';
   serverChallengeToken?: string;
   saltHex?: string;
@@ -25,17 +27,6 @@ function bytesToHex(bytes: Uint8Array): string {
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('')
     .toUpperCase();
-}
-
-export function normalizeTurkishMobileDigits(raw: string): string {
-  const digits = raw.replace(/\D/g, '');
-  if (digits.length === 10 && digits.startsWith('5')) {
-    return '0' + digits;
-  }
-  if (digits.length === 12 && digits.startsWith('905')) {
-    return '0' + digits.slice(2);
-  }
-  return digits;
 }
 
 export function constantTimeHexEqual(a: string, b: string): boolean {
@@ -63,13 +54,13 @@ function generateSecureSixDigitOtpLocal(): string {
   return String(code);
 }
 
-async function computeSaltedOtpHashLocal(
+async function computeSaltedEmailOtpHashLocal(
   saltHex: string,
-  normalizedPhone: string,
+  normalizedEmail: string,
   otpCode: string
 ): Promise<string> {
   const encoder = new TextEncoder();
-  const data = encoder.encode(`BUDEVIR-OTP-V2|${saltHex}|${normalizedPhone}|${otpCode.trim()}`);
+  const data = encoder.encode(`BUDEVIR-EMAIL-OTP-V1|${saltHex}|${normalizedEmail}|${otpCode.trim()}`);
   const digest = await window.crypto.subtle.digest('SHA-256', data);
   data.fill(0);
   return bytesToHex(new Uint8Array(digest));
@@ -81,17 +72,17 @@ function isLocalDevelopmentHost(): boolean {
   return h === 'localhost' || h === '127.0.0.1';
 }
 
-export async function issueSecureSmsOtpChallenge(phoneNumber: string): Promise<{
+export async function issueSecureEmailOtpChallenge(emailAddress: string): Promise<{
   ok: boolean;
-  challenge?: SmsOtpChallenge;
+  challenge?: EmailOtpChallenge;
   sandboxPreviewCode?: string;
-  gatewayMode?: 'live_tr_operator' | 'sandbox_preview' | 'local_dev';
+  gatewayMode?: 'live_tr_smtp' | 'sandbox_preview' | 'local_dev';
   errorMessage?: string;
 }> {
-  const normalizedPhone = normalizeTurkishMobileDigits(phoneNumber);
+  const normalizedEmail = sanitizeEmail(emailAddress);
 
   try {
-    const resp = await fetch('/api/verify-sms-otp', {
+    const resp = await fetch('/api/verify-email-otp', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -99,7 +90,7 @@ export async function issueSecureSmsOtpChallenge(phoneNumber: string): Promise<{
       },
       body: JSON.stringify({
         action: 'send',
-        phoneNumber: normalizedPhone,
+        email: normalizedEmail,
       }),
     });
 
@@ -109,18 +100,18 @@ export async function issueSecureSmsOtpChallenge(phoneNumber: string): Promise<{
       if (!resp.ok || !data.ok) {
         return {
           ok: false,
-          errorMessage: data?.error || 'SMS kodu gönderilemedi. Lütfen tekrar deneyin.',
+          errorMessage: data?.error || 'Doğrulama kodu gönderilemedi. Lütfen tekrar deneyin.',
         };
       }
       const now = Date.now();
       return {
         ok: true,
         gatewayMode:
-          data.gatewayMode === 'live_tr_operator' ? 'live_tr_operator' : 'sandbox_preview',
+          data.gatewayMode === 'live_tr_smtp' ? 'live_tr_smtp' : 'sandbox_preview',
         sandboxPreviewCode: data.sandboxPreviewCode,
         challenge: {
           challengeId: String(data.challengeId),
-          normalizedPhone,
+          normalizedEmail,
           mode: 'server_hmac',
           serverChallengeToken: String(data.challengeToken),
           issuedAtMs: now,
@@ -136,7 +127,7 @@ export async function issueSecureSmsOtpChallenge(phoneNumber: string): Promise<{
       return {
         ok: false,
         errorMessage:
-          'Güvenli SMS doğrulama sunucusuna ulaşılamadı. Lütfen bağlantınızı kontrol edip tekrar deneyin.',
+          'Güvenli doğrulama sunucusuna ulaşılamadı. Lütfen bağlantınızı kontrol edip tekrar deneyin.',
       };
     }
   }
@@ -144,19 +135,19 @@ export async function issueSecureSmsOtpChallenge(phoneNumber: string): Promise<{
   if (!isLocalDevelopmentHost()) {
     return {
       ok: false,
-      errorMessage: 'SMS doğrulama servisi şu an yanıt vermiyor. Lütfen birkaç saniye sonra tekrar deneyin.',
+      errorMessage: 'E-posta doğrulama servisi şu an yanıt vermiyor. Lütfen birkaç saniye sonra tekrar deneyin.',
     };
   }
 
   const saltBytes = window.crypto.getRandomValues(new Uint8Array(16));
   const idBytes = window.crypto.getRandomValues(new Uint8Array(5));
   const saltHex = bytesToHex(saltBytes);
-  const challengeId = `SMS-TR-${bytesToHex(idBytes)}`;
+  const challengeId = `EMAIL-TR-${bytesToHex(idBytes)}`;
 
   const otpCode = generateSecureSixDigitOtpLocal();
-  const commitmentHashHex = await computeSaltedOtpHashLocal(
+  const commitmentHashHex = await computeSaltedEmailOtpHashLocal(
     saltHex,
-    normalizedPhone,
+    normalizedEmail,
     otpCode
   );
 
@@ -167,7 +158,7 @@ export async function issueSecureSmsOtpChallenge(phoneNumber: string): Promise<{
     sandboxPreviewCode: otpCode,
     challenge: {
       challengeId,
-      normalizedPhone,
+      normalizedEmail,
       mode: 'local_dev_crypto',
       saltHex,
       commitmentHashHex,
@@ -180,26 +171,26 @@ export async function issueSecureSmsOtpChallenge(phoneNumber: string): Promise<{
   };
 }
 
-export async function verifySmsOtpCode(
-  challenge: SmsOtpChallenge,
+export async function verifyEmailOtpCode(
+  challenge: EmailOtpChallenge,
   enteredCode: string,
-  currentPhoneInput: string
+  currentEmailInput: string
 ): Promise<{
   verified: boolean;
   verificationId?: string;
   verificationProof?: string;
-  updatedChallenge: SmsOtpChallenge;
+  updatedChallenge: EmailOtpChallenge;
   errorMessage?: string;
 }> {
   const cleanCode = enteredCode.replace(/\D/g, '').slice(0, 6);
-  const normalizedCurrentPhone = normalizeTurkishMobileDigits(currentPhoneInput);
+  const normalizedCurrentEmail = sanitizeEmail(currentEmailInput);
 
   if (challenge.lockedOut || challenge.attempts >= challenge.maxAttempts) {
     return {
       verified: false,
       updatedChallenge: { ...challenge, lockedOut: true },
       errorMessage:
-        '3 kez hatalı kod girildiği için güvenlik kilidi devreye girdi. Lütfen yeni SMS kodu isteyin.',
+        '3 kez hatalı kod girildiği için güvenlik kilidi devreye girdi. Lütfen yeni doğrulama kodu isteyin.',
     };
   }
 
@@ -207,16 +198,16 @@ export async function verifySmsOtpCode(
     return {
       verified: false,
       updatedChallenge: { ...challenge, lockedOut: true },
-      errorMessage: 'SMS doğrulama kodunun süresi (120 sn) doldu. Lütfen yeni kod isteyin.',
+      errorMessage: 'Doğrulama kodunun süresi (120 sn) doldu. Lütfen yeni kod isteyin.',
     };
   }
 
-  if (normalizedCurrentPhone !== challenge.normalizedPhone) {
+  if (normalizedCurrentEmail !== challenge.normalizedEmail) {
     return {
       verified: false,
       updatedChallenge: { ...challenge, lockedOut: true },
       errorMessage:
-        'Telefon numarası değiştirildiği için mevcut kod geçersiz kılındı. Lütfen yeni kod isteyin.',
+        'E-posta adresi değiştirildiği için mevcut kod geçersiz kılındı. Lütfen yeni kod isteyin.',
     };
   }
 
@@ -224,13 +215,13 @@ export async function verifySmsOtpCode(
     return {
       verified: false,
       updatedChallenge: challenge,
-      errorMessage: 'Lütfen 6 haneli SMS doğrulama kodunu eksiksiz girin.',
+      errorMessage: 'Lütfen 6 haneli doğrulama kodunu eksiksiz girin.',
     };
   }
 
   if (challenge.mode === 'server_hmac' && challenge.serverChallengeToken) {
     try {
-      const resp = await fetch('/api/verify-sms-otp', {
+      const resp = await fetch('/api/verify-email-otp', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -238,7 +229,7 @@ export async function verifySmsOtpCode(
         },
         body: JSON.stringify({
           action: 'verify',
-          phoneNumber: normalizedCurrentPhone,
+          email: normalizedCurrentEmail,
           challengeToken: challenge.serverChallengeToken,
           code: cleanCode,
         }),
@@ -268,7 +259,7 @@ export async function verifySmsOtpCode(
           attempts: nextAttempts,
           lockedOut: locked,
         },
-        errorMessage: data?.error || 'SMS kodu doğrulanamadı.',
+        errorMessage: data?.error || 'Doğrulama kodu hatalı.',
       };
     } catch {
       return {
@@ -283,13 +274,13 @@ export async function verifySmsOtpCode(
     return {
       verified: false,
       updatedChallenge: { ...challenge, lockedOut: true },
-      errorMessage: 'Doğrulama oturumu geçersiz. Lütfen yeni SMS kodu isteyin.',
+      errorMessage: 'Doğrulama oturumu geçersiz. Lütfen yeni kod isteyin.',
     };
   }
 
-  const candidateHash = await computeSaltedOtpHashLocal(
+  const candidateHash = await computeSaltedEmailOtpHashLocal(
     challenge.saltHex,
-    normalizedCurrentPhone,
+    normalizedCurrentEmail,
     cleanCode
   );
   const isMatch = constantTimeHexEqual(candidateHash, challenge.commitmentHashHex);
@@ -307,7 +298,7 @@ export async function verifySmsOtpCode(
       },
       errorMessage: isNowLocked
         ? '3 hatalı deneme yapıldı. Güvenlik nedeniyle kod iptal edildi; yeni kod isteyin.'
-        : `Hatalı SMS kodu girdiniz. Kalan deneme hakkınız: ${remaining}`,
+        : `Hatalı doğrulama kodu girdiniz. Kalan deneme hakkınız: ${remaining}`,
     };
   }
 

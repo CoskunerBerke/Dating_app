@@ -1,13 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { ArrowRight, Clock, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { ArrowRight, Clock, AlertCircle, CheckCircle2, Mail } from 'lucide-react';
+import { isValidEmail, sanitizeEmail } from '../utils/security';
 import {
-  formatTurkishMobileInput,
-  isValidTurkishMobile,
-} from '../utils/security';
-import {
-  SmsOtpChallenge,
-  issueSecureSmsOtpChallenge,
-  verifySmsOtpCode,
+  EmailOtpChallenge,
+  issueSecureEmailOtpChallenge,
+  verifyEmailOtpCode,
 } from '../utils/verificationSecurity';
 import {
   LiveLoginResult,
@@ -17,9 +14,9 @@ import {
 interface LoginSectionProps {
   onLoginSuccess: (result: LiveLoginResult) => void;
   onSwitchToRegister: (prefill?: {
-    phoneNumber: string;
-    smsVerificationId?: string;
-    smsVerificationProof?: string;
+    email: string;
+    emailVerificationId?: string;
+    emailVerificationProof?: string;
   }) => void;
 }
 
@@ -27,80 +24,80 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
   onLoginSuccess,
   onSwitchToRegister,
 }) => {
-  const [phoneNumber, setPhoneNumber] = useState('');
-  const [smsChallenge, setSmsChallenge] = useState<SmsOtpChallenge | null>(null);
+  const [email, setEmail] = useState('');
+  const [emailChallenge, setEmailChallenge] = useState<EmailOtpChallenge | null>(null);
   const [otpInput, setOtpInput] = useState('');
   const [sandboxPreviewCode, setSandboxPreviewCode] = useState<string | null>(null);
-  const [smsCooldownSec, setSmsCooldownSec] = useState(0);
+  const [otpCooldownSec, setOtpCooldownSec] = useState(0);
   const [otpExpirySec, setOtpExpirySec] = useState(0);
-  const [isDispatchingSms, setIsDispatchingSms] = useState(false);
+  const [isDispatchingOtp, setIsDispatchingOtp] = useState(false);
   const [isVerifyingAndLoggingIn, setIsVerifyingAndLoggingIn] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [unregisteredVerified, setUnregisteredVerified] = useState<{
-    phoneNumber: string;
-    verificationId?: string;
-    verificationProof?: string;
+    email: string;
+    emailVerificationId?: string;
+    emailVerificationProof?: string;
   } | null>(null);
 
   useEffect(() => {
-    if (smsCooldownSec <= 0 && otpExpirySec <= 0) return;
+    if (otpCooldownSec <= 0 && otpExpirySec <= 0) return;
     const timer = setInterval(() => {
-      setSmsCooldownSec((prev) => Math.max(0, prev - 1));
+      setOtpCooldownSec((prev) => Math.max(0, prev - 1));
       setOtpExpirySec((prev) => Math.max(0, prev - 1));
     }, 1000);
     return () => clearInterval(timer);
-  }, [smsCooldownSec, otpExpirySec]);
+  }, [otpCooldownSec, otpExpirySec]);
 
   const handleSendOtp = async (e?: React.FormEvent) => {
     e?.preventDefault();
     setErrorMessage(null);
     setUnregisteredVerified(null);
 
-    if (!isValidTurkishMobile(phoneNumber)) {
-      setErrorMessage(
-        'Geçerli bir Türkiye cep telefonu numarası gir (05XX XXX XX XX).'
-      );
+    const cleanEmail = sanitizeEmail(email);
+    if (!isValidEmail(cleanEmail)) {
+      setErrorMessage('Lütfen geçerli bir e-posta adresi gir.');
       return;
     }
 
-    if (smsCooldownSec > 0) return;
+    if (otpCooldownSec > 0) return;
 
-    setIsDispatchingSms(true);
+    setIsDispatchingOtp(true);
     try {
-      const resp = await issueSecureSmsOtpChallenge(phoneNumber);
+      const resp = await issueSecureEmailOtpChallenge(cleanEmail);
       if (!resp.ok || !resp.challenge) {
-        setErrorMessage(resp.errorMessage || 'SMS doğrulama kodu gönderilemedi.');
+        setErrorMessage(resp.errorMessage || 'Doğrulama kodu gönderilemedi.');
         return;
       }
-      setSmsChallenge(resp.challenge);
+      setEmail(cleanEmail);
+      setEmailChallenge(resp.challenge);
       setSandboxPreviewCode(resp.sandboxPreviewCode || null);
       setOtpInput('');
-      setSmsCooldownSec(45);
+      setOtpCooldownSec(45);
       setOtpExpirySec(120);
     } finally {
-      setIsDispatchingSms(false);
+      setIsDispatchingOtp(false);
     }
   };
 
   const handleVerifyAndLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
-    if (!smsChallenge) {
-      setErrorMessage('Önce SMS doğrulama kodu göndermelisin.');
+    if (!emailChallenge) {
+      setErrorMessage('Önce e-posta doğrulama kodu göndermelisin.');
       return;
     }
 
     setIsVerifyingAndLoggingIn(true);
     try {
-      const verifyResult = await verifySmsOtpCode(
-        smsChallenge,
+      const verifyResult = await verifyEmailOtpCode(
+        emailChallenge,
         otpInput,
-        phoneNumber
+        email
       );
-      setSmsChallenge(verifyResult.updatedChallenge);
+      setEmailChallenge(verifyResult.updatedChallenge);
 
       if (!verifyResult.verified) {
-        setErrorMessage(verifyResult.errorMessage || 'SMS kodu doğrulanamadı.');
+        setErrorMessage(verifyResult.errorMessage || 'Doğrulama kodu hatalı.');
         return;
       }
 
@@ -109,14 +106,14 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
           'Yerel geliştirme modunda sunucu oturumu aktif değil. Yeni kayıt ekranından devam edebilirsin.'
         );
         setUnregisteredVerified({
-          phoneNumber,
-          verificationId: verifyResult.verificationId,
+          email,
+          emailVerificationId: verifyResult.verificationId,
         });
         return;
       }
 
       const loginResp = await loginOnTurkiyeServer(
-        phoneNumber,
+        email,
         verifyResult.verificationProof
       );
 
@@ -127,9 +124,9 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
 
       if (loginResp.notRegistered) {
         setUnregisteredVerified({
-          phoneNumber,
-          verificationId: verifyResult.verificationId,
-          verificationProof: verifyResult.verificationProof,
+          email,
+          emailVerificationId: verifyResult.verificationId,
+          emailVerificationProof: verifyResult.verificationProof,
         });
         setSandboxPreviewCode(null);
         return;
@@ -152,20 +149,20 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
             Hesabına devam et
           </h1>
           <p className="text-xs sm:text-sm text-[#5C574F] mt-1.5 leading-relaxed">
-            Kayıtlı cep telefonu numaranı gir, 6 haneli tek kullanımlık SMS koduyla kaldığın yerden devam et.
+            Kayıtlı e-posta adresini gir, gelen 6 haneli tek kullanımlık doğrulama koduyla kaldığın yerden devam et.
           </p>
         </div>
 
-        {/* Kayıt Bulunamadı — Doğrulanmış Numarayla Hemen Kayıt Seçeneği */}
+        {/* Kayıt Bulunamadı — Doğrulanmış E-posta ile Hemen Kayıt Seçeneği */}
         {unregisteredVerified ? (
           <div className="space-y-4 animate-section-enter">
             <div className="p-4 rounded-md bg-[#FAF8F4] border border-[#DED8CC] space-y-1.5">
               <div className="flex items-center gap-2 text-xs font-semibold text-[#1B4D3E]">
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span>Telefon numaran doğrulandı: {unregisteredVerified.phoneNumber}</span>
+                <span>E-posta adresin doğrulandı: {unregisteredVerified.email}</span>
               </div>
               <p className="text-xs text-[#4F4A43] leading-relaxed">
-                Bu numarayla kayıtlı bir hesap bulunamadı. Doğruladığın numarayla tekrar SMS beklemeden hemen yeni üyelik oluşturabilirsin.
+                Bu e-posta adresiyle kayıtlı bir hesap bulunamadı. Doğruladığın adresle tekrar kod beklemeden hemen yeni üyelik oluşturabilirsin.
               </p>
             </div>
 
@@ -174,7 +171,7 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
               onClick={() => onSwitchToRegister(unregisteredVerified)}
               className="w-full py-3.5 px-5 rounded-md bg-[#1B4D3E] hover:bg-[#143B2F] text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
             >
-              <span>Bu Numarayla Yeni Üyelik Oluştur</span>
+              <span>Bu E-posta ile Yeni Üyelik Oluştur</span>
               <ArrowRight className="w-4 h-4 shrink-0" />
             </button>
 
@@ -182,60 +179,59 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
               type="button"
               onClick={() => {
                 setUnregisteredVerified(null);
-                setSmsChallenge(null);
+                setEmailChallenge(null);
                 setOtpInput('');
               }}
               className="w-full py-2.5 text-xs font-semibold text-[#5C574F] hover:text-[#141413]"
             >
-              Farklı bir telefon numarası dene
+              Farklı bir e-posta adresi dene
             </button>
           </div>
         ) : (
           <div className="space-y-5">
-            {/* Telefon Numarası */}
+            {/* E-posta Adresi */}
             <form onSubmit={handleSendOtp} className="space-y-2">
               <label
-                htmlFor="login-phone"
+                htmlFor="login-email"
                 className="block text-xs font-semibold text-[#141413]"
               >
-                Cep Telefonu Numaran
+                E-posta Adresin
               </label>
               <div className="flex flex-col sm:flex-row gap-2.5">
                 <input
-                  id="login-phone"
-                  type="tel"
-                  inputMode="tel"
-                  maxLength={16}
-                  autoComplete="tel"
-                  value={phoneNumber}
+                  id="login-email"
+                  type="email"
+                  maxLength={100}
+                  autoComplete="email"
+                  value={email}
                   onChange={(e) => {
                     setErrorMessage(null);
-                    setPhoneNumber(formatTurkishMobileInput(e.target.value));
+                    setEmail(sanitizeEmail(e.target.value));
                   }}
-                  placeholder="0532 123 45 67"
-                  className="flex-1 px-3.5 py-3 text-sm rounded-md border border-[#D4CEC3] bg-[#FAF8F4] font-mono font-medium text-[#141413] focus:outline-none focus:border-[#141413] focus:bg-white transition-colors"
+                  placeholder="ornek@eposta.com"
+                  className="flex-1 px-3.5 py-3 text-sm rounded-md border border-[#D4CEC3] bg-[#FAF8F4] font-medium text-[#141413] focus:outline-none focus:border-[#141413] focus:bg-white transition-colors"
                 />
                 <button
                   type="submit"
                   disabled={
-                    isDispatchingSms ||
-                    smsCooldownSec > 0 ||
-                    !isValidTurkishMobile(phoneNumber)
+                    isDispatchingOtp ||
+                    otpCooldownSec > 0 ||
+                    !isValidEmail(email)
                   }
                   className="px-4 py-3 rounded-md bg-[#141413] hover:bg-[#2A2A28] disabled:opacity-40 text-white text-xs font-semibold whitespace-nowrap transition-colors shrink-0"
                 >
-                  {isDispatchingSms
+                  {isDispatchingOtp
                     ? 'Gönderiliyor...'
-                    : smsCooldownSec > 0
-                    ? `Tekrar Gönder (${smsCooldownSec}s)`
-                    : smsChallenge
+                    : otpCooldownSec > 0
+                    ? `Tekrar Gönder (${otpCooldownSec}s)`
+                    : emailChallenge
                     ? 'Yeni Kod Gönder'
-                    : 'SMS Kodu Gönder'}
+                    : 'Kod Gönder'}
                 </button>
               </div>
             </form>
 
-            {/* Sandbox Test Bildirimi (Yalnızca Netgsm aktif değilse) */}
+            {/* Sandbox Test Bildirimi (Yalnızca geliştirme modunda) */}
             {sandboxPreviewCode && (
               <div className="p-3.5 rounded-md bg-[#141413] text-[#F7F5F0] flex flex-wrap items-center justify-between gap-3 text-xs animate-section-enter">
                 <div>
@@ -256,12 +252,21 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
               </div>
             )}
 
-            {/* 6 Haneli SMS Kodu Doğrulama */}
-            {smsChallenge && !smsChallenge.lockedOut && (
+            {/* 6 Haneli E-posta Doğrulama Kodu */}
+            {emailChallenge && !emailChallenge.lockedOut && (
               <form
                 onSubmit={handleVerifyAndLogin}
                 className="space-y-3 pt-2 border-t border-[#EBE6DD] animate-section-enter"
               >
+                {!sandboxPreviewCode && (
+                  <div className="p-3 rounded-md bg-[#F4F9F6] border border-[#CFE0D7] text-xs text-[#1B4D3E] flex items-start gap-2">
+                    <Mail className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>
+                      6 haneli kod <strong>{emailChallenge.normalizedEmail}</strong> adresine gönderildi. Gelen kutusu veya Gereksiz/Spam klasörünü kontrol et.
+                    </span>
+                  </div>
+                )}
+
                 <div className="flex items-center justify-between text-xs text-[#6B665D]">
                   <span className="inline-flex items-center gap-1.5">
                     <Clock className="w-3.5 h-3.5" />
@@ -269,8 +274,8 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
                   </span>
                   <span>
                     Kalan hak:{' '}
-                    {Math.max(0, smsChallenge.maxAttempts - smsChallenge.attempts)} /{' '}
-                    {smsChallenge.maxAttempts}
+                    {Math.max(0, emailChallenge.maxAttempts - emailChallenge.attempts)} /{' '}
+                    {emailChallenge.maxAttempts}
                   </span>
                 </div>
 

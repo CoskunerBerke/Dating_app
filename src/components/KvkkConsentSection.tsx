@@ -69,7 +69,7 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
     {
       num: '02',
       title: 'İşlenen Kişisel Veri Kategorileri ve Toplama Yöntemi',
-      body: 'Üyelik formu ve SMS doğrulaması aracılığıyla elektronik ortamda; kimlik (ad, soyad, doğum tarihi, cinsiyet), iletişim (cep telefonu, e-posta, isteğe bağlı Instagram kullanıcı adı), profil bilgileri (şehir, memleket, boy, fiziksel yapı, ilgi alanları), işlem güvenliği kayıtları (anahtarlı IP özeti, açık rıza zaman damgası) ve kendi tercihinizle paylaştığınız özel nitelikli kişisel veriler (inanç, mezhep, topluluk, siyasi görüş, yaşam tarzı) işlenir. Tüm sorularda ve alt sorularda "Bahsetmek İstemiyorum" seçeneği mevcuttur.',
+      body: 'Üyelik formu ve 6 haneli e-posta doğrulaması aracılığıyla elektronik ortamda; kimlik (ad, soyad, doğum tarihi, cinsiyet), iletişim (e-posta adresi ile yalnızca tercih etmeniz halinde cep telefonu veya Instagram kullanıcı adı), profil bilgileri (şehir, memleket, boy, fiziksel yapı, ilgi alanları), işlem güvenliği kayıtları (anahtarlı IP özeti, açık rıza zaman damgası) ve kendi tercihinizle paylaştığınız özel nitelikli kişisel veriler (inanç, mezhep, topluluk, siyasi görüş, yaşam tarzı) işlenir. Tüm sorularda ve alt sorularda "Bahsetmek İstemiyorum" seçeneği mevcuttur.',
     },
     {
       num: '03',
@@ -79,7 +79,7 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
     {
       num: '04',
       title: 'Yurt İçi Alıcı Grupları, Yurt Dışına Aktarım ve Çerez Beyanı (KVKK m.9)',
-      body: 'Verileriniz yurt dışına aktarılmaz; fiziksel olarak Türkiye sınırları içinde (İstanbul veri merkezi) AES-256-GCM şifreleme ile barındırılır. Tek kullanımlık SMS doğrulaması için yalnızca cep telefonu numaranız BTK lisanslı yerli SMS operatörüne (Netgsm) iletilir; yasal zorunluluk halinde yetkili adli makamlara aktarım yapılabilir. Platformda reklam/takip çerezi, üçüncü taraf analitik aracı, tarayıcı depolaması (localStorage) veya yurt dışı yazı tipi (Google Fonts vb.) bağlantısı kullanılmaz.',
+      body: 'Verileriniz yurt dışına aktarılmaz; fiziksel olarak Türkiye sınırları içinde (İstanbul veri merkezi) AES-256-GCM şifreleme ile barındırılır. Tek kullanımlık 6 haneli doğrulama kodları yalnızca Türkiye merkezli budevir.com kurumsal e-posta sunucusu (İsimtescil TR) üzerinden şifreli TLS bağlantısıyla gönderilir; yasal zorunluluk halinde yetkili adli makamlara aktarım yapılabilir. Platformda reklam/takip çerezi, üçüncü taraf analitik aracı, tarayıcı depolaması (localStorage) veya yurt dışı yazı tipi (Google Fonts vb.) bağlantısı kullanılmaz.',
     },
     {
       num: '05',
@@ -255,7 +255,7 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
               Değerlerinle uyumlu, güvenli tanışma.
             </h1>
             <p className="text-sm sm:text-[15px] text-[#57524A] leading-relaxed max-w-2xl">
-              BuDevir’de telefon doğrulaması ve 9 soruluk kırmızı çizgi filtresiyle yalnızca temel değerlerinle uyumlu kişilerle tanışırsın. Herhangi bir kişisel veri girmeden önce aşağıdaki KVKK Aydınlatma Metni’ni inceleyip onayları tamamlaman gerekir.
+              BuDevir’de 6 haneli e-posta doğrulaması ve 9 soruluk kırmızı çizgi filtresiyle yalnızca temel değerlerinle uyumlu kişilerle tanışırsın. Herhangi bir kişisel veri girmeden önce aşağıdaki KVKK Aydınlatma Metni’ni inceleyip onayları tamamlaman gerekir.
             </p>
           </div>
 
