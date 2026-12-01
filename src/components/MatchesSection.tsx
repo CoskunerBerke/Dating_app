@@ -194,18 +194,18 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
   return (
     <section className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-10 animate-section-enter space-y-6">
       {/* Kullanıcının Kendi Profil Özeti */}
-      <div className="bg-white rounded-lg border border-[#E2DDD3] px-5 py-4 flex flex-wrap items-center justify-between gap-4">
+      <div className="bg-white rounded-lg border border-[#E4E4E7] px-5 py-4 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3.5">
-          <div className="w-10 h-10 rounded-md bg-[#141413] text-[#F7F5F0] font-serif font-bold flex items-center justify-center text-lg shrink-0">
+          <div className="w-10 h-10 rounded-md bg-[#111113] text-[#F7F7F9] font-serif font-bold flex items-center justify-center text-lg shrink-0">
             {profile.firstName ? profile.firstName[0].toUpperCase() : 'B'}
           </div>
           <div>
-            <div className="text-sm font-semibold text-[#141413]">
+            <div className="text-sm font-semibold text-[#111113]">
               {profile.firstName}{' '}
               {profile.lastName ? `${profile.lastName[0].toUpperCase()}.` : ''} ·{' '}
               {profile.age} yaş · {profile.city} (Aslen {profile.hometown})
             </div>
-            <div className="text-xs text-[#6B665D] mt-0.5">
+            <div className="text-xs text-[#71717A] mt-0.5">
               E-posta doğrulandı · 9 soru tamamlandı
             </div>
           </div>
@@ -214,7 +214,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
         <button
           type="button"
           onClick={onGoToQuestionnaire}
-          className="px-3.5 py-2 rounded-md border border-[#D4CEC3] bg-white hover:border-[#141413] text-[#433F39] text-xs font-semibold whitespace-nowrap transition-colors shrink-0"
+          className="px-3.5 py-2 rounded-md border border-[#D4D4D8] bg-white hover:border-[#111113] text-[#3F3F46] text-xs font-semibold whitespace-nowrap transition-colors shrink-0"
         >
           Soruları Düzenle
         </button>
@@ -222,7 +222,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
 
       {/* Örnek Profil Modu Şeffaf Bilgilendirme Bandı */}
       {isUsingPreview && (
-        <div className="px-4 py-3 rounded-md bg-[#FAF8F4] border border-[#D8D2C7] flex flex-wrap items-center justify-between gap-3 text-xs text-[#4F4A43]">
+        <div className="px-4 py-3 rounded-md bg-[#F8F8FA] border border-[#D4D4D8] flex flex-wrap items-center justify-between gap-3 text-xs text-[#52525B]">
           <span>
             Şu an örnek profilleri inceliyorsun. Gerçek üyeler kayıt oldukça canlı havuzda listelenir.
           </span>
@@ -233,7 +233,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
               setSelectedCityFilter('ALL');
               onRefreshLiveMatches();
             }}
-            className="font-semibold text-[#1B4D3E] hover:underline whitespace-nowrap"
+            className="font-semibold text-[#B91C3C] hover:underline whitespace-nowrap"
           >
             Canlı Üye Havuzuna Dön
           </button>
@@ -241,15 +241,15 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
       )}
 
       {/* Başlık ve Filtre Satırı */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-[#E2DDD3] pb-5">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-[#E4E4E7] pb-5">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#1B4D3E]">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#B91C3C]">
             {isUsingPreview ? 'Örnek Profil Önizlemesi' : 'Adım 03 · Canlı Adaylar'}
           </p>
-          <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#141413] mt-1">
+          <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#111113] mt-1">
             Sana Uyumlu Adaylar
           </h1>
-          <p className="text-xs text-[#6B665D] mt-1">
+          <p className="text-xs text-[#71717A] mt-1">
             {isLoadingLive
               ? 'Canlı üye listesi güncelleniyor...'
               : `${visibleMatches.length} aday listeleniyor · 9 soru ve kırmızı çizgi tercihlerine göre sıralandı`}
@@ -262,7 +262,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
               type="button"
               disabled={isLoadingLive}
               onClick={onRefreshLiveMatches}
-              className="px-3 py-2 rounded-md border border-[#D4CEC3] bg-white hover:border-[#141413] text-[#433F39] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+              className="px-3 py-2 rounded-md border border-[#D4D4D8] bg-white hover:border-[#111113] text-[#3F3F46] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 ${isLoadingLive ? 'animate-spin' : ''}`}
@@ -273,14 +273,14 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
 
           {activePool.length > 0 && (
             <>
-              <div className="inline-flex border border-[#D4CEC3] rounded-md bg-white overflow-hidden">
+              <div className="inline-flex border border-[#D4D4D8] rounded-md bg-white overflow-hidden">
                 <button
                   type="button"
                   onClick={() => setHideRedBlocked(true)}
                   className={`px-3 py-2 text-xs font-semibold transition-colors ${
                     hideRedBlocked
-                      ? 'bg-[#141413] text-white'
-                      : 'text-[#5C574F] hover:text-[#141413]'
+                      ? 'bg-[#111113] text-white'
+                      : 'text-[#52525B] hover:text-[#111113]'
                   }`}
                 >
                   Uygunlar ({activePool.length - blockedCount})
@@ -289,10 +289,10 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                   <button
                     type="button"
                     onClick={() => setHideRedBlocked(false)}
-                    className={`px-3 py-2 text-xs font-semibold border-l border-[#D4CEC3] transition-colors ${
+                    className={`px-3 py-2 text-xs font-semibold border-l border-[#D4D4D8] transition-colors ${
                       !hideRedBlocked
-                        ? 'bg-[#141413] text-white'
-                        : 'text-[#5C574F] hover:text-[#141413]'
+                        ? 'bg-[#111113] text-white'
+                        : 'text-[#52525B] hover:text-[#111113]'
                     }`}
                   >
                     Tümü ({activePool.length})
@@ -304,7 +304,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                 aria-label="Şehir filtresi"
                 value={selectedCityFilter}
                 onChange={(e) => setSelectedCityFilter(e.target.value)}
-                className="px-3 py-2 rounded-md text-xs font-semibold border border-[#D4CEC3] bg-white text-[#433F39] focus:outline-none focus:border-[#141413]"
+                className="px-3 py-2 rounded-md text-xs font-semibold border border-[#D4D4D8] bg-white text-[#3F3F46] focus:outline-none focus:border-[#111113]"
               >
                 <option value="ALL">Tüm Şehirler</option>
                 {availableCities.map((city) => (
@@ -318,7 +318,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                 aria-label="Sıralama"
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as 'score' | 'age')}
-                className="px-3 py-2 rounded-md text-xs font-semibold border border-[#D4CEC3] bg-white text-[#433F39] focus:outline-none focus:border-[#141413]"
+                className="px-3 py-2 rounded-md text-xs font-semibold border border-[#D4D4D8] bg-white text-[#3F3F46] focus:outline-none focus:border-[#111113]"
               >
                 <option value="score">En Yüksek Uyum</option>
                 <option value="age">Yaşa Göre</option>
@@ -328,7 +328,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                 <button
                   type="button"
                   onClick={() => setPassedIds({})}
-                  className="px-3 py-2 rounded-md text-xs font-semibold border border-[#D4CEC3] bg-white text-[#433F39] inline-flex items-center gap-1 hover:border-[#141413]"
+                  className="px-3 py-2 rounded-md text-xs font-semibold border border-[#D4D4D8] bg-white text-[#3F3F46] inline-flex items-center gap-1 hover:border-[#111113]"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>Geri Al ({passedOrBlockedCount})</span>
@@ -354,14 +354,14 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
 
       {/* Canlı Havuz Boşsa Dürüst Durum Ekranı */}
       {!isUsingPreview && liveMatches.length === 0 && !isLoadingLive ? (
-        <div className="bg-white rounded-lg border border-[#E2DDD3] p-8 sm:p-12 text-center max-w-2xl mx-auto space-y-4">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#1B4D3E]">
+        <div className="bg-white rounded-lg border border-[#E4E4E7] p-8 sm:p-12 text-center max-w-2xl mx-auto space-y-4">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#B91C3C]">
             Canlı Üye Havuzu · Bu devirde bulmak zor.
           </p>
-          <h2 className="font-serif text-2xl font-bold text-[#141413]">
+          <h2 className="font-serif text-2xl font-bold text-[#111113]">
             Tercihlerine uyan ilk üyeler bekleniyor
           </h2>
-          <p className="text-xs sm:text-sm text-[#5C574F] leading-relaxed max-w-lg mx-auto">
+          <p className="text-xs sm:text-sm text-[#52525B] leading-relaxed max-w-lg mx-auto">
             Bu devirde iyi bir insan bulmak zor — profilin, 9 soru yanıtların ve kırmızı çizgilerin kaydedildi. Kriterlerine uyan gerçek üyeler katıldıkça burada listelenecek. Dilersen sistemin nasıl çalıştığını görmek için örnek profilleri inceleyebilirsin.
           </p>
           <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
@@ -369,7 +369,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
               <button
                 type="button"
                 onClick={onRefreshLiveMatches}
-                className="px-5 py-2.5 rounded-md bg-[#1B4D3E] hover:bg-[#143B2F] text-white text-xs font-semibold inline-flex items-center gap-2 transition-colors"
+                className="px-5 py-2.5 rounded-md bg-[#B91C3C] hover:bg-[#9F1239] text-white text-xs font-semibold inline-flex items-center gap-2 transition-colors"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 <span>Listeyi Yenile</span>
@@ -378,24 +378,24 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
             <button
               type="button"
               onClick={() => setShowPreviewMode(true)}
-              className="px-5 py-2.5 rounded-md border border-[#141413] text-[#141413] hover:bg-[#141413] hover:text-white text-xs font-semibold transition-colors"
+              className="px-5 py-2.5 rounded-md border border-[#111113] text-[#111113] hover:bg-[#111113] hover:text-white text-xs font-semibold transition-colors"
             >
               Örnek Profilleri İncele
             </button>
           </div>
         </div>
       ) : visibleMatches.length === 0 && !isLoadingLive ? (
-        <div className="bg-white rounded-lg border border-[#E2DDD3] p-10 text-center space-y-3">
-          <p className="font-serif text-lg font-bold text-[#141413]">
+        <div className="bg-white rounded-lg border border-[#E4E4E7] p-10 text-center space-y-3">
+          <p className="font-serif text-lg font-bold text-[#111113]">
             Seçtiğin filtrelere uyan aday bulunamadı.
           </p>
-          <p className="text-xs sm:text-sm text-[#5C574F] max-w-md mx-auto">
+          <p className="text-xs sm:text-sm text-[#52525B] max-w-md mx-auto">
             Şehir veya kırmızı çizgi filtrelerini sıfırlayarak diğer adayları görebilirsin.
           </p>
           <button
             type="button"
             onClick={resetAllFilters}
-            className="px-5 py-2.5 rounded-md bg-[#141413] hover:bg-[#2A2A28] text-white text-xs font-semibold transition-colors"
+            className="px-5 py-2.5 rounded-md bg-[#111113] hover:bg-[#27272A] text-white text-xs font-semibold transition-colors"
           >
             Filtreleri Sıfırla
           </button>
@@ -459,16 +459,16 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
             return (
               <article
                 key={candidate.id}
-                className="bg-white rounded-lg border border-[#E2DDD3] p-6 flex flex-col justify-between transition-colors hover:border-[#C5BEB1]"
+                className="bg-white rounded-lg border border-[#E4E4E7] p-6 flex flex-col justify-between transition-colors hover:border-[#A1A1AA]"
               >
                 <div>
                   {/* Üst Satır: Sol (İsim & Bilgiler) | Sağ (% Uyum) */}
-                  <div className="flex items-start justify-between gap-4 pb-4 border-b border-[#EFECE5]">
+                  <div className="flex items-start justify-between gap-4 pb-4 border-b border-[#ECECF0]">
                     <div className="min-w-0">
-                      <h2 className="font-serif text-2xl font-bold text-[#141413] leading-tight">
+                      <h2 className="font-serif text-2xl font-bold text-[#111113] leading-tight">
                         {candidate.firstName}
                       </h2>
-                      <p className="text-xs sm:text-[13px] text-[#5C574F] leading-relaxed mt-1">
+                      <p className="text-xs sm:text-[13px] text-[#52525B] leading-relaxed mt-1">
                         {candidate.age} yaş · {candidate.heightCm} cm ·{' '}
                         {candidate.bodyType} · {candidate.city} (Aslen{' '}
                         {candidate.hometown})
@@ -484,16 +484,16 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                           isBlockedByRedFilter
                             ? 'text-[#991B1B]'
                             : overallScore >= 78
-                            ? 'text-[#1B4D3E]'
+                            ? 'text-[#047857]'
                             : 'text-[#8C5B1A]'
                         }`}
                       >
                         %{overallScore}
                       </span>
-                      <span className="text-xs font-semibold text-[#141413] block mt-1">
+                      <span className="text-xs font-semibold text-[#111113] block mt-1">
                         {verdictBadge}
                       </span>
-                      <span className="text-[11px] text-[#7A746B] block">
+                      <span className="text-[11px] text-[#71717A] block">
                         {topPercentileLabel}
                       </span>
                     </div>
@@ -511,7 +511,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
 
                   {/* Kişisel Kısa Tanıtım (İsteğe Bağlı Bio) */}
                   {candidate.shortIntro && candidate.shortIntro.trim().length > 0 && (
-                    <p className="mt-4 text-xs sm:text-[13px] text-[#3F3B36] leading-relaxed bg-[#FAF8F4] border-l-2 border-[#D4CEC3] pl-3 py-2 rounded-r">
+                    <p className="mt-4 text-xs sm:text-[13px] text-[#3F3B36] leading-relaxed bg-[#F8F8FA] border-l-2 border-[#D4D4D8] pl-3 py-2 rounded-r">
                       {candidate.shortIntro}
                     </p>
                   )}
@@ -522,7 +522,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                       {candidate.characterTraits.map((trait) => (
                         <span
                           key={trait}
-                          className="px-2.5 py-1 rounded border border-[#E5E0D6] bg-[#FAF8F4] text-[#433F39] text-xs"
+                          className="px-2.5 py-1 rounded border border-[#E5E7EB] bg-[#F8F8FA] text-[#3F3F46] text-xs"
                         >
                           {trait}
                         </span>
@@ -532,7 +532,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
 
                   {/* Ortak İlgi Alanları */}
                   <div className="mt-4">
-                    <h3 className="text-xs font-semibold text-[#141413] mb-2">
+                    <h3 className="text-xs font-semibold text-[#111113] mb-2">
                       Ortak ilgi alanları ({commonInterests.length})
                     </h3>
                     {commonInterests.length > 0 ? (
@@ -540,14 +540,14 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                         {commonInterests.map((interest) => (
                           <span
                             key={interest}
-                            className="px-2.5 py-1 rounded border border-[#CFE0D7] bg-[#F3F8F5] text-[#1B4D3E] text-xs font-medium"
+                            className="px-2.5 py-1 rounded border border-[#FECDD3] bg-[#FFF1F2] text-[#B91C3C] text-xs font-medium"
                           >
                             {interest}
                           </span>
                         ))}
                       </div>
                     ) : (
-                      <p className="text-xs text-[#6B665D]">
+                      <p className="text-xs text-[#71717A]">
                         {candidate.interests.length > 0
                           ? `İlgi alanları: ${candidate.interests.slice(0, 4).join(', ')}`
                           : 'Ortak ilgi alanı bilgisi henüz girilmedi.'}
@@ -557,8 +557,8 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
 
                   {/* Uyumlu & Farklı Konular */}
                   {matchedTopicsWithStar.length > 0 && (
-                    <div className="mt-4 text-xs leading-relaxed text-[#433F39]">
-                      <strong className="text-[#1B4D3E] font-semibold">
+                    <div className="mt-4 text-xs leading-relaxed text-[#3F3F46]">
+                      <strong className="text-[#B91C3C] font-semibold">
                         Uyumlu konular:{' '}
                       </strong>
                       <span>{matchedTopicsWithStar.join(', ')}</span>
@@ -566,7 +566,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                   )}
 
                   {differingTopicsWithStar.length > 0 && (
-                    <div className="mt-2 text-xs leading-relaxed text-[#433F39]">
+                    <div className="mt-2 text-xs leading-relaxed text-[#3F3F46]">
                       <strong className="text-[#8C5B1A] font-semibold">
                         Farklı konular:{' '}
                       </strong>
@@ -584,7 +584,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                           [candidate.id]: !prev[candidate.id],
                         }))
                       }
-                      className="text-xs font-semibold text-[#4F4A43] hover:text-[#141413] inline-flex items-center gap-1"
+                      className="text-xs font-semibold text-[#52525B] hover:text-[#111113] inline-flex items-center gap-1"
                     >
                       <span>
                         {isDetailExpanded
@@ -599,20 +599,20 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                     </button>
 
                     {isDetailExpanded && (
-                      <div className="mt-3 p-3.5 rounded-md bg-[#FAF8F4] border border-[#E5E0D6] space-y-2.5 animate-section-enter">
+                      <div className="mt-3 p-3.5 rounded-md bg-[#F8F8FA] border border-[#E5E7EB] space-y-2.5 animate-section-enter">
                         {categoryScores.map((cat) => (
                           <div key={cat.category} className="space-y-1">
-                            <div className="flex items-center justify-between text-[11px] font-medium text-[#433F39]">
+                            <div className="flex items-center justify-between text-[11px] font-medium text-[#3F3F46]">
                               <span>{cat.label}</span>
-                              <span className="font-mono font-semibold text-[#141413]">
+                              <span className="font-mono font-semibold text-[#111113]">
                                 %{cat.score}
                               </span>
                             </div>
-                            <div className="w-full h-1 bg-[#E5E0D6] overflow-hidden">
+                            <div className="w-full h-1 bg-[#E5E7EB] overflow-hidden">
                               <div
                                 className={`h-full transition-all duration-300 ${
                                   cat.score >= 75
-                                    ? 'bg-[#1B4D3E]'
+                                    ? 'bg-[#B91C3C]'
                                     : cat.score >= 55
                                     ? 'bg-[#A1732E]'
                                     : 'bg-[#991B1B]'
@@ -626,13 +626,13 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                     )}
                   </div>
 
-                  <p className="mt-3 text-[11px] text-[#8B857B]">
+                  <p className="mt-3 text-[11px] text-[#71717A]">
                     {evaluatedTopicsCount} kriter üzerinden hesaplandı.
                   </p>
                 </div>
 
                 {/* Alt Aksiyonlar: İlgileniyorum | Geç | Engelle */}
-                <div className="mt-5 pt-4 border-t border-[#EFECE5] space-y-2.5">
+                <div className="mt-5 pt-4 border-t border-[#ECECF0] space-y-2.5">
                   {rowActionError && (
                     <div className="p-2.5 rounded-md bg-[#FDF2F2] border border-[#F2CACA] text-xs text-[#991B1B] flex items-center gap-2">
                       <AlertCircle className="w-3.5 h-3.5 shrink-0" />
@@ -648,8 +648,8 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                         onClick={() => handleRequestContact(item)}
                         className={`col-span-6 py-2.5 px-3 rounded-md text-xs sm:text-sm font-semibold transition-colors ${
                           isBusy
-                            ? 'bg-[#E5E0D6] text-[#9A9488] cursor-not-allowed'
-                            : 'bg-[#1B4D3E] hover:bg-[#143B2F] text-white'
+                            ? 'bg-[#E5E7EB] text-[#A1A1AA] cursor-not-allowed'
+                            : 'bg-[#B91C3C] hover:bg-[#9F1239] text-white'
                         }`}
                       >
                         {isBusy ? 'Gönderiliyor...' : 'İlgileniyorum'}
@@ -659,7 +659,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                         type="button"
                         disabled={isBusy}
                         onClick={() => handlePassCandidate(item, 'passed')}
-                        className="col-span-3 py-2.5 px-2 rounded-md border border-[#D4CEC3] bg-white hover:border-[#141413] text-[#433F39] text-xs sm:text-sm font-semibold transition-colors"
+                        className="col-span-3 py-2.5 px-2 rounded-md border border-[#D4D4D8] bg-white hover:border-[#111113] text-[#3F3F46] text-xs sm:text-sm font-semibold transition-colors"
                       >
                         Geç
                       </button>
@@ -668,7 +668,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                         type="button"
                         disabled={isBusy}
                         onClick={() => handlePassCandidate(item, 'blocked')}
-                        className="col-span-3 py-2.5 px-2 rounded-md border border-[#D4CEC3] bg-white hover:border-[#991B1B] hover:text-[#991B1B] text-[#433F39] text-xs sm:text-sm font-semibold transition-colors"
+                        className="col-span-3 py-2.5 px-2 rounded-md border border-[#D4D4D8] bg-white hover:border-[#991B1B] hover:text-[#991B1B] text-[#3F3F46] text-xs sm:text-sm font-semibold transition-colors"
                       >
                         Engelle
                       </button>
@@ -677,8 +677,8 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
 
                   {reqState === 'requested' && (
                     <div className="space-y-2.5 animate-section-enter">
-                      <div className="p-3 rounded-md bg-[#FAF8F4] border border-[#E2DDD3] text-xs text-[#433F39]">
-                        <strong className="text-[#141413]">
+                      <div className="p-3 rounded-md bg-[#F8F8FA] border border-[#E4E4E7] text-xs text-[#3F3F46]">
+                        <strong className="text-[#111113]">
                           Tanışma isteğin gönderildi.
                         </strong>{' '}
                         {candidate.firstName} de onayladığında seçtiği iletişim kanalı burada açılacak.
@@ -688,7 +688,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                         <button
                           type="button"
                           onClick={() => handleConfirmMutualDemo(candidate.id)}
-                          className="w-full py-2.5 px-4 rounded-md border border-[#1B4D3E] bg-[#F3F8F5] text-[#1B4D3E] text-xs font-semibold hover:bg-[#E6F1EB] transition-colors"
+                          className="w-full py-2.5 px-4 rounded-md border border-[#B91C3C] bg-[#FFF1F2] text-[#B91C3C] text-xs font-semibold hover:bg-[#FFE4E6] transition-colors"
                         >
                           Karşılıklı Onay Önizlemesini Aç →
                         </button>
@@ -702,19 +702,19 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                       candidate.preferNotToSayTopics ??
                       [];
                     return (
-                    <div className="p-4 rounded-md bg-[#1B4D3E] text-white space-y-3 animate-section-enter">
-                      <div className="flex items-center justify-between text-[11px] font-medium text-[#D2E6DC]">
-                        <span className="inline-flex items-center gap-1.5">
+                    <div className="p-4 rounded-xl bg-[#111113] text-white space-y-3 animate-section-enter">
+                      <div className="flex items-center justify-between text-[11px] font-medium text-neutral-300">
+                        <span className="inline-flex items-center gap-1.5 text-[#FB7185]">
                           <Unlock className="w-3.5 h-3.5" />
                           <span>Karşılıklı eşleşme onaylandı</span>
                         </span>
-                        <span>İletişim açık</span>
+                        <span className="text-emerald-400 font-semibold">İletişim açık</span>
                       </div>
 
                       {/* Zorunlu Şeffaflık Bildirimi: Bahsetmek İstemediği Konular */}
                       {disclosedPrivateTopics.length > 0 ? (
                         <div className="p-3 rounded bg-[#FAF5EB] text-[#5C3D0E] border border-[#E6D6B5] text-xs space-y-1.5">
-                          <div className="font-semibold text-[#141413]">
+                          <div className="font-semibold text-[#111113]">
                             Şeffaflık Bildirimi: {candidate.firstName} şu{' '}
                             {disclosedPrivateTopics.length === 1 ? 'konuda' : 'konularda'}{' '}
                             “Bahsetmek İstemiyorum” seçeneğini işaretledi:
@@ -731,13 +731,13 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                           </div>
                         </div>
                       ) : (
-                        <div className="px-3 py-2 rounded bg-black/15 text-[11px] text-[#D8EBE1]">
+                        <div className="px-3 py-2 rounded bg-black/15 text-[11px] text-[#FFE4E6]">
                           Şeffaflık Bildirimi: {candidate.firstName} tüm soruları açıkça yanıtladı (“Bahsetmek İstemiyorum” seçimi yok).
                         </div>
                       )}
 
                       {/* İlk Mesaj Önerisi */}
-                      <div className="p-2.5 rounded bg-black/20 text-[11px] text-[#EEF5F1] flex items-start justify-between gap-2">
+                      <div className="p-2.5 rounded bg-black/20 text-[11px] text-[#FFF1F2] flex items-start justify-between gap-2">
                         <span className="leading-relaxed italic">{firstMessageIdea}</span>
                         <button
                           type="button"
@@ -761,10 +761,10 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                             href={safeWaUrl || '#'}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="w-full py-2.5 px-3 rounded bg-white text-[#141413] text-xs font-semibold flex items-center justify-between gap-2"
+                            className="w-full py-2.5 px-3 rounded bg-white text-[#111113] text-xs font-semibold flex items-center justify-between gap-2"
                           >
                             <span className="flex items-center gap-2 truncate">
-                              <Phone className="w-3.5 h-3.5 text-[#1B4D3E] shrink-0" />
+                              <Phone className="w-3.5 h-3.5 text-[#B91C3C] shrink-0" />
                               <span>WhatsApp: {effectiveWhatsapp}</span>
                             </span>
                             <ExternalLink className="w-3.5 h-3.5 shrink-0" />
@@ -776,7 +776,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                             href={safeIgUrl || '#'}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="w-full py-2.5 px-3 rounded bg-white text-[#141413] text-xs font-semibold flex items-center justify-between gap-2"
+                            className="w-full py-2.5 px-3 rounded bg-white text-[#111113] text-xs font-semibold flex items-center justify-between gap-2"
                           >
                             <span className="flex items-center gap-2 truncate">
                               <Instagram className="w-3.5 h-3.5 shrink-0" />
@@ -791,10 +791,10 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                         {effectivePlatform === 'email' && effectiveEmail && (
                           <a
                             href={safeEmailUrl || '#'}
-                            className="w-full py-2.5 px-3 rounded bg-white text-[#141413] text-xs font-semibold flex items-center justify-between gap-2"
+                            className="w-full py-2.5 px-3 rounded bg-white text-[#111113] text-xs font-semibold flex items-center justify-between gap-2"
                           >
                             <span className="flex items-center gap-2 truncate">
-                              <Mail className="w-3.5 h-3.5 text-[#1B4D3E] shrink-0" />
+                              <Mail className="w-3.5 h-3.5 text-[#B91C3C] shrink-0" />
                               <span>E-posta: {effectiveEmail}</span>
                             </span>
                             <ExternalLink className="w-3.5 h-3.5 shrink-0" />
@@ -808,7 +808,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                           type="button"
                           disabled={isBusy}
                           onClick={() => handlePassCandidate(item, 'blocked')}
-                          className="text-[11px] font-medium text-[#D2E6DC] hover:text-white underline underline-offset-2"
+                          className="text-[11px] font-medium text-[#FECDD3] hover:text-white underline underline-offset-2"
                         >
                           Bu kişiyi engelle ve eşleşmeyi kapat
                         </button>

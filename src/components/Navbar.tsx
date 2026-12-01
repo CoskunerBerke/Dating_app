@@ -37,7 +37,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   }[] = [
     {
       id: 'kayit',
-      stepNum: '01',
+      stepNum: '1',
       label: 'Kayıt',
       mobileLabel: 'Kayıt',
       unlocked: true,
@@ -45,7 +45,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     },
     {
       id: 'sorular',
-      stepNum: '02',
+      stepNum: '2',
       label: `Sorular (${completedQuestionsCount}/${totalQuestionsCount})`,
       mobileLabel: `Sorular (${completedQuestionsCount}/9)`,
       unlocked: registrationCompleted,
@@ -53,7 +53,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     },
     {
       id: 'eslesmeler',
-      stepNum: '03',
+      stepNum: '3',
       label: 'Adaylar',
       mobileLabel: 'Adaylar',
       unlocked: registrationCompleted && questionnaireCompleted,
@@ -62,9 +62,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   ];
 
   return (
-    <header className="sticky top-0 z-40 w-full bg-[#F7F5F0]/95 backdrop-blur-sm border-b border-[#E2DDD3]">
+    <header className="sticky top-0 z-40 w-full bg-white/95 backdrop-blur-md border-b border-neutral-200/80">
       <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-        {/* Sol: Editoryal budevir. Logosu */}
         <button
           type="button"
           onClick={() =>
@@ -82,7 +81,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           <BuDevirLogo size="md" />
         </button>
 
-        {/* Orta: Masaüstü 3 Adımlı Sıralı Menü */}
+        {/* Masaüstü 3 Adımlı Menü */}
         <nav
           aria-label="Uygulama adımları"
           className="hidden md:flex items-center gap-8 h-full"
@@ -101,35 +100,34 @@ export const Navbar: React.FC<NavbarProps> = ({
                 title={
                   isDisabled
                     ? 'Bu adıma geçmek için önceki adımı tamamlamalısın.'
-                    : `${item.stepNum} · ${item.label}`
+                    : item.label
                 }
-                className={`h-full inline-flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 border-b-2 transition-colors ${
+                className={`h-full inline-flex items-center gap-1.5 text-sm font-semibold whitespace-nowrap shrink-0 border-b-2 transition-colors ${
                   isActive
-                    ? 'border-[#141413] text-[#141413]'
+                    ? 'border-[#B91C3C] text-[#111113]'
                     : isDisabled
-                    ? 'border-transparent text-[#A8A296] cursor-not-allowed select-none'
-                    : 'border-transparent text-[#5C574F] hover:text-[#141413]'
+                    ? 'border-transparent text-neutral-300 cursor-not-allowed select-none'
+                    : 'border-transparent text-neutral-500 hover:text-[#111113]'
                 }`}
               >
-                <span className="font-mono text-[11px] opacity-70">{item.stepNum}</span>
                 <span>{item.label}</span>
                 {isDisabled ? (
-                  <Lock className="w-3 h-3 opacity-60 shrink-0" />
+                  <Lock className="w-3.5 h-3.5 opacity-60 shrink-0" />
                 ) : item.completed ? (
-                  <Check className="w-3.5 h-3.5 text-[#1B4D3E] shrink-0" />
+                  <Check className="w-3.5 h-3.5 text-[#047857] shrink-0" />
                 ) : null}
               </button>
             );
           })}
         </nav>
 
-        {/* Sağ: Giriş Yap / KVKK / Hesap */}
+        {/* Sağ Aksiyonlar */}
         <div className="flex items-center gap-2 shrink-0">
           {!registrationCompleted && (
             <button
               type="button"
               onClick={() => onNavigate(activeSection === 'giris' ? 'kayit' : 'giris')}
-              className="px-3.5 py-2 rounded-md border border-[#141413] bg-transparent hover:bg-[#141413] hover:text-white text-[#141413] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+              className="px-3.5 py-2 rounded-lg bg-[#111113] hover:bg-neutral-800 text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
             >
               {activeSection === 'giris' ? 'Kayıt Ol' : 'Giriş Yap'}
             </button>
@@ -138,7 +136,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           <button
             type="button"
             onClick={onOpenKvkkModal}
-            className="px-3 py-2 rounded-md border border-[#D8D2C7] bg-white hover:border-[#141413] text-[#433F39] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+            className="px-3 py-2 rounded-lg border border-neutral-200 bg-white hover:border-neutral-400 text-neutral-600 hover:text-[#111113] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
           >
             KVKK
           </button>
@@ -148,7 +146,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               type="button"
               onClick={onOpenAccountModal}
               title="Oturumu kapat veya hesabını kalıcı olarak sil"
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md border border-[#D8D2C7] bg-white hover:border-[#991B1B] hover:text-[#991B1B] text-[#5C574F] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-neutral-200 bg-white hover:border-[#B91C3C] hover:text-[#B91C3C] text-neutral-600 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
             >
               <LogOut className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden sm:inline">Hesap</span>
@@ -158,7 +156,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       </div>
 
       {/* Mobil 3 Adımlı Şerit */}
-      <div className="flex md:hidden border-t border-[#E2DDD3] bg-white px-2">
+      <div className="flex md:hidden border-t border-neutral-200 bg-white px-2">
         {navItems.map((item) => {
           const isActive = activeSection === item.id;
           const isDisabled = !item.unlocked;
@@ -170,21 +168,19 @@ export const Navbar: React.FC<NavbarProps> = ({
               onClick={() => {
                 if (!isDisabled) onNavigate(item.id);
               }}
-              className={`flex-1 py-2.5 px-2 text-[11px] font-semibold whitespace-nowrap border-b-2 transition-colors flex items-center justify-center gap-1 shrink-0 ${
+              className={`flex-1 py-2.5 px-2 text-xs font-semibold whitespace-nowrap border-b-2 transition-colors flex items-center justify-center gap-1 shrink-0 ${
                 isActive
-                  ? 'border-[#141413] text-[#141413]'
+                  ? 'border-[#B91C3C] text-[#111113]'
                   : isDisabled
-                  ? 'border-transparent text-[#B2ACA0] cursor-not-allowed select-none'
-                  : 'border-transparent text-[#5C574F]'
+                  ? 'border-transparent text-neutral-300 cursor-not-allowed select-none'
+                  : 'border-transparent text-neutral-500'
               }`}
             >
               {isDisabled ? (
                 <Lock className="w-3 h-3 shrink-0" />
               ) : item.completed ? (
-                <Check className="w-3 h-3 text-[#1B4D3E] shrink-0" />
-              ) : (
-                <span className="font-mono text-[10px] opacity-70">{item.stepNum}</span>
-              )}
+                <Check className="w-3.5 h-3.5 text-[#047857] shrink-0" />
+              ) : null}
               <span>{item.mobileLabel}</span>
             </button>
           );

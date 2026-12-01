@@ -539,7 +539,7 @@ export function App() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F7F5F0] text-[#141413] overflow-x-hidden">
+    <div className="min-h-screen flex flex-col bg-[#F7F7F9] text-[#111113] overflow-x-hidden">
       <Navbar
         activeSection={activeSection}
         onNavigate={handleSafeNavigate}
@@ -560,7 +560,7 @@ export function App() {
       {isOffline && (
         <div
           role="status"
-          className="w-full bg-[#141413] text-[#F7F5F0] border-b border-[#2E2D2A] px-4 py-2.5 text-xs"
+          className="w-full bg-[#111113] text-[#F7F7F9] border-b border-[#2E2D2A] px-4 py-2.5 text-xs"
         >
           <div className="max-w-5xl mx-auto flex items-center justify-center gap-2 text-center">
             <WifiOff className="w-3.5 h-3.5 text-[#E5C07B] shrink-0" />
@@ -689,20 +689,20 @@ export function App() {
       {/* Oturum Kapatma & TCK m.138 Kalıcı Hesap Silme Modalı */}
       {isAccountModalOpen && (
         <div
-          className="fixed inset-0 z-50 bg-[#141413]/55 backdrop-blur-[2px] flex items-center justify-center p-4 animate-section-enter"
+          className="fixed inset-0 z-50 bg-[#111113]/55 backdrop-blur-[2px] flex items-center justify-center p-4 animate-section-enter"
           role="dialog"
           aria-modal="true"
           aria-labelledby="account-modal-title"
         >
-          <div className="bg-white rounded-lg border border-[#D8D2C7] max-w-md w-full p-6 space-y-5">
-            <div className="flex items-start justify-between gap-3 border-b border-[#EBE6DD] pb-4">
+          <div className="bg-white rounded-lg border border-[#D4D4D8] max-w-md w-full p-6 space-y-5">
+            <div className="flex items-start justify-between gap-3 border-b border-[#E5E7EB] pb-4">
               <div>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#6B665D]">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#71717A]">
                   Hesap ve Veri Kontrolü
                 </p>
                 <h2
                   id="account-modal-title"
-                  className="font-serif text-xl font-bold text-[#141413] mt-0.5"
+                  className="font-serif text-xl font-bold text-[#111113] mt-0.5"
                 >
                   Oturumu kapat veya hesabını sil
                 </h2>
@@ -711,25 +711,25 @@ export function App() {
                 type="button"
                 onClick={() => setIsAccountModalOpen(false)}
                 aria-label="Kapat"
-                className="p-1.5 rounded-md border border-[#E2DDD3] text-[#5C574F] hover:text-[#141413]"
+                className="p-1.5 rounded-md border border-[#E4E4E7] text-[#52525B] hover:text-[#111113]"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             {/* 1. Oturumu Kapat */}
-            <div className="p-4 rounded-md bg-[#FAF8F4] border border-[#E2DDD3] space-y-2.5">
-              <div className="text-xs font-semibold text-[#141413]">
+            <div className="p-4 rounded-md bg-[#F8F8FA] border border-[#E4E4E7] space-y-2.5">
+              <div className="text-xs font-semibold text-[#111113]">
                 Sadece oturumu kapat
               </div>
-              <p className="text-xs text-[#5C574F] leading-relaxed">
+              <p className="text-xs text-[#52525B] leading-relaxed">
                 Yanıtladığın sorular kaydedilir ve oturumun güvenle kapatılır. Hesabın saklanmaya devam eder; e-posta adresine gelen 6 haneli kodla dilediğin zaman kaldığın yerden giriş yapabilirsin.
               </p>
               <button
                 type="button"
                 disabled={isLoggingOut}
                 onClick={() => void handleLogoutOnly()}
-                className="w-full py-2.5 px-4 rounded-md border border-[#141413] text-[#141413] hover:bg-[#141413] hover:text-white disabled:opacity-50 text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+                className="w-full py-2.5 px-4 rounded-md border border-[#111113] text-[#111113] hover:bg-[#111113] hover:text-white disabled:opacity-50 text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 <span>{isLoggingOut ? 'Çıkış Yapılıyor...' : 'Oturumu Kapat'}</span>
@@ -785,15 +785,15 @@ export function App() {
         </div>
       )}
 
-      {/* Sade Editoryal Alt Bilgi */}
-      <footer className="border-t border-[#E2DDD3] bg-[#F7F5F0] py-6 mt-12">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-[#6B665D]">
+      {/* Sade Alt Bilgi */}
+      <footer className="border-t border-neutral-200 bg-white py-6 mt-12">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-neutral-500">
           <div className="flex flex-wrap items-center gap-2.5">
-            <span className="font-serif font-bold text-sm text-[#141413]">
-              BuDevir
+            <span className="font-display font-extrabold text-sm text-[#111113]">
+              BuDevir<span className="text-[#B91C3C]">.</span>
             </span>
             <span>·</span>
-            <span className="font-medium text-[#433F39]">
+            <span className="font-medium text-neutral-700">
               Bu devirde bulmak zor.
             </span>
           </div>
@@ -801,7 +801,7 @@ export function App() {
             <button
               type="button"
               onClick={() => setIsKvkkModalOpen(true)}
-              className="text-[#1B4D3E] font-semibold hover:underline"
+              className="text-neutral-700 hover:text-[#B91C3C] font-semibold transition-colors"
             >
               KVKK Aydınlatma Metni
             </button>

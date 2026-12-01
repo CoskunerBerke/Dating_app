@@ -216,35 +216,35 @@ export async function sendBuDevirOtpEmail(toEmail, otpCode) {
   const htmlBody = `<!doctype html>
 <html lang="tr">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
-<body style="margin:0;padding:24px 12px;background:#F7F5F0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#141413;">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;margin:0 auto;background:#FFFFFF;border:1px solid #E2DDD3;border-radius:8px;overflow:hidden;">
+<body style="margin:0;padding:24px 12px;background:#F7F7F9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#111113;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;margin:0 auto;background:#FFFFFF;border:1px solid #E5E7EB;border-radius:14px;overflow:hidden;">
     <tr>
-      <td style="padding:22px 28px;border-bottom:1px solid #EBE6DD;background:#141413;color:#F7F5F0;">
-        <span style="font-family:Georgia,'Times New Roman',serif;font-size:20px;font-weight:700;letter-spacing:-0.02em;">BuDevir</span>
-        <span style="float:right;font-size:11px;color:#A8A296;line-height:26px;">budevir.com</span>
+      <td style="padding:22px 28px;border-bottom:1px solid #F1F1F4;background:#111113;color:#FFFFFF;">
+        <span style="font-size:20px;font-weight:800;letter-spacing:-0.03em;">BuDevir<span style="color:#E11D48;">.</span></span>
+        <span style="float:right;font-size:11px;color:#A1A1AA;line-height:26px;">budevir.com</span>
       </td>
     </tr>
     <tr>
       <td style="padding:28px;">
-        <p style="margin:0 0 8px;font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#1B4D3E;">Tek Kullanımlık Doğrulama Kodu</p>
-        <h1 style="margin:0 0 14px;font-family:Georgia,'Times New Roman',serif;font-size:22px;line-height:1.3;color:#141413;">E-posta adresini doğrula</h1>
-        <p style="margin:0 0 22px;font-size:14px;line-height:1.6;color:#4F4A43;">
+        <p style="margin:0 0 8px;font-size:12px;font-weight:700;color:#B91C3C;">Tek Kullanımlık Doğrulama Kodu</p>
+        <h1 style="margin:0 0 14px;font-size:22px;font-weight:800;line-height:1.3;color:#111113;">E-posta adresini doğrula</h1>
+        <p style="margin:0 0 22px;font-size:14px;line-height:1.6;color:#52525B;">
           BuDevir hesabına giriş yapmak veya yeni üyeliğini tamamlamak için aşağıdaki 6 haneli kodu ekrana gir:
         </p>
-        <div style="margin:0 0 22px;padding:18px 20px;background:#FAF8F4;border:1px solid #D8D2C7;border-left:4px solid #1B4D3E;border-radius:6px;text-align:center;">
-          <span style="font-family:'Courier New',Courier,monospace;font-size:32px;font-weight:700;letter-spacing:0.28em;color:#141413;">${cleanCode}</span>
+        <div style="margin:0 0 22px;padding:18px 20px;background:#FFF1F2;border:1px solid #FECDD3;border-radius:12px;text-align:center;">
+          <span style="font-family:'Courier New',Courier,monospace;font-size:32px;font-weight:700;letter-spacing:0.28em;color:#111113;">${cleanCode}</span>
         </div>
-        <p style="margin:0 0 10px;font-size:12px;line-height:1.6;color:#5C574F;">
+        <p style="margin:0 0 10px;font-size:12px;line-height:1.6;color:#52525B;">
           Bu kod <strong>2 dakika</strong> boyunca geçerlidir ve yalnızca 1 kez kullanılabilir. Güvenliğin için bu kodu kimseyle paylaşma.
         </p>
-        <p style="margin:0;font-size:12px;line-height:1.6;color:#8B857B;">
+        <p style="margin:0;font-size:12px;line-height:1.6;color:#71717A;">
           Bu işlemi sen başlatmadıysan herhangi bir işlem yapmana gerek yoktur; hesabın güvendedir.
         </p>
       </td>
     </tr>
     <tr>
-      <td style="padding:16px 28px;border-top:1px solid #EBE6DD;background:#FAF8F4;font-size:11px;color:#7A746B;">
-        <strong style="color:#141413;">BuDevir</strong> · Bu devirde bulmak zor. · budevir.com
+      <td style="padding:16px 28px;border-top:1px solid #F1F1F4;background:#FAFAFB;font-size:11px;color:#71717A;">
+        <strong style="color:#111113;">BuDevir</strong> · Bu devirde bulmak zor. · budevir.com
       </td>
     </tr>
   </table>

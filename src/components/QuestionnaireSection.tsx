@@ -630,7 +630,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
       {stepMode === 'kayit' && (
         <div className="space-y-5">
           {/* Editoryal Alt-Adım Şeridi */}
-          <div className="grid grid-cols-2 border border-[#E2DDD3] rounded-md bg-white overflow-hidden">
+          <div className="grid grid-cols-2 border border-[#E4E4E7] rounded-md bg-white overflow-hidden">
             {[
               {
                 num: 1 as const,
@@ -659,15 +659,15 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     setRegSubStep(s.num);
                   }}
                   className={`py-3 px-4 text-xs font-semibold flex items-center justify-center gap-2 transition-colors ${
-                    idx === 1 ? 'border-l border-[#E2DDD3]' : ''
+                    idx === 1 ? 'border-l border-[#E4E4E7]' : ''
                   } ${
                     isActive
-                      ? 'bg-[#141413] text-white'
+                      ? 'bg-[#111113] text-white'
                       : s.done
-                      ? 'bg-[#F3F8F5] text-[#1B4D3E]'
+                      ? 'bg-[#FFF1F2] text-[#B91C3C]'
                       : !s.unlocked
-                      ? 'bg-[#FAF8F4] text-[#AEA89D] cursor-not-allowed'
-                      : 'bg-white text-[#4F4A43] hover:bg-[#FAF8F4]'
+                      ? 'bg-[#F8F8FA] text-[#A1A1AA] cursor-not-allowed'
+                      : 'bg-white text-[#52525B] hover:bg-[#F8F8FA]'
                   }`}
                 >
                   <span className="font-mono text-[11px] opacity-75">{s.code}</span>
@@ -684,16 +684,16 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
 
           {/* KART 1A: KİMLİK & E-POSTA DOĞRULAMA */}
           {regSubStep === 1 && (
-            <div className="bg-white rounded-lg border border-[#E2DDD3] p-6 sm:p-8 space-y-6 animate-section-enter">
-              <div className="border-b border-[#EBE6DD] pb-5 flex flex-wrap items-end justify-between gap-3">
+            <div className="bg-white rounded-lg border border-[#E4E4E7] p-6 sm:p-8 space-y-6 animate-section-enter">
+              <div className="border-b border-[#E5E7EB] pb-5 flex flex-wrap items-end justify-between gap-3">
                 <div>
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#1B4D3E]">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#B91C3C]">
                     Adım 01 · Bu devirde bulmak zor.
                   </p>
-                  <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#141413] mt-1">
+                  <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#111113] mt-1">
                     Temel bilgilerin ve e-posta doğrulaması
                   </h1>
-                  <p className="text-xs sm:text-sm text-[#5C574F] mt-1.5">
+                  <p className="text-xs sm:text-sm text-[#52525B] mt-1.5">
                     Bu devirde iyi bir insan bulmak zor — bilgilerini doğrula, 9 net soruyla doğru eşleşmeye başla. Soyadın ve e-postan gizlidir.
                   </p>
                 </div>
@@ -701,7 +701,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                   <button
                     type="button"
                     onClick={onGoToLogin}
-                    className="text-xs font-semibold text-[#1B4D3E] hover:underline whitespace-nowrap"
+                    className="text-xs font-semibold text-[#B91C3C] hover:underline whitespace-nowrap"
                   >
                     Zaten üyeyim →
                   </button>
@@ -710,13 +710,13 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="flex items-center justify-between text-xs font-semibold text-[#141413] mb-1.5">
+                  <label className="flex items-center justify-between text-xs font-semibold text-[#111113] mb-1.5">
                     <span>
                       İsim{' '}
-                      <span className="font-normal text-[#1B4D3E]">(Zorunlu)</span>
+                      <span className="font-normal text-[#B91C3C]">(Zorunlu)</span>
                     </span>
                     {profile.firstName.trim().length >= 2 && (
-                      <Check className="w-3.5 h-3.5 text-[#1B4D3E]" />
+                      <Check className="w-3.5 h-3.5 text-[#B91C3C]" />
                     )}
                   </label>
                   <input
@@ -733,18 +733,18 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                       });
                     }}
                     placeholder="Örn: Can"
-                    className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4CEC3] bg-[#FAF8F4] text-[#141413] focus:outline-none focus:border-[#141413] focus:bg-white transition-colors"
+                    className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4D4D8] bg-[#F8F8FA] text-[#111113] focus:outline-none focus:border-[#111113] focus:bg-white transition-colors"
                   />
                 </div>
 
                 <div>
-                  <label className="flex items-center justify-between text-xs font-semibold text-[#141413] mb-1.5">
+                  <label className="flex items-center justify-between text-xs font-semibold text-[#111113] mb-1.5">
                     <span>
                       Soy İsim{' '}
-                      <span className="font-normal text-[#7A746B]">(Zorunlu · Gizli)</span>
+                      <span className="font-normal text-[#71717A]">(Zorunlu · Gizli)</span>
                     </span>
                     {profile.lastName.trim().length >= 2 && (
-                      <Check className="w-3.5 h-3.5 text-[#1B4D3E]" />
+                      <Check className="w-3.5 h-3.5 text-[#B91C3C]" />
                     )}
                   </label>
                   <input
@@ -761,15 +761,15 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                       });
                     }}
                     placeholder="Örn: Yılmaz"
-                    className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4CEC3] bg-[#FAF8F4] text-[#141413] focus:outline-none focus:border-[#141413] focus:bg-white transition-colors"
+                    className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4D4D8] bg-[#F8F8FA] text-[#111113] focus:outline-none focus:border-[#111113] focus:bg-white transition-colors"
                   />
                 </div>
 
                 <div className="sm:col-span-2">
-                  <label className="flex items-center justify-between text-xs font-semibold text-[#141413] mb-1.5">
+                  <label className="flex items-center justify-between text-xs font-semibold text-[#111113] mb-1.5">
                     <span>Doğum Tarihi (18+ Zorunlu)</span>
                     {agePreview >= 18 && (
-                      <span className="text-[11px] font-semibold text-[#1B4D3E]">
+                      <span className="text-[11px] font-semibold text-[#B91C3C]">
                         {agePreview} yaş
                       </span>
                     )}
@@ -789,20 +789,20 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         registrationCompleted: keepRegFlag,
                       });
                     }}
-                    className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4CEC3] bg-[#FAF8F4] text-[#141413] focus:outline-none focus:border-[#141413] focus:bg-white transition-colors"
+                    className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4D4D8] bg-[#F8F8FA] text-[#111113] focus:outline-none focus:border-[#111113] focus:bg-white transition-colors"
                   />
                 </div>
               </div>
 
               {/* E-posta Adresi & 6 Haneli Doğrulama Kodu */}
-              <div className="p-4 sm:p-5 rounded-md bg-[#FAF8F4] border border-[#E2DDD3] space-y-3.5">
+              <div className="p-4 sm:p-5 rounded-md bg-[#F8F8FA] border border-[#E4E4E7] space-y-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="text-xs font-semibold text-[#141413]">
+                  <label className="text-xs font-semibold text-[#111113]">
                     E-posta Adresi ve 6 Haneli Doğrulama Kodu{' '}
-                    <span className="font-normal text-[#1B4D3E]">(Zorunlu)</span>
+                    <span className="font-normal text-[#B91C3C]">(Zorunlu)</span>
                   </label>
                   {profile.emailVerified && (
-                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#1B4D3E]">
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#B91C3C]">
                       <Check className="w-3.5 h-3.5" />
                       <span>Doğrulandı</span>
                     </span>
@@ -851,9 +851,9 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                       });
                     }}
                     placeholder="ornek@eposta.com"
-                    className={`flex-1 px-3.5 py-2.5 text-sm rounded-md border border-[#D4CEC3] font-medium text-[#141413] focus:outline-none focus:border-[#141413] ${
+                    className={`flex-1 px-3.5 py-2.5 text-sm rounded-md border border-[#D4D4D8] font-medium text-[#111113] focus:outline-none focus:border-[#111113] ${
                       profile.serverSessionToken
-                        ? 'bg-[#F0ECE4] text-[#5C574F] cursor-not-allowed'
+                        ? 'bg-[#E5E7EB] text-[#52525B] cursor-not-allowed'
                         : 'bg-white'
                     }`}
                   />
@@ -867,7 +867,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         !isValidEmail(profile.email)
                       }
                       onClick={handleSendEmailOtp}
-                      className="px-4 py-2.5 rounded-md bg-[#141413] hover:bg-[#2A2A28] disabled:opacity-40 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+                      className="px-4 py-2.5 rounded-md bg-[#111113] hover:bg-[#27272A] disabled:opacity-40 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
                     >
                       {isDispatchingOtp
                         ? 'Gönderiliyor...'
@@ -883,9 +883,9 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                 {!profile.emailVerified && (
                   <>
                     {sandboxPreviewCode && (
-                      <div className="p-3 rounded-md bg-[#141413] text-[#F7F5F0] flex flex-wrap items-center justify-between gap-3 text-xs animate-section-enter">
+                      <div className="p-3 rounded-md bg-[#111113] text-[#F7F7F9] flex flex-wrap items-center justify-between gap-3 text-xs animate-section-enter">
                         <div>
-                          <span className="text-[10px] uppercase tracking-[0.12em] text-[#A8A296] block">
+                          <span className="text-[10px] uppercase tracking-[0.12em] text-[#A1A1AA] block">
                             Test Doğrulama Kodu
                           </span>
                           <span className="font-mono text-sm font-semibold tracking-widest">
@@ -905,11 +905,11 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     {emailChallenge && !emailChallenge.lockedOut && (
                       <div className="space-y-2.5 pt-1 animate-section-enter">
                         {!sandboxPreviewCode && (
-                          <p className="text-xs text-[#1B4D3E] bg-[#F4F9F6] border border-[#CFE0D7] rounded-md px-3 py-2">
+                          <p className="text-xs text-[#B91C3C] bg-[#FFF1F2] border border-[#FECDD3] rounded-md px-3 py-2">
                             6 haneli kod <strong>{emailChallenge.normalizedEmail}</strong> adresine gönderildi. Gelen kutusu veya Gereksiz/Spam klasörünü kontrol et.
                           </p>
                         )}
-                        <div className="flex items-center justify-between text-[11px] text-[#6B665D]">
+                        <div className="flex items-center justify-between text-[11px] text-[#71717A]">
                           <span className="inline-flex items-center gap-1">
                             <Clock className="w-3.5 h-3.5" />
                             <span>Kalan süre: {otpExpirySec} sn</span>
@@ -948,7 +948,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                               );
                             }}
                             placeholder="6 Haneli Kod"
-                            className="flex-1 px-3.5 py-2.5 rounded-md border border-[#D4CEC3] bg-white font-mono text-base tracking-[0.28em] font-semibold text-center text-[#141413] focus:outline-none focus:border-[#1B4D3E]"
+                            className="flex-1 px-3.5 py-2.5 rounded-md border border-[#D4D4D8] bg-white font-mono text-base tracking-[0.28em] font-semibold text-center text-[#111113] focus:outline-none focus:border-[#B91C3C]"
                           />
                           <button
                             type="button"
@@ -958,7 +958,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                               otpExpirySec === 0
                             }
                             onClick={handleVerifyEmailOtp}
-                            className="px-5 py-2.5 rounded-md bg-[#1B4D3E] hover:bg-[#143B2F] disabled:opacity-45 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+                            className="px-5 py-2.5 rounded-md bg-[#B91C3C] hover:bg-[#9F1239] disabled:opacity-45 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
                           >
                             {isVerifyingOtp ? 'Doğrulanıyor...' : 'Kodu Doğrula'}
                           </button>
@@ -993,8 +993,8 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                 onClick={handleNextToSubStep2}
                 className={`w-full py-3.5 px-6 rounded-md text-sm font-semibold flex items-center justify-center gap-2 transition-colors ${
                   isSubStep1Done
-                    ? 'bg-[#1B4D3E] hover:bg-[#143B2F] text-white'
-                    : 'bg-[#141413] hover:bg-[#2A2A28] text-white'
+                    ? 'bg-[#B91C3C] hover:bg-[#9F1239] text-white'
+                    : 'bg-[#111113] hover:bg-[#27272A] text-white'
                 }`}
               >
                 <span>Devam Et: Profil ve İletişim Tercihi</span>
@@ -1005,24 +1005,24 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
 
           {/* KART 1B: PROFİL, ŞEHİR & İLETİŞİM KANALI */}
           {regSubStep === 2 && (
-            <div className="bg-white rounded-lg border border-[#E2DDD3] p-6 sm:p-8 space-y-6 animate-section-enter">
-              <div className="border-b border-[#EBE6DD] pb-5">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#1B4D3E]">
+            <div className="bg-white rounded-lg border border-[#E4E4E7] p-6 sm:p-8 space-y-6 animate-section-enter">
+              <div className="border-b border-[#E5E7EB] pb-5">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#B91C3C]">
                   Adım 01 · Profil Bilgilerin
                 </p>
-                <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#141413] mt-1">
+                <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#111113] mt-1">
                   Kendini kısaca tanıt
                 </h1>
-                <p className="text-xs sm:text-sm text-[#5C574F] mt-1.5">
+                <p className="text-xs sm:text-sm text-[#52525B] mt-1.5">
                   Aday kartında görünecek temel bilgilerini ve karşılıklı eşleşmede açılacak iletişim kanalını seç.
                 </p>
               </div>
 
               {/* Cinsiyet */}
               <div>
-                <label className="block text-xs font-semibold text-[#141413] mb-2">
+                <label className="block text-xs font-semibold text-[#111113] mb-2">
                   Cinsiyetin{' '}
-                  <span className="font-normal text-[#1B4D3E]">(Zorunlu)</span>
+                  <span className="font-normal text-[#B91C3C]">(Zorunlu)</span>
                 </label>
                 <div className="grid grid-cols-2 gap-3">
                   {[
@@ -1043,14 +1043,14 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         }
                         className={`p-3.5 rounded-md border text-left transition-colors ${
                           active
-                            ? 'border-[#141413] bg-[#141413] text-white'
-                            : 'border-[#D4CEC3] bg-[#FAF8F4] text-[#141413] hover:border-[#141413]'
+                            ? 'border-[#111113] bg-[#111113] text-white'
+                            : 'border-[#D4D4D8] bg-[#F8F8FA] text-[#111113] hover:border-[#111113]'
                         }`}
                       >
                         <div className="text-sm font-semibold">{g.label}</div>
                         <div
                           className={`text-[11px] mt-0.5 ${
-                            active ? 'text-[#C8C3BA]' : 'text-[#6B665D]'
+                            active ? 'text-[#C8C3BA]' : 'text-[#71717A]'
                           }`}
                         >
                           {g.sub}
@@ -1064,9 +1064,9 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
               {/* Şehir & Memleket */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-[#141413] mb-1.5">
+                  <label className="block text-xs font-semibold text-[#111113] mb-1.5">
                     Yaşadığın Şehir{' '}
-                    <span className="font-normal text-[#1B4D3E]">(Zorunlu)</span>
+                    <span className="font-normal text-[#B91C3C]">(Zorunlu)</span>
                   </label>
                   <select
                     value={profile.city}
@@ -1078,7 +1078,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         registrationCompleted: keepRegFlag,
                       });
                     }}
-                    className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4CEC3] bg-[#FAF8F4] text-[#141413] focus:outline-none focus:border-[#141413] focus:bg-white"
+                    className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4D4D8] bg-[#F8F8FA] text-[#111113] focus:outline-none focus:border-[#111113] focus:bg-white"
                   >
                     <option value="">Şehir seçiniz...</option>
                     {TURKIYE_ILLER.map((il) => (
@@ -1090,9 +1090,9 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-[#141413] mb-1.5">
+                  <label className="block text-xs font-semibold text-[#111113] mb-1.5">
                     Memleketin{' '}
-                    <span className="font-normal text-[#1B4D3E]">(Zorunlu)</span>
+                    <span className="font-normal text-[#B91C3C]">(Zorunlu)</span>
                   </label>
                   <select
                     value={profile.hometown}
@@ -1104,7 +1104,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         registrationCompleted: keepRegFlag,
                       });
                     }}
-                    className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4CEC3] bg-[#FAF8F4] text-[#141413] focus:outline-none focus:border-[#141413] focus:bg-white"
+                    className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4D4D8] bg-[#F8F8FA] text-[#111113] focus:outline-none focus:border-[#111113] focus:bg-white"
                   >
                     <option value="">Memleket seçiniz...</option>
                     {TURKIYE_ILLER.map((il) => (
@@ -1120,8 +1120,8 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
               <div className="space-y-4">
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
-                    <label className="text-xs font-semibold text-[#141413]">Boyun</label>
-                    <span className="font-mono text-xs font-semibold text-[#1B4D3E]">
+                    <label className="text-xs font-semibold text-[#111113]">Boyun</label>
+                    <span className="font-mono text-xs font-semibold text-[#B91C3C]">
                       {profile.heightCm} cm
                     </span>
                   </div>
@@ -1136,9 +1136,9 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         heightCm: Number(e.target.value),
                       })
                     }
-                    className="w-full accent-[#1B4D3E] cursor-pointer"
+                    className="w-full accent-[#B91C3C] cursor-pointer"
                   />
-                  <div className="flex justify-between text-[10px] text-[#8B857B] mt-0.5 font-mono">
+                  <div className="flex justify-between text-[10px] text-[#71717A] mt-0.5 font-mono">
                     <span>145 cm</span>
                     <span>180 cm</span>
                     <span>215 cm</span>
@@ -1146,7 +1146,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-[#141413] mb-2">
+                  <label className="block text-xs font-semibold text-[#111113] mb-2">
                     Fiziksel Yapın
                   </label>
                   <div className="flex flex-wrap gap-2">
@@ -1159,8 +1159,8 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                           onClick={() => onUpdateProfile({ ...profile, bodyType: bt })}
                           className={`px-3.5 py-2 rounded-md text-xs font-medium border transition-colors ${
                             active
-                              ? 'border-[#141413] bg-[#141413] text-white'
-                              : 'border-[#D4CEC3] bg-white text-[#433F39] hover:border-[#141413]'
+                              ? 'border-[#111113] bg-[#111113] text-white'
+                              : 'border-[#D4D4D8] bg-white text-[#3F3F46] hover:border-[#111113]'
                           }`}
                         >
                           {bt}
@@ -1172,12 +1172,12 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
               </div>
 
               {/* İletişim Kanalı Tercihi */}
-              <div className="p-4 sm:p-5 rounded-md bg-[#FAF8F4] border border-[#E2DDD3] space-y-3.5">
+              <div className="p-4 sm:p-5 rounded-md bg-[#F8F8FA] border border-[#E4E4E7] space-y-3.5">
                 <div>
-                  <h2 className="text-xs sm:text-sm font-semibold text-[#141413]">
+                  <h2 className="text-xs sm:text-sm font-semibold text-[#111113]">
                     Karşılıklı eşleşmede hangi kanaldan iletişim kurulsun?
                   </h2>
-                  <p className="text-xs text-[#6B665D] mt-0.5">
+                  <p className="text-xs text-[#71717A] mt-0.5">
                     İletişim bilgin yalnızca iki taraf da onay verdiğinde seçtiğin tek kanal üzerinden açılır.
                   </p>
                 </div>
@@ -1197,8 +1197,8 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         onClick={() => handleSelectContactPlatform(ch.id)}
                         className={`py-2.5 px-3 rounded-md border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
                           selected
-                            ? 'border-[#1B4D3E] bg-[#1B4D3E] text-white'
-                            : 'border-[#D4CEC3] bg-white text-[#433F39] hover:border-[#141413]'
+                            ? 'border-[#B91C3C] bg-[#B91C3C] text-white'
+                            : 'border-[#D4D4D8] bg-white text-[#3F3F46] hover:border-[#111113]'
                         }`}
                       >
                         <Icon className="w-3.5 h-3.5 shrink-0" />
@@ -1210,9 +1210,9 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
 
                 {profile.preferredContactPlatform === 'whatsapp' && (
                   <div>
-                    <label className="block text-xs font-semibold text-[#433F39] mb-1">
+                    <label className="block text-xs font-semibold text-[#3F3F46] mb-1">
                       WhatsApp / Cep Telefonu Numaran{' '}
-                      <span className="font-normal text-[#7A746B]">(Zorunlu)</span>
+                      <span className="font-normal text-[#71717A]">(Zorunlu)</span>
                     </label>
                     <input
                       type="tel"
@@ -1230,16 +1230,16 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         });
                       }}
                       placeholder="0532 123 45 67"
-                      className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4CEC3] bg-white font-mono font-medium text-[#141413] focus:outline-none focus:border-[#141413]"
+                      className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4D4D8] bg-white font-mono font-medium text-[#111113] focus:outline-none focus:border-[#111113]"
                     />
                   </div>
                 )}
 
                 {profile.preferredContactPlatform === 'instagram' && (
                   <div>
-                    <label className="block text-xs font-semibold text-[#433F39] mb-1">
+                    <label className="block text-xs font-semibold text-[#3F3F46] mb-1">
                       Instagram Kullanıcı Adın{' '}
-                      <span className="font-normal text-[#7A746B]">(Zorunlu)</span>
+                      <span className="font-normal text-[#71717A]">(Zorunlu)</span>
                     </label>
                     <input
                       type="text"
@@ -1253,15 +1253,15 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         });
                       }}
                       placeholder="kullanici_adin"
-                      className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4CEC3] bg-white text-[#141413] focus:outline-none focus:border-[#141413]"
+                      className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4D4D8] bg-white text-[#111113] focus:outline-none focus:border-[#111113]"
                     />
                   </div>
                 )}
 
                 {profile.preferredContactPlatform === 'email' && (
-                  <div className="px-3.5 py-2.5 rounded-md bg-white border border-[#D4CEC3] text-xs text-[#433F39]">
+                  <div className="px-3.5 py-2.5 rounded-md bg-white border border-[#D4D4D8] text-xs text-[#3F3F46]">
                     Karşılıklı eşleşmede doğruladığın e-posta adresin paylaşılır:{' '}
-                    <strong className="text-[#141413]">{profile.email}</strong>
+                    <strong className="text-[#111113]">{profile.email}</strong>
                   </div>
                 )}
               </div>
@@ -1269,11 +1269,11 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
               {/* Kişisel Özellikler */}
               <div>
                 <div className="flex items-center justify-between mb-2">
-                  <label className="text-xs font-semibold text-[#141413]">
+                  <label className="text-xs font-semibold text-[#111113]">
                     Seni Tanımlayan Özellikler{' '}
-                    <span className="font-normal text-[#1B4D3E]">(Zorunlu)</span>
+                    <span className="font-normal text-[#B91C3C]">(Zorunlu)</span>
                   </label>
-                  <span className="text-[11px] text-[#6B665D]">
+                  <span className="text-[11px] text-[#71717A]">
                     {profile.characterTraits.length} seçildi (en az 2)
                   </span>
                 </div>
@@ -1287,8 +1287,8 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         onClick={() => handleToggleCharacterTrait(trait)}
                         className={`px-3 py-1.5 rounded-md border text-xs font-medium transition-colors ${
                           selected
-                            ? 'border-[#141413] bg-[#141413] text-white'
-                            : 'border-[#DFD9CE] bg-white text-[#4F4A43] hover:border-[#141413]'
+                            ? 'border-[#111113] bg-[#111113] text-white'
+                            : 'border-[#E4E4E7] bg-white text-[#52525B] hover:border-[#111113]'
                         }`}
                       >
                         {trait}
@@ -1301,11 +1301,11 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
               {/* İlgi Alanları */}
               <div>
                 <div className="flex items-center justify-between mb-2">
-                  <label className="text-xs font-semibold text-[#141413]">
+                  <label className="text-xs font-semibold text-[#111113]">
                     İlgi Alanların{' '}
-                    <span className="font-normal text-[#1B4D3E]">(Zorunlu)</span>
+                    <span className="font-normal text-[#B91C3C]">(Zorunlu)</span>
                   </label>
-                  <span className="text-[11px] text-[#1B4D3E] font-medium">
+                  <span className="text-[11px] text-[#B91C3C] font-medium">
                     {profile.interests.length} seçildi (en az 2)
                   </span>
                 </div>
@@ -1319,8 +1319,8 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         onClick={() => handleToggleInterest(interest)}
                         className={`px-3 py-1.5 rounded-md border text-xs font-medium transition-colors ${
                           selected
-                            ? 'border-[#1B4D3E] bg-[#1B4D3E] text-white'
-                            : 'border-[#D2E2DA] bg-[#F4F9F6] text-[#1B4D3E] hover:border-[#1B4D3E]'
+                            ? 'border-[#B91C3C] bg-[#B91C3C] text-white'
+                            : 'border-[#FECDD3] bg-[#FFF1F2] text-[#B91C3C] hover:border-[#B91C3C]'
                         }`}
                       >
                         {interest}
@@ -1335,12 +1335,12 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                 <div className="flex items-center justify-between gap-2 mb-1.5">
                   <label
                     htmlFor="profile-bio-optional"
-                    className="text-xs font-semibold text-[#141413]"
+                    className="text-xs font-semibold text-[#111113]"
                   >
                     Kendinden kısaca bahsetmek ister misin?{' '}
-                    <span className="font-normal text-[#7A746B]">(Zorunlu Değil)</span>
+                    <span className="font-normal text-[#71717A]">(Zorunlu Değil)</span>
                   </label>
-                  <span className="font-mono text-[11px] text-[#7A746B] shrink-0">
+                  <span className="font-mono text-[11px] text-[#71717A] shrink-0">
                     {profile.bio.length} / 240
                   </span>
                 </div>
@@ -1357,17 +1357,17 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     });
                   }}
                   placeholder="İsteğe bağlı: Günlük yaşamından, değerlerinden veya seni mutlu eden şeylerden kısaca bahsedebilirsin..."
-                  className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4CEC3] bg-[#FAF8F4] text-[#141413] focus:outline-none focus:border-[#141413] focus:bg-white transition-colors resize-none"
+                  className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4D4D8] bg-[#F8F8FA] text-[#111113] focus:outline-none focus:border-[#111113] focus:bg-white transition-colors resize-none"
                 />
-                <p className="text-[11px] text-[#7A746B] mt-1">
+                <p className="text-[11px] text-[#71717A] mt-1">
                   Boş bırakabilirsin. Yazarsan aday kartında kısa tanıtım olarak görünür; gizliliğin için telefon, e-posta veya Instagram yazma.
                 </p>
               </div>
 
               {/* İlk Girişte Alınmış KVKK Onayı Doğrulama Satırı */}
-              <div className="px-4 py-3 rounded-md bg-[#FAF8F4] border border-[#E2DDD3] flex flex-wrap items-center justify-between gap-2 text-xs text-[#4F4A43]">
+              <div className="px-4 py-3 rounded-md bg-[#F8F8FA] border border-[#E4E4E7] flex flex-wrap items-center justify-between gap-2 text-xs text-[#52525B]">
                 <span className="inline-flex items-center gap-2">
-                  <Check className="w-3.5 h-3.5 text-[#1B4D3E] shrink-0" />
+                  <Check className="w-3.5 h-3.5 text-[#B91C3C] shrink-0" />
                   <span>
                     KVKK açık rıza ve 18+ üyelik şartları onaylandı
                     {kvkkConsentId ? ` (${kvkkConsentId})` : ''}
@@ -1376,7 +1376,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                 <button
                   type="button"
                   onClick={onRequestKvkkModal}
-                  className="font-semibold text-[#1B4D3E] hover:underline whitespace-nowrap"
+                  className="font-semibold text-[#B91C3C] hover:underline whitespace-nowrap"
                 >
                   Metni İncele
                 </button>
@@ -1392,7 +1392,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     <button
                       type="button"
                       onClick={onGoToLogin}
-                      className="px-3.5 py-2 rounded-md bg-[#141413] text-white text-xs font-semibold"
+                      className="px-3.5 py-2 rounded-md bg-[#111113] text-white text-xs font-semibold"
                     >
                       Giriş Yap Ekranına Geç →
                     </button>
@@ -1408,7 +1408,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     setRegSubStep(1);
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   }}
-                  className="px-4 py-3.5 rounded-md border border-[#D4CEC3] text-[#433F39] hover:border-[#141413] text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors"
+                  className="px-4 py-3.5 rounded-md border border-[#D4D4D8] text-[#3F3F46] hover:border-[#111113] text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors"
                 >
                   <ArrowLeft className="w-4 h-4" />
                   <span>Geri</span>
@@ -1417,7 +1417,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                   type="button"
                   disabled={isSealingVault}
                   onClick={handleCompleteRegistrationAndStartQuestions}
-                  className="flex-1 py-3.5 px-5 rounded-md bg-[#1B4D3E] hover:bg-[#143B2F] disabled:opacity-55 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+                  className="flex-1 py-3.5 px-5 rounded-md bg-[#B91C3C] hover:bg-[#9F1239] disabled:opacity-55 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
                 >
                   <span>
                     {isSealingVault
@@ -1442,24 +1442,24 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
       {stepMode === 'sorular' && profile.registrationCompleted && (
         <div className="space-y-5 animate-section-enter">
           {/* Sade Numaralı İlerleme Şeridi */}
-          <div className="bg-white rounded-lg border border-[#E2DDD3] p-4 space-y-3">
+          <div className="bg-white rounded-lg border border-[#E4E4E7] p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="font-semibold text-[#141413]">
+              <span className="font-semibold text-[#111113]">
                 Soru {currentIndex + 1} / {QUESTIONS.length} ·{' '}
-                <span className="text-[#5C574F] font-normal">
+                <span className="text-[#52525B] font-normal">
                   {currentQuestion.categoryLabel}
                 </span>
               </span>
               <div className="flex items-center gap-3 text-xs">
                 {totalPoolCount > 0 && (
-                  <span className="text-[#5C574F]">
+                  <span className="text-[#52525B]">
                     Uyumlu havuz:{' '}
-                    <strong className="text-[#141413]">
+                    <strong className="text-[#111113]">
                       {compatibleCandidatesCount} / {totalPoolCount}
                     </strong>
                   </span>
                 )}
-                <span className="font-mono font-semibold text-[#1B4D3E]">
+                <span className="font-mono font-semibold text-[#B91C3C]">
                   %{progressPercent}
                 </span>
               </div>
@@ -1488,12 +1488,12 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     }
                     className={`h-8 rounded text-xs font-mono font-semibold transition-colors flex items-center justify-center ${
                       isCurrent
-                        ? 'bg-[#141413] text-white'
+                        ? 'bg-[#111113] text-white'
                         : isDone
-                        ? 'bg-[#EEF5F1] text-[#1B4D3E] border border-[#C7DDD2]'
+                        ? 'bg-[#FFF1F2] text-[#B91C3C] border border-[#FECDD3]'
                         : !unlocked
-                        ? 'bg-[#F5F2EC] text-[#C2BCB1] cursor-not-allowed select-none'
-                        : 'bg-[#FAF8F4] text-[#5C574F] border border-[#E2DDD3] hover:border-[#141413]'
+                        ? 'bg-[#F3F4F6] text-[#A1A1AA] cursor-not-allowed select-none'
+                        : 'bg-[#F8F8FA] text-[#52525B] border border-[#E4E4E7] hover:border-[#111113]'
                     }`}
                   >
                     {idx + 1}
@@ -1506,23 +1506,23 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
           {/* Tek ve Ferah Editoryal Soru Kartı */}
           <div
             key={currentQuestion.id}
-            className={`bg-white rounded-lg border border-[#E2DDD3] p-6 sm:p-8 space-y-7 ${
+            className={`bg-white rounded-lg border border-[#E4E4E7] p-6 sm:p-8 space-y-7 ${
               slideDir === 'next' ? 'animate-question-next' : 'animate-question-prev'
             }`}
           >
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-[#1B4D3E]">
+                <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-[#B91C3C]">
                   Soru {currentQuestion.code} / 09
                 </p>
-                <span className="font-mono text-[11px] font-semibold text-[#141413] border border-[#D8D2C7] bg-[#FAF8F4] px-2 py-0.5 rounded">
+                <span className="font-mono text-[11px] font-semibold text-[#111113] border border-[#D4D4D8] bg-[#F8F8FA] px-2 py-0.5 rounded">
                   Zorunlu
                 </span>
               </div>
-              <h2 className="font-serif text-xl sm:text-2xl font-bold text-[#141413] leading-snug mt-1.5">
+              <h2 className="font-serif text-xl sm:text-2xl font-bold text-[#111113] leading-snug mt-1.5">
                 {currentQuestion.prompt}
               </h2>
-              <p className="text-xs sm:text-sm text-[#6B665D] mt-1.5">
+              <p className="text-xs sm:text-sm text-[#71717A] mt-1.5">
                 {currentQuestion.helperText}
               </p>
 
@@ -1536,8 +1536,8 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                       onClick={() => handleSelectMainOption(opt.id)}
                       className={`px-4 py-2.5 min-h-[42px] rounded-md text-xs sm:text-sm font-medium border transition-colors flex items-center gap-2 ${
                         isSelected
-                          ? 'border-[#141413] bg-[#141413] text-white'
-                          : 'border-[#D4CEC3] bg-white text-[#141413] hover:border-[#141413]'
+                          ? 'border-[#111113] bg-[#111113] text-white'
+                          : 'border-[#D4D4D8] bg-white text-[#111113] hover:border-[#111113]'
                       }`}
                     >
                       <span>{opt.label}</span>
@@ -1552,8 +1552,8 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     onClick={() => handleSelectMainOption('other_custom')}
                     className={`px-4 py-2.5 min-h-[42px] rounded-md text-xs sm:text-sm font-medium border transition-colors flex items-center gap-1.5 ${
                       currentAnswer.selectedOptionId === 'other_custom'
-                        ? 'border-[#141413] bg-[#141413] text-white'
-                        : 'border-dashed border-[#B5AEA1] bg-[#FAF8F4] text-[#433F39] hover:border-[#141413]'
+                        ? 'border-[#111113] bg-[#111113] text-white'
+                        : 'border-dashed border-[#A1A1AA] bg-[#F8F8FA] text-[#3F3F46] hover:border-[#111113]'
                     }`}
                   >
                     <PlusCircle className="w-3.5 h-3.5 shrink-0" />
@@ -1567,8 +1567,8 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     onClick={() => handleSelectMainOption('prefer_not_to_say')}
                     className={`px-4 py-2.5 min-h-[42px] rounded-md text-xs sm:text-sm font-medium border transition-colors flex items-center gap-1.5 ${
                       currentAnswer.selectedOptionId === 'prefer_not_to_say'
-                        ? 'border-[#5C574F] bg-[#5C574F] text-white'
-                        : 'border-[#DFD9CE] bg-[#F5F2EC] text-[#5C574F] hover:border-[#5C574F]'
+                        ? 'border-[#52525B] bg-[#52525B] text-white'
+                        : 'border-[#E4E4E7] bg-[#F3F4F6] text-[#52525B] hover:border-[#52525B]'
                     }`}
                   >
                     <EyeOff className="w-3.5 h-3.5 shrink-0" />
@@ -1578,7 +1578,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
               </div>
 
               {currentAnswer.selectedOptionId === 'prefer_not_to_say' && (
-                <p className="mt-3 text-xs text-[#6B665D] bg-[#FAF8F4] border border-[#E5E0D6] rounded-md px-3.5 py-2.5">
+                <p className="mt-3 text-xs text-[#71717A] bg-[#F8F8FA] border border-[#E5E7EB] rounded-md px-3.5 py-2.5">
                   Not: Karşılıklı eşleşme olduğunda, bu konuda “Bahsetmek İstemiyorum” seçeneğini işaretlediğin karşı tarafa şeffaf biçimde bildirilir.
                 </p>
               )}
@@ -1596,7 +1596,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                       })
                     }
                     placeholder="Kendi cevabını yaz..."
-                    className="w-full px-3.5 py-2.5 rounded-md border border-[#D4CEC3] bg-[#FAF8F4] text-sm text-[#141413] focus:outline-none focus:border-[#141413] focus:bg-white"
+                    className="w-full px-3.5 py-2.5 rounded-md border border-[#D4D4D8] bg-[#F8F8FA] text-sm text-[#111113] focus:outline-none focus:border-[#111113] focus:bg-white"
                   />
                 </div>
               )}
@@ -1619,11 +1619,11 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                   className={`pt-6 animate-section-enter ${
                     isRedMode
                       ? 'border-l-2 border-[#991B1B] bg-[#FDF7F7] pl-4 sm:pl-5 pr-4 py-5 rounded-r-md'
-                      : 'border-t border-[#EBE6DD]'
+                      : 'border-t border-[#E5E7EB]'
                   }`}
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
-                    <h3 className="text-sm sm:text-base font-semibold text-[#141413] leading-snug">
+                    <h3 className="text-sm sm:text-base font-semibold text-[#111113] leading-snug">
                       {isRedMode ? (
                         <>
                           {fBlock.title.replace(
@@ -1643,7 +1643,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     <div className="flex items-center gap-2 shrink-0">
                       {isRedMode ? (
                         <>
-                          <span className="font-mono text-[11px] font-semibold text-[#5C574F] border border-[#DFD9CE] bg-white px-2 py-0.5 rounded">
+                          <span className="font-mono text-[11px] font-semibold text-[#52525B] border border-[#E4E4E7] bg-white px-2 py-0.5 rounded">
                             Zorunlu Değil
                           </span>
                           {redCountForBlock > 0 && (
@@ -1652,18 +1652,18 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                             </span>
                           )}
                           {selectedSingle === 'no_restriction' && (
-                            <span className="text-[11px] font-semibold text-[#1B4D3E]">
+                            <span className="text-[11px] font-semibold text-[#047857]">
                               Kısıtlama yok
                             </span>
                           )}
                           {selectedSingle === 'prefer_not_to_say' && (
-                            <span className="text-[11px] font-semibold text-[#5C574F]">
+                            <span className="text-[11px] font-semibold text-[#52525B]">
                               Belirtilmedi
                             </span>
                           )}
                         </>
                       ) : (
-                        <span className="font-mono text-[11px] font-semibold text-[#141413] border border-[#D8D2C7] bg-[#FAF8F4] px-2 py-0.5 rounded">
+                        <span className="font-mono text-[11px] font-semibold text-[#111113] border border-[#D4D4D8] bg-[#F8F8FA] px-2 py-0.5 rounded">
                           Zorunlu
                         </span>
                       )}
@@ -1671,7 +1671,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                   </div>
 
                   {fBlock.subtitle && (
-                    <p className="text-xs text-[#6B665D] mt-1">{fBlock.subtitle}</p>
+                    <p className="text-xs text-[#71717A] mt-1">{fBlock.subtitle}</p>
                   )}
 
                   <div className="flex flex-wrap gap-2 mt-4">
@@ -1687,7 +1687,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                             className={`px-3.5 py-2 min-h-[40px] rounded-md text-xs sm:text-sm font-medium border transition-colors ${
                               isRedSelected
                                 ? 'border-[#991B1B] bg-[#991B1B] text-white'
-                                : 'border-[#DECACA] bg-white text-[#433F39] hover:border-[#991B1B]'
+                                : 'border-[#DECACA] bg-white text-[#3F3F46] hover:border-[#991B1B]'
                             }`}
                           >
                             {subOpt.label}
@@ -1705,8 +1705,8 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                           }
                           className={`px-3.5 py-2 min-h-[40px] rounded-md text-xs sm:text-sm font-medium border transition-colors flex items-center gap-1.5 ${
                             isSingleSelected
-                              ? 'border-[#141413] bg-[#141413] text-white'
-                              : 'border-[#D4CEC3] bg-white text-[#141413] hover:border-[#141413]'
+                              ? 'border-[#111113] bg-[#111113] text-white'
+                              : 'border-[#D4D4D8] bg-white text-[#111113] hover:border-[#111113]'
                           }`}
                         >
                           <span>{subOpt.label}</span>
@@ -1726,8 +1726,8 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                           }
                           className={`px-3.5 py-2 min-h-[40px] rounded-md text-xs sm:text-sm font-medium border transition-colors flex items-center gap-1.5 ${
                             selectedSingle === 'no_restriction'
-                              ? 'border-[#1B4D3E] bg-[#1B4D3E] text-white'
-                              : 'border-[#C8DDD2] bg-[#F4F9F6] text-[#1B4D3E] hover:border-[#1B4D3E]'
+                              ? 'border-[#047857] bg-[#047857] text-white'
+                              : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:border-[#047857]'
                           }`}
                         >
                           {selectedSingle === 'no_restriction' && (
@@ -1749,8 +1749,8 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                             }
                             className={`px-3.5 py-2 min-h-[40px] rounded-md text-xs sm:text-sm font-medium border transition-colors flex items-center gap-1.5 ${
                               selectedSingle === 'prefer_not_to_say'
-                                ? 'border-[#5C574F] bg-[#5C574F] text-white'
-                                : 'border-[#DFD9CE] bg-[#F5F2EC] text-[#5C574F] hover:border-[#5C574F]'
+                                ? 'border-[#52525B] bg-[#52525B] text-white'
+                                : 'border-[#E4E4E7] bg-[#F3F4F6] text-[#52525B] hover:border-[#52525B]'
                             }`}
                           >
                             <EyeOff className="w-3.5 h-3.5 shrink-0" />
@@ -1768,8 +1768,8 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         }
                         className={`px-3.5 py-2 rounded-md text-xs sm:text-sm font-medium border transition-colors flex items-center gap-1.5 ${
                           selectedSingle === 'other_custom'
-                            ? 'border-[#141413] bg-[#141413] text-white'
-                            : 'border-dashed border-[#B5AEA1] bg-[#FAF8F4] text-[#433F39]'
+                            ? 'border-[#111113] bg-[#111113] text-white'
+                            : 'border-dashed border-[#A1A1AA] bg-[#F8F8FA] text-[#3F3F46]'
                         }`}
                       >
                         <PlusCircle className="w-3.5 h-3.5" />
@@ -1788,8 +1788,8 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         }
                         className={`px-3.5 py-2 rounded-md text-xs sm:text-sm font-medium border transition-colors flex items-center gap-1.5 ${
                           selectedSingle === 'prefer_not_to_say'
-                            ? 'border-[#5C574F] bg-[#5C574F] text-white'
-                            : 'border-[#DFD9CE] bg-[#F5F2EC] text-[#5C574F]'
+                            ? 'border-[#52525B] bg-[#52525B] text-white'
+                            : 'border-[#E4E4E7] bg-[#F3F4F6] text-[#52525B]'
                         }`}
                       >
                         <EyeOff className="w-3.5 h-3.5" />
@@ -1799,7 +1799,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                   </div>
 
                   {selectedSingle === 'prefer_not_to_say' && (
-                    <p className="mt-2.5 text-xs text-[#6B665D] bg-[#FAF8F4] border border-[#E5E0D6] rounded-md px-3 py-2">
+                    <p className="mt-2.5 text-xs text-[#71717A] bg-[#F8F8FA] border border-[#E5E7EB] rounded-md px-3 py-2">
                       Not: Karşılıklı eşleşme olduğunda bu alt konuda bahsetmek istemediğin karşı tarafa şeffaf biçimde bildirilir.
                     </p>
                   )}
@@ -1820,7 +1820,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                           })
                         }
                         placeholder="Kendi cevabını yaz..."
-                        className="w-full px-3.5 py-2.5 rounded-md border border-[#D4CEC3] bg-[#FAF8F4] text-sm text-[#141413] focus:outline-none focus:border-[#141413] focus:bg-white"
+                        className="w-full px-3.5 py-2.5 rounded-md border border-[#D4D4D8] bg-[#F8F8FA] text-sm text-[#111113] focus:outline-none focus:border-[#111113] focus:bg-white"
                       />
                     </div>
                   )}
@@ -1836,12 +1836,12 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
             )}
 
             {/* İleri / Geri */}
-            <div className="pt-5 border-t border-[#EBE6DD] flex items-center justify-between gap-3">
+            <div className="pt-5 border-t border-[#E5E7EB] flex items-center justify-between gap-3">
               <button
                 type="button"
                 disabled={isSavingAnswers}
                 onClick={handleGoPrevQuestion}
-                className="px-4 py-3 rounded-md border border-[#D4CEC3] text-[#433F39] hover:border-[#141413] disabled:opacity-50 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors"
+                className="px-4 py-3 rounded-md border border-[#D4D4D8] text-[#3F3F46] hover:border-[#111113] disabled:opacity-50 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors"
               >
                 <ArrowLeft className="w-4 h-4" />
                 <span>
@@ -1853,7 +1853,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                 type="button"
                 disabled={isSavingAnswers}
                 onClick={handleGoNextQuestion}
-                className="px-6 py-3 rounded-md bg-[#1B4D3E] hover:bg-[#143B2F] disabled:opacity-55 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+                className="px-6 py-3 rounded-md bg-[#B91C3C] hover:bg-[#9F1239] disabled:opacity-55 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
               >
                 <span>
                   {isSavingAnswers

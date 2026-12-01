@@ -145,16 +145,16 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
   };
 
   return (
-    <section className="max-w-lg mx-auto px-4 sm:px-6 py-8 sm:py-14 animate-section-enter">
-      <div className="bg-white border border-[#E2DDD3] rounded-lg p-6 sm:p-8 space-y-6">
-        <div className="border-b border-[#EBE6DD] pb-5">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#1B4D3E]">
-            Üye Girişi · Bu devirde bulmak zor.
+    <section className="max-w-lg mx-auto px-4 sm:px-6 py-10 sm:py-16 animate-section-enter">
+      <div className="bg-white border border-neutral-200/90 rounded-2xl shadow-sm p-6 sm:p-8 space-y-6">
+        <div className="border-b border-neutral-100 pb-5">
+          <p className="text-xs font-semibold text-[#B91C3C]">
+            Bu devirde bulmak zor.
           </p>
-          <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#141413] mt-1">
+          <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-[-0.025em] text-[#111113] mt-1">
             Hesabına devam et
           </h1>
-          <p className="text-xs sm:text-sm text-[#5C574F] mt-1.5 leading-relaxed">
+          <p className="text-xs sm:text-sm text-neutral-500 mt-1.5 leading-relaxed">
             Kayıtlı e-posta adresini gir, gelen 6 haneli tek kullanımlık doğrulama koduyla kaldığın yerden devam et.
           </p>
         </div>
@@ -162,12 +162,12 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
         {/* Kayıt Bulunamadı — Doğrulanmış E-posta ile Hemen Kayıt Seçeneği */}
         {unregisteredVerified ? (
           <div className="space-y-4 animate-section-enter">
-            <div className="p-4 rounded-md bg-[#FAF8F4] border border-[#DED8CC] space-y-1.5">
-              <div className="flex items-center gap-2 text-xs font-semibold text-[#1B4D3E]">
+            <div className="p-4 rounded-xl bg-neutral-50 border border-neutral-200 space-y-1.5">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#047857]">
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
                 <span>E-posta adresin doğrulandı: {unregisteredVerified.email}</span>
               </div>
-              <p className="text-xs text-[#4F4A43] leading-relaxed">
+              <p className="text-xs text-neutral-600 leading-relaxed">
                 Bu e-posta adresiyle kayıtlı bir hesap bulunamadı. Doğruladığın adresle tekrar kod beklemeden hemen yeni üyelik oluşturabilirsin.
               </p>
             </div>
@@ -175,7 +175,7 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
             <button
               type="button"
               onClick={() => onSwitchToRegister(unregisteredVerified)}
-              className="w-full py-3.5 px-5 rounded-md bg-[#1B4D3E] hover:bg-[#143B2F] text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+              className="w-full py-3.5 px-5 rounded-xl bg-[#B91C3C] hover:bg-[#9F1239] text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
             >
               <span>Bu E-posta ile Yeni Üyelik Oluştur</span>
               <ArrowRight className="w-4 h-4 shrink-0" />
@@ -188,7 +188,7 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
                 setEmailChallenge(null);
                 setOtpInput('');
               }}
-              className="w-full py-2.5 text-xs font-semibold text-[#5C574F] hover:text-[#141413]"
+              className="w-full py-2.5 text-xs font-semibold text-neutral-500 hover:text-[#111113]"
             >
               Farklı bir e-posta adresi dene
             </button>
@@ -199,7 +199,7 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
             <form onSubmit={handleSendOtp} className="space-y-2">
               <label
                 htmlFor="login-email"
-                className="block text-xs font-semibold text-[#141413]"
+                className="block text-xs font-semibold text-[#111113]"
               >
                 E-posta Adresin
               </label>
@@ -222,7 +222,7 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
                     }
                   }}
                   placeholder="ornek@eposta.com"
-                  className="flex-1 px-3.5 py-3 text-sm rounded-md border border-[#D4CEC3] bg-[#FAF8F4] font-medium text-[#141413] focus:outline-none focus:border-[#141413] focus:bg-white transition-colors"
+                  className="flex-1 px-3.5 py-3 text-sm rounded-xl border border-neutral-300 bg-neutral-50 font-medium text-[#111113] focus:outline-none focus:border-[#111113] focus:bg-white transition-colors"
                 />
                 <button
                   type="submit"
@@ -231,7 +231,7 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
                     otpCooldownSec > 0 ||
                     !isValidEmail(email)
                   }
-                  className="px-4 py-3 rounded-md bg-[#141413] hover:bg-[#2A2A28] disabled:opacity-40 text-white text-xs font-semibold whitespace-nowrap transition-colors shrink-0"
+                  className="px-4 py-3 rounded-xl bg-[#111113] hover:bg-neutral-800 disabled:opacity-40 text-white text-xs font-semibold whitespace-nowrap transition-colors shrink-0"
                 >
                   {isDispatchingOtp
                     ? 'Gönderiliyor...'
@@ -244,11 +244,11 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
               </div>
             </form>
 
-            {/* Sandbox Test Bildirimi (Yalnızca geliştirme modunda) */}
+            {/* Sandbox Test Bildirimi */}
             {sandboxPreviewCode && (
-              <div className="p-3.5 rounded-md bg-[#141413] text-[#F7F5F0] flex flex-wrap items-center justify-between gap-3 text-xs animate-section-enter">
+              <div className="p-3.5 rounded-xl bg-[#111113] text-white flex flex-wrap items-center justify-between gap-3 text-xs animate-section-enter">
                 <div>
-                  <span className="text-[10px] uppercase tracking-[0.12em] text-[#A8A296] block">
+                  <span className="text-[10px] uppercase tracking-[0.12em] text-neutral-400 block">
                     Test Doğrulama Kodu
                   </span>
                   <span className="font-mono text-sm font-semibold tracking-widest">
@@ -258,7 +258,7 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
                 <button
                   type="button"
                   onClick={() => setOtpInput(sandboxPreviewCode)}
-                  className="px-3 py-1.5 rounded border border-white/25 hover:bg-white/10 text-white text-xs font-medium shrink-0"
+                  className="px-3 py-1.5 rounded-lg border border-white/25 hover:bg-white/10 text-white text-xs font-medium shrink-0"
                 >
                   Kodu Doldur
                 </button>
@@ -269,10 +269,10 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
             {emailChallenge && !emailChallenge.lockedOut && (
               <form
                 onSubmit={handleVerifyAndLogin}
-                className="space-y-3 pt-2 border-t border-[#EBE6DD] animate-section-enter"
+                className="space-y-3 pt-2 border-t border-neutral-100 animate-section-enter"
               >
                 {!sandboxPreviewCode && (
-                  <div className="p-3 rounded-md bg-[#F4F9F6] border border-[#CFE0D7] text-xs text-[#1B4D3E] flex items-start gap-2">
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-start gap-2">
                     <Mail className="w-4 h-4 shrink-0 mt-0.5" />
                     <span>
                       6 haneli kod <strong>{emailChallenge.normalizedEmail}</strong> adresine gönderildi. Gelen kutusu veya Gereksiz/Spam klasörünü kontrol et.
@@ -280,7 +280,7 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
                   </div>
                 )}
 
-                <div className="flex items-center justify-between text-xs text-[#6B665D]">
+                <div className="flex items-center justify-between text-xs text-neutral-500">
                   <span className="inline-flex items-center gap-1.5">
                     <Clock className="w-3.5 h-3.5" />
                     <span>Kalan süre: {otpExpirySec} sn</span>
@@ -303,11 +303,11 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
                     setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6));
                   }}
                   placeholder="6 Haneli Kod"
-                  className="w-full px-4 py-3 rounded-md border border-[#D4CEC3] bg-white font-mono text-base tracking-[0.3em] font-semibold text-center text-[#141413] focus:outline-none focus:border-[#1B4D3E]"
+                  className="w-full px-4 py-3 rounded-xl border border-neutral-300 bg-white font-mono text-base tracking-[0.3em] font-semibold text-center text-[#111113] focus:outline-none focus:border-[#B91C3C]"
                 />
 
                 {otpExpirySec === 0 && (
-                  <div className="p-3 rounded-md bg-[#FAF5EB] border border-[#E6D6B5] text-xs text-[#5C3D0E]">
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
                     Bu kodun süresi doldu. Yukarıdan <strong>Yeni Kod Gönder</strong> butonuna tıklayarak yeni kod isteyebilirsin.
                   </div>
                 )}
@@ -319,7 +319,7 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
                     otpInput.length !== 6 ||
                     otpExpirySec === 0
                   }
-                  className="w-full py-3.5 px-5 rounded-md bg-[#1B4D3E] hover:bg-[#143B2F] disabled:opacity-45 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+                  className="w-full py-3.5 px-5 rounded-xl bg-[#B91C3C] hover:bg-[#9F1239] disabled:opacity-45 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
                 >
                   <span>
                     {isVerifyingAndLoggingIn
@@ -332,7 +332,7 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
             )}
 
             {errorMessage && (
-              <div className="p-3.5 rounded-md bg-[#FDF2F2] border border-[#F2CACA] text-xs text-[#991B1B] flex items-start gap-2">
+              <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{errorMessage}</span>
               </div>
@@ -340,12 +340,12 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
           </div>
         )}
 
-        <div className="pt-4 border-t border-[#EBE6DD] flex items-center justify-between text-xs text-[#5C574F]">
+        <div className="pt-4 border-t border-neutral-100 flex items-center justify-between text-xs text-neutral-500">
           <span>Henüz hesabın yok mu?</span>
           <button
             type="button"
             onClick={() => onSwitchToRegister()}
-            className="font-semibold text-[#1B4D3E] hover:underline"
+            className="font-semibold text-[#B91C3C] hover:underline"
           >
             Yeni Üyelik Oluştur
           </button>

@@ -128,20 +128,20 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
   if (mode === 'modal') {
     return (
       <div
-        className="fixed inset-0 z-50 bg-[#141413]/55 backdrop-blur-[2px] flex items-center justify-center p-4 animate-section-enter"
+        className="fixed inset-0 z-50 bg-[#111113]/55 backdrop-blur-[2px] flex items-center justify-center p-4 animate-section-enter"
         role="dialog"
         aria-modal="true"
         aria-labelledby="kvkk-modal-title"
       >
-        <div className="bg-white rounded-lg border border-[#D8D2C7] w-full max-w-2xl max-h-[90vh] overflow-y-auto">
-          <div className="px-6 py-5 border-b border-[#E5E0D6] flex items-start justify-between gap-4 sticky top-0 bg-white z-10">
+        <div className="bg-white rounded-lg border border-[#D4D4D8] w-full max-w-2xl max-h-[90vh] overflow-y-auto">
+          <div className="px-6 py-5 border-b border-[#E5E7EB] flex items-start justify-between gap-4 sticky top-0 bg-white z-10">
             <div>
-              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#6B665D]">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#71717A]">
                 6698 Sayılı KVKK · Madde 10 & 11
               </p>
               <h2
                 id="kvkk-modal-title"
-                className="font-serif text-xl sm:text-2xl font-bold text-[#141413] mt-1"
+                className="font-serif text-xl sm:text-2xl font-bold text-[#111113] mt-1"
               >
                 Aydınlatma Metni ve Açık Rıza Beyanları
               </h2>
@@ -150,21 +150,21 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Kapat"
-              className="p-2 rounded-md border border-[#E2DDD3] text-[#5C574F] hover:text-[#141413] hover:border-[#141413] transition-colors shrink-0"
+              className="p-2 rounded-md border border-[#E4E4E7] text-[#52525B] hover:text-[#111113] hover:border-[#111113] transition-colors shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
           <div className="p-6 space-y-6">
-            <div className="divide-y divide-[#EBE6DD] border border-[#E5E0D6] rounded-md bg-[#FAF8F4]">
+            <div className="divide-y divide-[#E5E7EB] border border-[#E5E7EB] rounded-md bg-[#F8F8FA]">
               {legalItems.map((item) => (
                 <div key={item.num} className="p-4 flex items-start gap-3.5">
-                  <span className="font-mono text-xs font-semibold text-[#1B4D3E] pt-0.5 shrink-0">
+                  <span className="font-mono text-xs font-semibold text-[#B91C3C] pt-0.5 shrink-0">
                     {item.num}
                   </span>
-                  <div className="text-xs leading-relaxed text-[#433F39]">
-                    <strong className="text-[#141413] block mb-0.5">
+                  <div className="text-xs leading-relaxed text-[#3F3F46]">
+                    <strong className="text-[#111113] block mb-0.5">
                       {item.title}
                     </strong>
                     {item.body}
@@ -174,12 +174,12 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
             </div>
 
             {consent.consentId && (
-              <div className="px-4 py-3 rounded-md bg-[#EEF5F1] border border-[#C6DDD1] text-xs text-[#1B4D3E] flex flex-wrap items-center justify-between gap-2">
+              <div className="px-4 py-3 rounded-md bg-[#FFF1F2] border border-[#FECDD3] text-xs text-[#B91C3C] flex flex-wrap items-center justify-between gap-2">
                 <span className="font-semibold">
                   Onay Kayıt Kodu: <span className="font-mono">{consent.consentId}</span>
                 </span>
                 {consent.consentTimestamp && (
-                  <span className="text-[#3C6E5B]">{consent.consentTimestamp}</span>
+                  <span className="text-[#9F1239]">{consent.consentTimestamp}</span>
                 )}
               </div>
             )}
@@ -191,8 +191,8 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
                   htmlFor={`modal-${box.id}`}
                   className={`flex items-start gap-3 p-3.5 rounded-md border cursor-pointer transition-colors ${
                     box.checked
-                      ? 'border-[#1B4D3E] bg-[#F4F9F6]'
-                      : 'border-[#E2DDD3] bg-white hover:border-[#B8B1A4]'
+                      ? 'border-[#B91C3C] bg-[#FFF1F2]'
+                      : 'border-[#E4E4E7] bg-white hover:border-[#A1A1AA]'
                   }`}
                 >
                   <input
@@ -200,10 +200,10 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
                     type="checkbox"
                     checked={box.checked}
                     onChange={(e) => box.onChange(e.target.checked)}
-                    className="mt-0.5 w-4 h-4 accent-[#1B4D3E] cursor-pointer shrink-0"
+                    className="mt-0.5 w-4 h-4 accent-[#B91C3C] cursor-pointer shrink-0"
                   />
-                  <span className="text-xs leading-relaxed text-[#433F39]">
-                    <strong className="text-[#141413] block mb-0.5">{box.title}</strong>
+                  <span className="text-xs leading-relaxed text-[#3F3F46]">
+                    <strong className="text-[#111113] block mb-0.5">{box.title}</strong>
                     {box.desc}
                   </span>
                 </label>
@@ -213,7 +213,7 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-4 py-2.5 rounded-md border border-[#D4CEC3] text-[#433F39] hover:border-[#141413] text-xs font-semibold transition-colors"
+                  className="px-4 py-2.5 rounded-md border border-[#D4D4D8] text-[#3F3F46] hover:border-[#111113] text-xs font-semibold transition-colors"
                 >
                   Kapat
                 </button>
@@ -222,8 +222,8 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
                   disabled={!allChecked}
                   className={`px-5 py-2.5 rounded-md text-xs font-semibold transition-colors ${
                     allChecked
-                      ? 'bg-[#1B4D3E] hover:bg-[#143B2F] text-white'
-                      : 'bg-[#E5E0D6] text-[#9A9488] cursor-not-allowed'
+                      ? 'bg-[#B91C3C] hover:bg-[#9F1239] text-white'
+                      : 'bg-[#E5E7EB] text-[#A1A1AA] cursor-not-allowed'
                   }`}
                 >
                   Onayı Güncelle
@@ -238,8 +238,8 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
 
   // YENİ ÜYELİK ÖNCESİ ZORUNLU KVKK ONAY ADIMI
   return (
-    <div className="min-h-screen bg-[#F7F5F0] text-[#141413] flex flex-col justify-between animate-section-enter">
-      <header className="w-full border-b border-[#E2DDD3] bg-[#F7F5F0]">
+    <div className="min-h-screen bg-[#F7F7F9] text-[#111113] flex flex-col justify-between animate-section-enter">
+      <header className="w-full border-b border-[#E4E4E7] bg-[#F7F7F9]">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
           <button
             type="button"
@@ -252,7 +252,7 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
           <button
             type="button"
             onClick={() => onGoToLoginDirect?.()}
-            className="text-xs font-semibold text-[#1B4D3E] hover:underline whitespace-nowrap shrink-0"
+            className="text-xs font-semibold text-[#B91C3C] hover:underline whitespace-nowrap shrink-0"
           >
             Zaten üyeyim — Giriş Yap →
           </button>
@@ -262,28 +262,28 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
       <main className="flex-1 w-full max-w-3xl mx-auto px-4 sm:px-6 py-8 sm:py-12">
         <div className="space-y-8">
           {/* Editoryal Giriş Başlığı */}
-          <div className="space-y-3 border-b border-[#E2DDD3] pb-7">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#1B4D3E]">
+          <div className="space-y-3 border-b border-[#E4E4E7] pb-7">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#B91C3C]">
               Yeni Üyelik · 6698 Sayılı KVKK Aydınlatma ve Açık Rıza
             </p>
-            <h1 className="font-serif text-3xl sm:text-4xl font-bold tracking-tight text-[#141413] leading-[1.15]">
+            <h1 className="font-serif text-3xl sm:text-4xl font-bold tracking-tight text-[#111113] leading-[1.15]">
               Kayıt olmadan önce gizlilik onayları
             </h1>
-            <p className="text-sm sm:text-[15px] text-[#57524A] leading-relaxed max-w-2xl">
+            <p className="text-sm sm:text-[15px] text-[#52525B] leading-relaxed max-w-2xl">
               Yeni üyelik oluşturmadan önce KVKK Aydınlatma Metni’ni inceleyip aşağıdaki 3 onayı tamamlaman gerekir. Mevcut bir hesabın varsa onay adımını geçip doğrudan giriş yapabilirsin.
             </p>
           </div>
 
           {/* 6 Maddelik Tam KVKK Aydınlatma Metni */}
-          <div className="bg-white border border-[#E2DDD3] rounded-lg overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-[#EBE6DD] flex items-center justify-between gap-3">
-              <span className="text-xs font-semibold text-[#141413]">
+          <div className="bg-white border border-[#E4E4E7] rounded-lg overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-[#E5E7EB] flex items-center justify-between gap-3">
+              <span className="text-xs font-semibold text-[#111113]">
                 KVKK Madde 10 Aydınlatma Metni (6 Madde)
               </span>
               <button
                 type="button"
                 onClick={() => setShowFullLegalText((prev) => !prev)}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-[#1B4D3E] hover:underline whitespace-nowrap"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#B91C3C] hover:underline whitespace-nowrap"
               >
                 <span>
                   {showFullLegalText ? 'Tam Metni Daralt' : 'Tam Metni Oku (6 Madde)'}
@@ -297,14 +297,14 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
             </div>
 
             {showFullLegalText ? (
-              <div className="divide-y divide-[#EBE6DD]">
+              <div className="divide-y divide-[#E5E7EB]">
                 {legalItems.map((item) => (
                   <div key={item.num} className="px-5 py-4 flex items-start gap-4">
-                    <span className="font-mono text-xs font-semibold text-[#1B4D3E] pt-0.5 shrink-0">
+                    <span className="font-mono text-xs font-semibold text-[#B91C3C] pt-0.5 shrink-0">
                       {item.num}
                     </span>
-                    <div className="text-xs sm:text-[13px] leading-relaxed text-[#4F4A43]">
-                      <strong className="text-[#141413] font-semibold block mb-0.5">
+                    <div className="text-xs sm:text-[13px] leading-relaxed text-[#52525B]">
+                      <strong className="text-[#111113] font-semibold block mb-0.5">
                         {item.title}
                       </strong>
                       {item.body}
@@ -313,21 +313,21 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
                 ))}
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-[#EBE6DD]">
-                <div className="p-4 text-xs text-[#4F4A43] leading-relaxed">
-                  <strong className="text-[#141413] block mb-0.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-[#E5E7EB]">
+                <div className="p-4 text-xs text-[#52525B] leading-relaxed">
+                  <strong className="text-[#111113] block mb-0.5">
                     Gizlilik ve Güvenlik
                   </strong>
                   Bilgilerin üçüncü taraflarla paylaşılmaz; reklam veya takip çerezi kullanılmaz.
                 </div>
-                <div className="p-4 text-xs text-[#4F4A43] leading-relaxed">
-                  <strong className="text-[#141413] block mb-0.5">
+                <div className="p-4 text-xs text-[#52525B] leading-relaxed">
+                  <strong className="text-[#111113] block mb-0.5">
                     İsteğe Bağlı Paylaşım
                   </strong>
                   Her soruda “Bahsetmek İstemiyorum” seçilebilir; karşılıklı eşleşmede şeffafça gösterilir.
                 </div>
-                <div className="p-4 text-xs text-[#4F4A43] leading-relaxed">
-                  <strong className="text-[#141413] block mb-0.5">
+                <div className="p-4 text-xs text-[#52525B] leading-relaxed">
+                  <strong className="text-[#111113] block mb-0.5">
                     Başvuru & Kalıcı Silme
                   </strong>
                   Hesabını dilediğin an kalıcı silebilir, tüm hakların için kvkk@budevir.com’a yazabilirsin.
@@ -339,11 +339,11 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
           {/* 3 Ayrı Hukuki Onay Kutusu (Başlangıçta İşaretsiz) */}
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <h2 className="text-xs font-semibold uppercase tracking-[0.12em] text-[#5C574F]">
+              <h2 className="text-xs font-semibold uppercase tracking-[0.12em] text-[#52525B]">
                 Ayrı Zorunlu Onaylar ({[c1, c2, c3].filter(Boolean).length} / 3)
               </h2>
               {allChecked && (
-                <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#1B4D3E]">
+                <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#B91C3C]">
                   <Check className="w-3.5 h-3.5" />
                   <span>Tüm onaylar tamam</span>
                 </span>
@@ -356,8 +356,8 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
                 htmlFor={box.id}
                 className={`flex items-start gap-3.5 p-4 rounded-lg border cursor-pointer transition-colors ${
                   box.checked
-                    ? 'border-[#1B4D3E] bg-white'
-                    : 'border-[#E2DDD3] bg-white hover:border-[#B5AEA1]'
+                    ? 'border-[#B91C3C] bg-white'
+                    : 'border-[#E4E4E7] bg-white hover:border-[#A1A1AA]'
                 }`}
               >
                 <input
@@ -365,13 +365,13 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
                   type="checkbox"
                   checked={box.checked}
                   onChange={(e) => box.onChange(e.target.checked)}
-                  className="mt-1 w-4 h-4 accent-[#1B4D3E] cursor-pointer shrink-0"
+                  className="mt-1 w-4 h-4 accent-[#B91C3C] cursor-pointer shrink-0"
                 />
-                <span className="text-xs sm:text-[13px] leading-relaxed text-[#4F4A43]">
-                  <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#1B4D3E] block mb-0.5">
+                <span className="text-xs sm:text-[13px] leading-relaxed text-[#52525B]">
+                  <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#B91C3C] block mb-0.5">
                     {box.tag}
                   </span>
-                  <strong className="text-[#141413] font-semibold block mb-0.5">
+                  <strong className="text-[#111113] font-semibold block mb-0.5">
                     {box.title}
                   </strong>
                   {box.desc}
@@ -389,8 +389,8 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
                 onClick={() => handleContinue('register')}
                 className={`flex-1 py-3.5 px-5 rounded-md text-sm font-semibold flex items-center justify-center gap-2 transition-colors ${
                   allChecked
-                    ? 'bg-[#1B4D3E] hover:bg-[#143B2F] text-white'
-                    : 'bg-[#E5E0D6] text-[#9A9488] cursor-not-allowed'
+                    ? 'bg-[#B91C3C] hover:bg-[#9F1239] text-white'
+                    : 'bg-[#E5E7EB] text-[#A1A1AA] cursor-not-allowed'
                 }`}
               >
                 <span>Onayla ve Kayda Devam Et</span>
@@ -400,14 +400,14 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
               <button
                 type="button"
                 onClick={() => onGoToLoginDirect?.()}
-                className="py-3.5 px-5 rounded-md border border-[#141413] bg-transparent text-[#141413] hover:bg-[#141413] hover:text-white text-sm font-semibold flex items-center justify-center whitespace-nowrap transition-colors"
+                className="py-3.5 px-5 rounded-md border border-[#111113] bg-transparent text-[#111113] hover:bg-[#111113] hover:text-white text-sm font-semibold flex items-center justify-center whitespace-nowrap transition-colors"
               >
                 Zaten Üyeyim — Giriş Yap
               </button>
             </div>
 
             {!allChecked && (
-              <p className="text-xs text-[#6B665D]">
+              <p className="text-xs text-[#71717A]">
                 Yeni üyelik oluşturabilmek için yukarıdaki 3 onay kutusunu ayrı ayrı işaretlemen gerekiyor.
               </p>
             )}
@@ -415,8 +415,8 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
         </div>
       </main>
 
-      <footer className="border-t border-[#E2DDD3] bg-[#F7F5F0] py-5">
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 flex flex-wrap items-center justify-between gap-2 text-xs text-[#6B665D]">
+      <footer className="border-t border-[#E4E4E7] bg-[#F7F7F9] py-5">
+        <div className="max-w-3xl mx-auto px-4 sm:px-6 flex flex-wrap items-center justify-between gap-2 text-xs text-[#71717A]">
           <span>BuDevir · Bu devirde bulmak zor.</span>
           <span>budevir.com · KVKK: kvkk@budevir.com</span>
         </div>
