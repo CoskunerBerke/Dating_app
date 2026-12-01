@@ -418,8 +418,14 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
               firstMessageIdea,
             } = item;
 
+            const serverState = candidate.relationState || 'none';
+            const localState = contactRequests[candidate.id] || 'none';
             const reqState =
-              contactRequests[candidate.id] || candidate.relationState || 'none';
+              serverState === 'mutual_unlocked' || localState === 'mutual_unlocked'
+                ? 'mutual_unlocked'
+                : serverState === 'requested' || localState === 'requested'
+                ? 'requested'
+                : 'none';
             const liveUnlocked = unlockedLiveContacts[candidate.id];
             const effectivePlatform =
               liveUnlocked?.platform || candidate.preferredContactPlatform;
@@ -787,6 +793,18 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                             <ExternalLink className="w-3.5 h-3.5 shrink-0" />
                           </a>
                         )}
+                      </div>
+
+                      {/* Eşleşme Sonrası Güvenlik: Kötüye Kullanımda Anında İletişimi Kes ve Engelle */}
+                      <div className="pt-1 flex justify-end">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handlePassCandidate(item, 'blocked')}
+                          className="text-[11px] font-medium text-[#D2E6DC] hover:text-white underline underline-offset-2"
+                        >
+                          Bu kişiyi engelle ve eşleşmeyi kapat
+                        </button>
                       </div>
                     </div>
                     );

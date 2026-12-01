@@ -189,3 +189,11 @@ DROP TRIGGER IF EXISTS trg_immutable_destruction_log ON imha_denetim_kayitlari;
 CREATE TRIGGER trg_immutable_destruction_log
     BEFORE UPDATE OR DELETE ON imha_denetim_kayitlari
     FOR EACH ROW EXECUTE FUNCTION prevent_audit_mutation();
+
+-- 8. KALICI OTURUM İPTALİ & TEK KULLANIMLIK SMS KANITI (ANTI-REPLAY) TABLOSU
+CREATE TABLE IF NOT EXISTS guvenlik_iptal_kayitlari (
+    token_key VARCHAR(96) PRIMARY KEY,
+    token_type VARCHAR(24) NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_guvenlik_iptal_exp ON guvenlik_iptal_kayitlari (expires_at);

@@ -1,5 +1,5 @@
 // =============================================================================
-// BUDEVİR (budevir.com) — SUNUCU İÇİ SIFIR SIZINTI UYUM & KIRMIZI ÇİZGİ MOTORU
+// BUDEVİR (budevir.com) — SUNUCU İÇİ SIFIR SIZINTI UYUM, KIRMIZI ÇİZGİ & BEYAZ LİSTE MOTORU
 // KVKK m.6 Gizlilik Kuralı:
 //   - Diğer üyelerin ham inanç, mezhep, topluluk, siyasi görüş ve kırmızı çizgi ID'leri
 //     tarayıcıya (HTTP JSON yanıtına) ASLA gönderilmez!
@@ -13,6 +13,20 @@ const QUESTION_META = [
     category: 'inanc_cemaat',
     mainTopic: 'Dini çizgi ★',
     subTopics: ['Dini yaşantı', 'Manevi uyum', 'Bayram & aile ritmi'],
+    validOptions: [
+      'inanc_islam_pratik',
+      'inanc_islam_geleneksel',
+      'inanc_islam_kuranci',
+      'inanc_deist',
+      'inanc_agnostik',
+      'inanc_ateist',
+      'inanc_hristiyan',
+      'inanc_musevi',
+      'inanc_tengrici',
+      'inanc_spirituel',
+      'other_custom',
+      'prefer_not_to_say',
+    ],
     groups: {
       inanc_islam_pratik: 'islam_muhafazakar',
       inanc_islam_geleneksel: 'islam_geleneksel',
@@ -31,6 +45,14 @@ const QUESTION_META = [
     category: 'inanc_cemaat',
     mainTopic: 'Mezhep & topluluk ★',
     subTopics: ['Topluluk mesafesi ★', 'Aile sınırları'],
+    validOptions: [
+      'cemaat_tamamen_karsi',
+      'cemaat_bireysel_saygi',
+      'cemaat_olumlu',
+      'cemaat_farketmez',
+      'other_custom',
+      'prefer_not_to_say',
+    ],
     groups: {
       cemaat_tamamen_karsi: 'sekuler',
       cemaat_bireysel_saygi: 'dengeli',
@@ -43,6 +65,20 @@ const QUESTION_META = [
     category: 'siyaset_dunya_gorusu',
     mainTopic: 'Siyasi görüş ★',
     subTopics: ['Toplumsal bakış', 'Dünya görüşü'],
+    validOptions: [
+      'siy_ataturkcu',
+      'siy_muhafazakar',
+      'siy_milliyetci',
+      'siy_sekuler_milliyetci',
+      'siy_sosyal_demokrat',
+      'siy_liberteryen',
+      'siy_sosyalist',
+      'siy_islamci',
+      'siy_kurt_hareketi',
+      'siy_apolitik',
+      'other_custom',
+      'prefer_not_to_say',
+    ],
     groups: {
       siy_ataturkcu: 'ataturkcu',
       siy_muhafazakar: 'muhafazakar',
@@ -61,6 +97,22 @@ const QUESTION_META = [
     category: 'meslek_yasam',
     mainTopic: 'Para yönetimi ★',
     subTopics: ['Çalışma hayatı', 'Gelecek ve yerleşim'],
+    validOptions: [
+      'mes_yazilim',
+      'mes_muhendis',
+      'mes_doktor',
+      'mes_saglik',
+      'mes_ogretmen',
+      'mes_hukuk',
+      'mes_finans',
+      'mes_ticaret',
+      'mes_kamu',
+      'mes_guvenlik',
+      'mes_medya',
+      'mes_ogrenci',
+      'other_custom',
+      'prefer_not_to_say',
+    ],
     groups: {},
   },
   {
@@ -68,6 +120,23 @@ const QUESTION_META = [
     category: 'takim_spor_hobi',
     mainTopic: 'Yaşam temposu',
     subTopics: ['Sosyal heyecan', 'Ortak aktivite'],
+    validOptions: [
+      'tak_gs',
+      'tak_fb',
+      'tak_bjk',
+      'tak_ts',
+      'tak_bursa',
+      'tak_goztepe',
+      'tak_karsiyaka',
+      'tak_ads',
+      'tak_konya',
+      'tak_samsun',
+      'tak_ankaragucu',
+      'tak_eskisehir',
+      'tak_tutmuyorum',
+      'other_custom',
+      'prefer_not_to_say',
+    ],
     groups: {},
   },
   {
@@ -75,6 +144,22 @@ const QUESTION_META = [
     category: 'takim_spor_hobi',
     mainTopic: 'Düzen ve sorumluluk',
     subTopics: ['Hafta sonu ritmi', 'Tatil ve dinlenme'],
+    validOptions: [
+      'sp_fitness',
+      'sp_pilates',
+      'sp_futbol',
+      'sp_basketbol',
+      'sp_voleybol',
+      'sp_tenis',
+      'sp_yuzme',
+      'sp_kosu',
+      'sp_kamp',
+      'sp_dovus',
+      'sp_motor',
+      'sp_yapmiyorum',
+      'other_custom',
+      'prefer_not_to_say',
+    ],
     groups: {},
   },
   {
@@ -82,6 +167,14 @@ const QUESTION_META = [
     category: 'sosyal_aliskanlik',
     mainTopic: 'Sosyal ortam sınırları ★',
     subTopics: ['Sosyal hayat', 'Alışkanlık uyumu'],
+    validOptions: [
+      'alk_kesin_yok',
+      'alk_icmem_esnek',
+      'alk_sosyal',
+      'alk_gece_hayati',
+      'other_custom',
+      'prefer_not_to_say',
+    ],
     groups: {
       alk_kesin_yok: 'muhafazakar',
       alk_icmem_esnek: 'dengeli',
@@ -94,6 +187,15 @@ const QUESTION_META = [
     category: 'sosyal_aliskanlik',
     mainTopic: 'Giyim ayrıntıları',
     subTopics: ['Estetik ve bakım', 'Dış görünüm uyumu'],
+    validOptions: [
+      'giy_tesettur',
+      'giy_muhafazakar_sade',
+      'giy_spor_rahat',
+      'giy_klasik_sik',
+      'giy_modern_ozgur',
+      'other_custom',
+      'prefer_not_to_say',
+    ],
     groups: {
       giy_tesettur: 'muhafazakar',
       giy_muhafazakar_sade: 'dengeli',
@@ -107,6 +209,14 @@ const QUESTION_META = [
     category: 'iliski_sinirlari',
     mainTopic: 'Güven ve özel alan ★',
     subTopics: ['Sosyal medya sınırları', 'İletişim tarzı'],
+    validOptions: [
+      'sin_kati',
+      'sin_dengeli',
+      'sin_sahiplenici',
+      'sin_ozgur',
+      'other_custom',
+      'prefer_not_to_say',
+    ],
     groups: {
       sin_kati: 'muhafazakar',
       sin_dengeli: 'dengeli',
@@ -115,6 +225,136 @@ const QUESTION_META = [
     },
   },
 ];
+
+export const VALID_OPTIONS_BY_QUESTION = new Map(
+  QUESTION_META.map((q) => [q.id, new Set(q.validOptions)])
+);
+
+export const VALID_FOLLOWUP_OPTIONS = new Map([
+  [
+    'f_mezhep_secimi',
+    new Set([
+      'mezhep_hanefi',
+      'mezhep_safii',
+      'mezhep_alevi',
+      'mezhep_caferi',
+      'mezhep_maliki',
+      'mezhep_hanbeli',
+      'mezhep_ayrim_yok',
+      'other_custom',
+      'prefer_not_to_say',
+    ]),
+  ],
+  [
+    'f_kendi_cemaati',
+    new Set([
+      'cem_bagimsiz',
+      'cem_ismailaga',
+      'cem_menzil',
+      'cem_suleymancilar',
+      'cem_nur',
+      'cem_iskenderpasa',
+      'cem_erenkoy',
+      'cem_kadiri',
+      'cem_halveti',
+      'cem_rufai',
+      'cem_furkan',
+      'cem_alevi_vakif',
+      'other_custom',
+      'prefer_not_to_say',
+    ]),
+  ],
+  [
+    'f_sekuler_beklenti',
+    new Set([
+      'sek_farketmez',
+      'sek_benim_gibi',
+      'sek_muhafazakar_olmasin',
+      'other_custom',
+      'prefer_not_to_say',
+    ]),
+  ],
+  [
+    'f_maddi_yaklasim',
+    new Set([
+      'mad_centilmen',
+      'mad_ortak',
+      'mad_herkes_kendi',
+      'other_custom',
+      'prefer_not_to_say',
+    ]),
+  ],
+  [
+    'f_fanatiklik',
+    new Set(['fan_koyu', 'fan_derbi', 'fan_sempatizan', 'prefer_not_to_say']),
+  ],
+  [
+    'f_haftasonu',
+    new Set([
+      'hs_sakin',
+      'hs_kafe',
+      'hs_doga',
+      'hs_etkinlik',
+      'hs_aile_dost',
+      'other_custom',
+      'prefer_not_to_say',
+    ]),
+  ],
+  [
+    'f_karsi_giyim_beklentisi',
+    new Set([
+      'kb_tesettur_sart',
+      'kb_olculu_olmali',
+      'kb_karismam',
+      'other_custom',
+      'prefer_not_to_say',
+    ]),
+  ],
+]);
+
+export const VALID_RED_EXCLUSION_IDS = new Set([
+  'cem_ismailaga',
+  'cem_menzil',
+  'cem_erenkoy',
+  'cem_iskenderpasa',
+  'cem_suleymancilar',
+  'cem_nur',
+  'cem_kadiri',
+  'cem_halveti',
+  'cem_rufai',
+  'cem_furkan',
+  'cem_hepsi',
+  'mezhep_hanefi',
+  'mezhep_safii',
+  'mezhep_maliki',
+  'mezhep_hanbeli',
+  'mezhep_alevi',
+  'mezhep_caferi',
+  'inanc_ateist',
+  'inanc_deist',
+  'siy_muhafazakar',
+  'siy_milliyetci',
+  'siy_ataturkcu',
+  'siy_liberteryen',
+  'siy_sosyal_demokrat',
+  'siy_sosyalist',
+  'siy_islamci',
+  'siy_kurt_hareketi',
+  'siy_apolitik',
+  'siy_belirtmeyen',
+  'alk_sosyal',
+  'alk_gece_hayati',
+  'alis_sigara',
+  'alis_nargile',
+  'alis_sans_oyunu',
+  'alk_kesin_yok',
+  'dav_eski_sevgili',
+  'dav_karsi_cins_kanka',
+  'dav_sosyal_medya_ifsa',
+  'dav_telefon_gizleme',
+  'dav_asiri_kiskanc',
+  'dav_aile_mudahalesi',
+]);
 
 const CATEGORY_LABELS = {
   inanc_cemaat: 'Din, Mezhep & Cemaat Uyumu',
@@ -271,7 +511,6 @@ export function scoreLiveCandidateServerSide(
       }
     }
 
-    // Alt soru puanlaması
     const uFollow = uAns?.follow_up_answers || {};
     const cFollow = cAns?.follow_up_answers || {};
     for (const [fKey, uSubVal] of Object.entries(uFollow)) {

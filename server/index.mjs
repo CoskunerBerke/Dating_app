@@ -13,6 +13,9 @@ import {
   verifyToken,
 } from './crypto.mjs';
 import {
+  VALID_FOLLOWUP_OPTIONS,
+  VALID_OPTIONS_BY_QUESTION,
+  VALID_RED_EXCLUSION_IDS,
   isMutuallyBlockedByRedFilter,
   scoreLiveCandidateServerSide,
 } from './matching.mjs';
@@ -21,11 +24,10 @@ import {
 // BUDEVİR (budevir.com) — %100 TÜRKİYE İÇİ SERTLEŞTİRİLMİŞ ÜRETİM API SUNUCUSU
 // - Yalnızca 127.0.0.1 üzerinde dinler (Nginx TLS 1.3 ters vekili arkasında)
 // - PostgreSQL 16 + Row-Level Security (RLS) + AES-256-GCM Sütun Şifreleme
-// - Sıfır Özel Nitelikli Veri Sızıntısı: Uyum ve kırmızı çizgi elemesi %100 sunucu RAM'inde yapılır
-// - Anti-Replay Tek Kullanımlık SMS Kanıtı + Sunucu Taraflı Oturum İptali (jti)
-// - Çok Katmanlı IP/Telefon/Oturum Hız Sınırı + IDOR/Engelli Kullanıcı Koruması
-// - Karşılıklı Eşleşmede "Bahsetmek İstemiyorum" Şeffaflık Bildirimi
-// - TCK m.138 Uyumu: DELETE /api/account ile tek tıkla kalıcı veri imhası
+// - Kalıcı PostgreSQL İptal/Anti-Replay Tablosu (Yeniden başlatmada / DDoS'ta fail-closed)
+// - Küresel SMS Finansal Devre Kesici (Botnet SMS kredisi tüketme koruması)
+// - Sunucu İçi 9 Soru Kapısı + Beyaz Listeli Seçenek Doğrulaması + Sıfır Veri Sızıntısı
+// - O(1) DDoS Hız Sınırı + 5sn DB Sorgu Zaman Aşımı + TCK m.138 Kalıcı Veri İmhası
 // =============================================================================
 
 assertCryptoKeysReady();
@@ -42,18 +44,8 @@ const PORT = Number(process.env.PORT || 4000);
 const BIND_HOST = process.env.BIND_HOST || '127.0.0.1';
 const ALLOWED_ORIGIN = String(process.env.ALLOWED_ORIGIN || '').trim();
 const SERVER_REGION = process.env.SERVER_REGION || 'TR-ISTANBUL-DC1';
-
-const VALID_QUESTION_IDS = new Set([
-  'q_inanc',
-  'q_cemaat_mezhep_ret',
-  'q_siyasi_gorus',
-  'q_meslek',
-  'q_takim',
-  'q_spor',
-  'q_alkol_sosyal',
-  'q_giyim',
-  'q_kiskanclik_sinirlar',
-]);
+const SMS_GLOBAL_HOURLY_CAP = Math.max(5, Number(process.env.SMS_GLOBAL_HOURLY_CAP || 40));
+const SMS_GLOBAL_DAILY_CAP = Math.max(10, Number(process.env.SMS_GLOBAL_DAILY_CAP || 200));
 
 const { Pool } = pg;
 const dbPool = new Pool({
@@ -65,6 +57,12 @@ const dbPool = new Pool({
   max: 20,
   idleTimeoutMillis: 30_000,
   connectionTimeoutMillis: 5_000,
+  statement_timeout: 5_000,
+  query_timeout: 5_000,
+});
+
+dbPool.on('error', (err) => {
+  console.error('[BUDEVİR TR-API] PostgreSQL havuz uyarısı:', err.message);
 });
 
 // Canlı veritabanında sıfır kesintiyle çalışan idempotent şema & RLS göçü
@@ -87,6 +85,19 @@ async function ensureSchemaMigrations() {
     await client.query(`
       ALTER TABLE eslesme_ve_iletisim_onaylari
         ALTER COLUMN compatibility_score SET DEFAULT 0;
+    `);
+
+    // Kalıcı Oturum İptal ve Tek Kullanımlık SMS Kanıtı Tablosu (Fail-Closed / Anti-Eviction)
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS guvenlik_iptal_kayitlari (
+        token_key VARCHAR(96) PRIMARY KEY,
+        token_type VARCHAR(24) NOT NULL,
+        expires_at TIMESTAMPTZ NOT NULL
+      );
+    `);
+    await client.query(`
+      CREATE INDEX IF NOT EXISTS idx_guvenlik_iptal_exp
+        ON guvenlik_iptal_kayitlari (expires_at);
     `);
 
     await client.query(`
@@ -135,39 +146,61 @@ async function ensureSchemaMigrations() {
 }
 
 // =============================================================================
-// ÇOK KATMANLI HIZ SINIRLAMA, ANTI-REPLAY VE OTURUM İPTAL DEPOLARI (SINIRLI RAM)
+// O(1) ANTI-DDOS HIZ SINIRLAMA & KÜRESEL SMS FİNANSAL DEVRE KESİCİ
 // =============================================================================
-const ipGlobalRateMap = new Map();
-const ipSmsSendRateMap = new Map();
-const phoneSmsRateMap = new Map();
-const ipAuthRateMap = new Map();
-const sessionMatchReadRateMap = new Map();
-const sessionMatchActionRateMap = new Map();
-const otpChallengeMap = new Map();
-const consumedProofMap = new Map();
-const revokedSessionMap = new Map();
-const MAX_MAP_SIZE = 5000;
+const MAX_RATE_MAP_SIZE = 5000;
 
-function pruneMap(map) {
-  const now = Date.now();
-  if (map.size > MAX_MAP_SIZE) {
-    for (const [k, v] of map.entries()) {
-      const exp = typeof v === 'number' ? v : v?.resetAt || v?.expiresAt || 0;
-      if (now > exp) map.delete(k);
-    }
-    if (map.size > MAX_MAP_SIZE) {
-      const oldest = map.keys().next().value;
-      if (oldest !== undefined) map.delete(oldest);
-    }
-  }
+function createRateStore() {
+  return { map: new Map(), lastSweepAt: 0 };
 }
 
-function allowRate(map, key, limit, windowMs) {
-  pruneMap(map);
+const ipGlobalRate = createRateStore();
+const ipSmsSendRate = createRateStore();
+const phoneSmsRate = createRateStore();
+const ipAuthRate = createRateStore();
+const sessionMatchReadRate = createRateStore();
+const sessionMatchActionRate = createRateStore();
+const sessionWriteRate = createRateStore();
+
+const otpChallengeMap = new Map();
+let lastOtpSweepAt = 0;
+
+// Küresel SMS Finansal Devre Kesici (Botnet'e karşı kesin bakiye sınırı)
+let smsHourlyWindow = { count: 0, resetAt: Date.now() + 60 * 60_000 };
+let smsDailyWindow = { count: 0, resetAt: Date.now() + 24 * 60 * 60_000 };
+
+function allowGlobalSmsCircuit() {
   const now = Date.now();
-  const entry = map.get(key);
+  if (now > smsHourlyWindow.resetAt) {
+    smsHourlyWindow = { count: 0, resetAt: now + 60 * 60_000 };
+  }
+  if (now > smsDailyWindow.resetAt) {
+    smsDailyWindow = { count: 0, resetAt: now + 24 * 60 * 60_000 };
+  }
+  if (smsHourlyWindow.count >= SMS_GLOBAL_HOURLY_CAP) return false;
+  if (smsDailyWindow.count >= SMS_GLOBAL_DAILY_CAP) return false;
+  smsHourlyWindow.count += 1;
+  smsDailyWindow.count += 1;
+  return true;
+}
+
+function allowRate(store, key, limit, windowMs) {
+  const now = Date.now();
+  if (store.map.size >= MAX_RATE_MAP_SIZE) {
+    if (now - store.lastSweepAt > 30_000) {
+      store.lastSweepAt = now;
+      for (const [k, v] of store.map.entries()) {
+        if (now > v.resetAt) store.map.delete(k);
+      }
+    }
+    if (store.map.size >= MAX_RATE_MAP_SIZE) {
+      const oldest = store.map.keys().next().value;
+      if (oldest !== undefined) store.map.delete(oldest);
+    }
+  }
+  const entry = store.map.get(key);
   if (!entry || now > entry.resetAt) {
-    map.set(key, { count: 1, resetAt: now + windowMs });
+    store.map.set(key, { count: 1, resetAt: now + windowMs });
     return true;
   }
   if (entry.count >= limit) return false;
@@ -175,38 +208,81 @@ function allowRate(map, key, limit, windowMs) {
   return true;
 }
 
-function isProofConsumed(cid) {
-  pruneMap(consumedProofMap);
-  const exp = consumedProofMap.get(cid);
-  if (!exp) return false;
-  if (Date.now() > exp) {
-    consumedProofMap.delete(cid);
-    return false;
+function sweepOtpChallenges() {
+  const now = Date.now();
+  if (otpChallengeMap.size < 200 && now - lastOtpSweepAt < 30_000) return;
+  lastOtpSweepAt = now;
+  for (const [k, v] of otpChallengeMap.entries()) {
+    if (now > v.expiresAt) otpChallengeMap.delete(k);
   }
-  return true;
-}
-
-function markProofConsumed(cid, expMs) {
-  pruneMap(consumedProofMap);
-  consumedProofMap.set(cid, Math.max(Date.now() + 15 * 60_000, Number(expMs) || 0));
-}
-
-function revokeSessionJti(jti, expMs) {
-  if (!jti) return;
-  pruneMap(revokedSessionMap);
-  revokedSessionMap.set(jti, Math.max(Date.now() + 24 * 60 * 60_000, Number(expMs) || 0));
-}
-
-function isSessionRevoked(jti) {
-  if (!jti) return true;
-  const exp = revokedSessionMap.get(jti);
-  if (!exp) return false;
-  if (Date.now() > exp) {
-    revokedSessionMap.delete(jti);
-    return false;
+  if (otpChallengeMap.size > 1000) {
+    const oldest = otpChallengeMap.keys().next().value;
+    if (oldest !== undefined) otpChallengeMap.delete(oldest);
   }
-  return true;
 }
+
+// =============================================================================
+// KALICI POSTGRESQL İPTAL & ANTI-REPLAY KATMANI (FAIL-CLOSED)
+// =============================================================================
+const localRevokedCache = new Map();
+
+async function isTokenBlacklisted(tokenKey) {
+  if (!tokenKey) return true;
+  const cachedExp = localRevokedCache.get(tokenKey);
+  if (cachedExp && Date.now() <= cachedExp) return true;
+  try {
+    const res = await dbPool.query(
+      `SELECT 1 FROM guvenlik_iptal_kayitlari WHERE token_key = $1 AND expires_at > NOW() LIMIT 1`,
+      [tokenKey]
+    );
+    if (res.rows.length > 0) {
+      if (localRevokedCache.size < 4000) {
+        localRevokedCache.set(tokenKey, Date.now() + 10 * 60_000);
+      }
+      return true;
+    }
+    return false;
+  } catch {
+    // Fail-closed: veritabanı doğrulaması yapılamazsa yetki verme
+    return true;
+  }
+}
+
+async function blacklistToken(tokenKey, tokenType, expMs) {
+  if (!tokenKey) return;
+  const safeExp = Math.max(Date.now() + 15 * 60_000, Number(expMs) || 0);
+  if (localRevokedCache.size < 4000) {
+    localRevokedCache.set(tokenKey, safeExp);
+  }
+  try {
+    await dbPool.query(
+      `INSERT INTO guvenlik_iptal_kayitlari (token_key, token_type, expires_at)
+       VALUES ($1, $2, to_timestamp($3 / 1000.0))
+       ON CONFLICT (token_key) DO NOTHING`,
+      [tokenKey, tokenType, safeExp]
+    );
+  } catch {
+    // Yerel önbellekte zaten işaretli; DB hatasını sessiz logla
+    console.error('[BUDEVİR TR-API] İptal kaydı DB yazım uyarısı');
+  }
+}
+
+async function purgeExpiredBlacklists() {
+  const now = Date.now();
+  for (const [k, exp] of localRevokedCache.entries()) {
+    if (now > exp) localRevokedCache.delete(k);
+  }
+  try {
+    await dbPool.query(`DELETE FROM guvenlik_iptal_kayitlari WHERE expires_at < NOW()`);
+  } catch {
+    // Bir sonraki döngüde tekrar denenir
+  }
+}
+
+const cleanupInterval = setInterval(() => {
+  void purgeExpiredBlacklists();
+}, 15 * 60_000);
+cleanupInterval.unref();
 
 function sendJson(res, statusCode, payload) {
   const body = JSON.stringify(payload);
@@ -222,18 +298,16 @@ function sendJson(res, statusCode, payload) {
   res.end(body);
 }
 
+// Yalnızca Nginx'in üzerine yazdığı X-Real-IP veya soket IP'sine güven (X-Forwarded-For spoofing kapalı)
 function getClientIp(req) {
   const xRealIp = req.headers['x-real-ip'];
-  const xFwd = req.headers['x-forwarded-for'];
   const raw =
-    (typeof xRealIp === 'string' && xRealIp) ||
-    (typeof xFwd === 'string' && xFwd.split(',')[0]) ||
+    (typeof xRealIp === 'string' && xRealIp.trim()) ||
     req.socket?.remoteAddress ||
     '127.0.0.1';
   return String(raw).trim().slice(0, 64);
 }
 
-// Katı CSRF ve Cross-Site Bot Koruması
 function checkOriginAndClientCsrf(req, method) {
   const secFetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
   if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
@@ -267,7 +341,6 @@ function checkOriginAndClientCsrf(req, method) {
   }
 }
 
-// Özyinelemeli Prototype Pollution & Derinlik Koruması
 function assertSafeJsonTree(node, depth = 0, counter = { nodes: 0 }) {
   if (depth > 5) return false;
   counter.nodes += 1;
@@ -295,48 +368,51 @@ function readJsonBody(req, maxBytes = 16_384) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
+    let settled = false;
+    const finishReject = (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
     req.on('data', (chunk) => {
       total += chunk.length;
       if (total > maxBytes) {
-        reject({ status: 413, message: 'İstek boyutu güvenlik sınırını aştı.' });
+        finishReject({ status: 413, message: 'İstek boyutu güvenlik sınırını aştı.' });
         req.destroy();
         return;
       }
       chunks.push(chunk);
     });
+    req.on('aborted', () => finishReject({ status: 400, message: 'Bağlantı yarıda kesildi.' }));
+    req.on('error', () => finishReject({ status: 400, message: 'İstek okunamadı.' }));
     req.on('end', () => {
+      if (settled) return;
       try {
         const str = Buffer.concat(chunks).toString('utf8');
         const parsed = str ? JSON.parse(str) : {};
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          reject({ status: 400, message: 'Geçersiz JSON gövdesi.' });
+          finishReject({ status: 400, message: 'Geçersiz JSON gövdesi.' });
           return;
         }
         if (!assertSafeJsonTree(parsed)) {
-          reject({ status: 400, message: 'Güvenlik ihlali: geçersiz JSON yapısı.' });
+          finishReject({ status: 400, message: 'Güvenlik ihlali: geçersiz JSON yapısı.' });
           return;
         }
+        settled = true;
         resolve(parsed);
       } catch {
-        reject({ status: 400, message: 'JSON ayrıştırılamadı.' });
+        finishReject({ status: 400, message: 'JSON ayrıştırılamadı.' });
       }
     });
-    req.on('error', () => reject({ status: 400, message: 'İstek okunamadı.' }));
   });
 }
 
-// Sunucu Taraflı Girdi Temizleme ve Katı Doğrulama
 function cleanSafeText(raw, maxLen = 64) {
   return String(raw || '')
     .normalize('NFC')
     .replace(/[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069<>`]/g, '')
     .trim()
     .slice(0, maxLen);
-}
-
-function cleanSafeTokenId(raw) {
-  const s = String(raw || '').trim();
-  return /^[a-z0-9_]{1,64}$/.test(s) ? s : '';
 }
 
 function cleanStringArray(arr, maxItems = 15, maxLen = 40) {
@@ -357,7 +433,10 @@ function normalizeTrPhone(raw) {
 }
 
 function isValidTrPhone(norm) {
-  return /^05[0-9]{9}$/.test(norm);
+  if (!/^05[0-9]{9}$/.test(norm)) return false;
+  // Tekrarlı sahte numaraları (05000000000, 05555555555 vb.) reddet
+  if (/^05(\d)\1{8}$/.test(norm)) return false;
+  return true;
 }
 
 function isValidEmailAddress(raw) {
@@ -366,7 +445,6 @@ function isValidEmailAddress(raw) {
   return /^[a-z0-9._%+-]{2,64}@[a-z0-9.-]{2,63}\.[a-z]{2,12}$/.test(s);
 }
 
-// Takvim doğrulamalı 18+ yaş kontrolü (31 Şubat gibi sahte tarihleri reddeder)
 function calculateVerifiedAdultAge(birthDateIso) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(birthDateIso || ''))) return null;
   const [y, m, d] = String(birthDateIso).split('-').map(Number);
@@ -389,7 +467,7 @@ function calculateVerifiedAdultAge(birthDateIso) {
   return age;
 }
 
-function getBearerSession(req) {
+async function getVerifiedBearerSession(req) {
   const auth = String(req.headers.authorization || '');
   if (!auth.startsWith('Bearer ')) return null;
   const payload = verifyToken(auth.slice(7).trim());
@@ -398,9 +476,11 @@ function getBearerSession(req) {
     payload.typ !== 'session' ||
     !payload.jti ||
     !payload.blindUserToken ||
-    !payload.aliasCode ||
-    isSessionRevoked(payload.jti)
+    !payload.aliasCode
   ) {
+    return null;
+  }
+  if (await isTokenBlacklisted(`jti:${payload.jti}`)) {
     return null;
   }
   return payload;
@@ -452,7 +532,7 @@ const server = http.createServer(async (req, res) => {
   const clientIp = getClientIp(req);
   const ipHash = computeIpSha256(clientIp);
 
-  if (!allowRate(ipGlobalRateMap, clientIp, 60, 60_000)) {
+  if (!allowRate(ipGlobalRate, ipHash, 60, 60_000)) {
     return sendJson(res, 429, {
       ok: false,
       error: 'Çok fazla istek gönderildi. Lütfen 1 dakika bekleyin.',
@@ -483,14 +563,14 @@ const server = http.createServer(async (req, res) => {
   }
 
   // =========================================================================
-  // 2. GET /api/matches (Sıfır Özel Nitelikli Veri Sızıntılı Sunucu İçi Eşleşme)
+  // 2. GET /api/matches (9 Soru Kapılı + Sıfır Veri Sızıntılı Sunucu Eşleşme)
   // =========================================================================
   if (method === 'GET' && path === '/api/matches') {
-    const session = getBearerSession(req);
+    const session = await getVerifiedBearerSession(req);
     if (!session) {
       return sendJson(res, 401, { ok: false, error: 'Oturum gerekli.' });
     }
-    if (!allowRate(sessionMatchReadRateMap, session.aliasCode, 20, 5 * 60_000)) {
+    if (!allowRate(sessionMatchReadRate, session.aliasCode, 20, 5 * 60_000)) {
       return sendJson(res, 429, {
         ok: false,
         error: 'Aday listesi çok sık yenilendi. Lütfen kısa süre bekleyin.',
@@ -525,6 +605,15 @@ const server = http.createServer(async (req, res) => {
         [session.blindUserToken]
       );
       const selfAnswers = selfAnsRes.rows;
+
+      // SUNUCU İÇİ 9 SORU KAPISI: 9 soruyu tamamlamadan üye havuzu kazınamaz!
+      if (selfAnswers.length < 9) {
+        await client.query('COMMIT');
+        return sendJson(res, 403, {
+          ok: false,
+          error: 'Adayları görebilmek için önce 9 sorunun tamamını yanıtlamalısınız.',
+        });
+      }
 
       const candRes = await client.query(
         `SELECT
@@ -585,6 +674,11 @@ const server = http.createServer(async (req, res) => {
         }
 
         const candAnswers = answersByToken.get(row.blind_user_token) || [];
+        // 9 soruyu henüz bitirmemiş yarım profilleri havuzda gösterme
+        if (candAnswers.length < 9) {
+          continue;
+        }
+
         const analysis = scoreLiveCandidateServerSide(
           selfProfile,
           selfAnswers,
@@ -650,7 +744,6 @@ const server = http.createServer(async (req, res) => {
             alkol: '',
             giyim: '',
           },
-          // SIFIR SIZINTI: Diğer kullanıcıların ham özel nitelikli yanıt ID'leri asla tarayıcıya iletilmez
           allTraitIds: [],
           excludedTraitIds: [],
         };
@@ -692,18 +785,18 @@ const server = http.createServer(async (req, res) => {
   }
 
   // =========================================================================
-  // 3. POST /api/logout (Sunucu Taraflı Oturum İptali)
+  // 3. POST /api/logout (Kalıcı PostgreSQL Oturum İptali)
   // =========================================================================
   if (method === 'POST' && path === '/api/logout') {
-    const session = getBearerSession(req);
+    const session = await getVerifiedBearerSession(req);
     if (session) {
-      revokeSessionJti(session.jti, session.exp);
+      await blacklistToken(`jti:${session.jti}`, 'session_logout', session.exp);
     }
     return sendJson(res, 200, { ok: true, loggedOut: true });
   }
 
   // =========================================================================
-  // 4. POST /api/verify-sms-otp (Netgsm TR Canlı SMS + Anti-Bombing + HMAC)
+  // 4. POST /api/verify-sms-otp (Netgsm TR + Küresel Devre Kesici + Anti-Bombing)
   // =========================================================================
   if (method === 'POST' && path === '/api/verify-sms-otp') {
     const action = String(body.action || '');
@@ -714,20 +807,26 @@ const server = http.createServer(async (req, res) => {
     const phoneHash = hmacSha256Hex('PHONE-BLIND-V2', normPhone);
 
     if (action === 'send') {
-      if (!allowRate(ipSmsSendRateMap, ipHash, 5, 15 * 60_000)) {
+      if (!allowRate(ipSmsSendRate, ipHash, 5, 15 * 60_000)) {
         return sendJson(res, 429, {
           ok: false,
           error: 'Bu bağlantıdan çok fazla SMS istendi. Lütfen 15 dakika sonra tekrar deneyin.',
         });
       }
-      if (!allowRate(phoneSmsRateMap, phoneHash, 3, 10 * 60_000)) {
+      if (!allowRate(phoneSmsRate, phoneHash, 3, 10 * 60_000)) {
         return sendJson(res, 429, {
           ok: false,
           error: 'Bu numara için çok fazla SMS istendi. Lütfen 10 dakika bekleyin.',
         });
       }
+      if (!allowGlobalSmsCircuit()) {
+        return sendJson(res, 429, {
+          ok: false,
+          error: 'Sistem yoğunluğu nedeniyle SMS doğrulaması geçici olarak sınırlandı. Lütfen daha sonra tekrar deneyin.',
+        });
+      }
 
-      pruneMap(otpChallengeMap);
+      sweepOtpChallenges();
       const cid = `SMS-TR-${generateSecureHex(6)}`;
       const salt = generateSecureHex(16);
       const otpCode = generateCsprngCode6();
@@ -779,7 +878,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (action === 'verify') {
-      if (!allowRate(ipAuthRateMap, ipHash, 15, 15 * 60_000)) {
+      if (!allowRate(ipAuthRate, ipHash, 15, 15 * 60_000)) {
         return sendJson(res, 429, {
           ok: false,
           error: 'Çok fazla doğrulama denemesi yapıldı. Lütfen 15 dakika bekleyin.',
@@ -837,10 +936,10 @@ const server = http.createServer(async (req, res) => {
   }
 
   // =========================================================================
-  // 5. POST /api/login (Kayıtlı Üye Telefon + Tek Kullanımlık SMS Kanıtıyla Giriş)
+  // 5. POST /api/login (Kayıtlı Üye Telefon + Kalıcı Anti-Replay SMS Kanıtı)
   // =========================================================================
   if (method === 'POST' && path === '/api/login') {
-    if (!allowRate(ipAuthRateMap, ipHash, 15, 15 * 60_000)) {
+    if (!allowRate(ipAuthRate, ipHash, 15, 15 * 60_000)) {
       return sendJson(res, 429, {
         ok: false,
         error: 'Çok fazla giriş denemesi yapıldı. Lütfen 15 dakika bekleyin.',
@@ -851,11 +950,14 @@ const server = http.createServer(async (req, res) => {
     if (!smsProof || smsProof.typ !== 'sms_proof' || !smsProof.cid) {
       return sendJson(res, 401, { ok: false, error: 'Geçerli SMS doğrulaması zorunludur.' });
     }
-    if (isProofConsumed(smsProof.cid)) {
+    if (await isTokenBlacklisted(`proof:${smsProof.cid}`)) {
       return sendJson(res, 401, { ok: false, error: 'Bu doğrulama kanıtı daha önce kullanıldı. Yeni SMS kodu isteyin.' });
     }
 
     const normPhone = normalizeTrPhone(body.phoneNumber);
+    if (!isValidTrPhone(normPhone)) {
+      return sendJson(res, 400, { ok: false, error: 'Geçersiz cep telefonu numarası.' });
+    }
     const phoneHash = hmacSha256Hex('PHONE-BLIND-V2', normPhone);
     if (!timingSafeEqualStr(smsProof.ph, phoneHash)) {
       return sendJson(res, 401, { ok: false, error: 'Telefon numarası doğrulama ile uyuşmuyor.' });
@@ -894,7 +996,7 @@ const server = http.createServer(async (req, res) => {
       await writeAuditLog(client, row.blind_user_token, 'USER_LOGGED_IN_SMS', ipHash);
       await client.query('COMMIT');
 
-      markProofConsumed(smsProof.cid, smsProof.exp);
+      await blacklistToken(`proof:${smsProof.cid}`, 'sms_proof_login', smsProof.exp);
 
       const sessionToken = signToken({
         typ: 'session',
@@ -959,10 +1061,10 @@ const server = http.createServer(async (req, res) => {
   }
 
   // =========================================================================
-  // 6. POST /api/register (AES-256-GCM Şifreli Kayıt + Sunucu İçi 18+ Doğrulama)
+  // 6. POST /api/register (AES-256-GCM Şifreli Kayıt + Tekil Telefon Koruması)
   // =========================================================================
   if (method === 'POST' && path === '/api/register') {
-    if (!allowRate(ipAuthRateMap, ipHash, 15, 15 * 60_000)) {
+    if (!allowRate(ipAuthRate, ipHash, 15, 15 * 60_000)) {
       return sendJson(res, 429, {
         ok: false,
         error: 'Çok fazla kayıt denemesi yapıldı. Lütfen 15 dakika bekleyin.',
@@ -973,7 +1075,7 @@ const server = http.createServer(async (req, res) => {
     if (!smsProof || smsProof.typ !== 'sms_proof' || !smsProof.cid) {
       return sendJson(res, 401, { ok: false, error: 'Geçerli SMS doğrulama kanıtı zorunludur.' });
     }
-    if (isProofConsumed(smsProof.cid)) {
+    if (await isTokenBlacklisted(`proof:${smsProof.cid}`)) {
       return sendJson(res, 401, { ok: false, error: 'Bu doğrulama kanıtı daha önce kullanıldı. Yeni SMS kodu isteyin.' });
     }
 
@@ -1028,13 +1130,10 @@ const server = http.createServer(async (req, res) => {
       await client.query('BEGIN');
       await client.query(`SELECT set_config('app.server_query_scope', 'login_lookup', true)`);
       const existingPhone = await client.query(
-        `SELECT blind_user_token FROM kullanici_profilleri WHERE phone_blind_hash = $1 LIMIT 1`,
+        `SELECT alias_code FROM kullanici_profilleri WHERE phone_blind_hash = $1 LIMIT 1`,
         [phoneHash]
       );
-      if (
-        existingPhone.rows.length > 0 &&
-        existingPhone.rows[0].blind_user_token !== blindUserToken
-      ) {
+      if (existingPhone.rows.length > 0) {
         await client.query('ROLLBACK');
         return sendJson(res, 409, {
           ok: false,
@@ -1057,7 +1156,7 @@ const server = http.createServer(async (req, res) => {
         [consentCode, blindUserToken, ipHash, SERVER_REGION]
       );
 
-      const upsertRes = await client.query(
+      await client.query(
         `INSERT INTO kullanici_profilleri (
           alias_code, blind_user_token, phone_blind_hash, first_name,
           encrypted_last_name, encrypted_phone_number, encrypted_email,
@@ -1069,25 +1168,7 @@ const server = http.createServer(async (req, res) => {
           $1, $2, $3, $4, $5, $6, $7, $8, $9,
           $10, $11, $12, $13, $14, $15, $16,
           $17, $18, $19, TRUE, $20
-        )
-        ON CONFLICT (blind_user_token) DO UPDATE SET
-          phone_blind_hash = EXCLUDED.phone_blind_hash,
-          first_name = EXCLUDED.first_name,
-          encrypted_last_name = EXCLUDED.encrypted_last_name,
-          encrypted_email = EXCLUDED.encrypted_email,
-          encrypted_instagram = EXCLUDED.encrypted_instagram,
-          city = EXCLUDED.city,
-          hometown = EXCLUDED.hometown,
-          gender = EXCLUDED.gender,
-          looking_for = EXCLUDED.looking_for,
-          age = EXCLUDED.age,
-          height_cm = EXCLUDED.height_cm,
-          body_type = EXCLUDED.body_type,
-          character_traits = EXCLUDED.character_traits,
-          interests = EXCLUDED.interests,
-          preferred_contact_platform = EXCLUDED.preferred_contact_platform,
-          updated_at = NOW()
-        RETURNING alias_code`,
+        )`,
         [
           aliasCode,
           blindUserToken,
@@ -1112,23 +1193,22 @@ const server = http.createServer(async (req, res) => {
         ]
       );
 
-      const finalAlias = upsertRes.rows[0]?.alias_code || aliasCode;
       await writeAuditLog(client, blindUserToken, 'USER_REGISTERED_AES256', ipHash);
       await client.query('COMMIT');
 
-      markProofConsumed(smsProof.cid, smsProof.exp);
+      await blacklistToken(`proof:${smsProof.cid}`, 'sms_proof_register', smsProof.exp);
 
       const sessionToken = signToken({
         typ: 'session',
         jti: generateSecureHex(12),
         blindUserToken,
-        aliasCode: finalAlias,
+        aliasCode,
         exp: Date.now() + 24 * 60 * 60_000,
       });
 
       return sendJson(res, 201, {
         ok: true,
-        aliasCode: finalAlias,
+        aliasCode,
         consentCode,
         sessionToken,
         serverRegion: SERVER_REGION,
@@ -1142,12 +1222,15 @@ const server = http.createServer(async (req, res) => {
   }
 
   // =========================================================================
-  // 7. POST /api/profile (Oturumlu Üye Profil Güncelleme — Yeni SMS Gerektirmez)
+  // 7. POST /api/profile (Oturumlu Üye Profil Güncelleme + Hız Sınırı)
   // =========================================================================
   if (method === 'POST' && path === '/api/profile') {
-    const session = getBearerSession(req);
+    const session = await getVerifiedBearerSession(req);
     if (!session) {
       return sendJson(res, 401, { ok: false, error: 'Profil güncellemek için aktif oturum gereklidir.' });
+    }
+    if (!allowRate(sessionWriteRate, `prof:${session.aliasCode}`, 10, 15 * 60_000)) {
+      return sendJson(res, 429, { ok: false, error: 'Çok sık profil güncellemesi yapıldı. Lütfen bekleyin.' });
     }
 
     const firstName = cleanSafeText(body.firstName, 35);
@@ -1237,12 +1320,15 @@ const server = http.createServer(async (req, res) => {
   }
 
   // =========================================================================
-  // 8. POST /api/answers (9 Özel Nitelikli Soru — Beyaz Liste & İzole Tablo)
+  // 8. POST /api/answers (Katı Seçenek Beyaz Listeli 9 Soru Kaydı)
   // =========================================================================
   if (method === 'POST' && path === '/api/answers') {
-    const session = getBearerSession(req);
+    const session = await getVerifiedBearerSession(req);
     if (!session) {
       return sendJson(res, 401, { ok: false, error: 'Yetkisiz istek. Önce kayıt tamamlanmalıdır.' });
+    }
+    if (!allowRate(sessionWriteRate, `ans:${session.aliasCode}`, 20, 15 * 60_000)) {
+      return sendJson(res, 429, { ok: false, error: 'Çok sık yanıt kaydı yapıldı. Lütfen bekleyin.' });
     }
 
     const answersList = Array.isArray(body.answers) ? body.answers.slice(0, 9) : [];
@@ -1257,21 +1343,32 @@ const server = http.createServer(async (req, res) => {
       for (const item of answersList) {
         if (!item || typeof item !== 'object') continue;
         const qId = String(item.questionId || '');
-        if (!VALID_QUESTION_IDS.has(qId)) continue;
-        const optId = cleanSafeTokenId(item.selectedOptionId);
-        if (!optId) continue;
+        const allowedOpts = VALID_OPTIONS_BY_QUESTION.get(qId);
+        if (!allowedOpts) continue;
+
+        const optId = String(item.selectedOptionId || '').trim();
+        if (!allowedOpts.has(optId)) continue;
 
         const safeFollowUps = {};
         if (item.followUpSingleAnswers && typeof item.followUpSingleAnswers === 'object') {
           for (const [k, v] of Object.entries(item.followUpSingleAnswers).slice(0, 8)) {
-            const fk = cleanSafeTokenId(k);
-            const fv = cleanSafeTokenId(v);
-            if (fk && fv) safeFollowUps[fk] = fv;
+            const allowedFu = VALID_FOLLOWUP_OPTIONS.get(String(k));
+            const fv = String(v || '').trim();
+            if (allowedFu && allowedFu.has(fv)) {
+              safeFollowUps[String(k)] = fv;
+            }
           }
         }
 
         const safeRedIds = Array.isArray(item.excludedRedIds)
-          ? item.excludedRedIds.slice(0, 20).map(cleanSafeTokenId).filter(Boolean)
+          ? Array.from(
+              new Set(
+                item.excludedRedIds
+                  .slice(0, 25)
+                  .map((r) => String(r || '').trim())
+                  .filter((r) => VALID_RED_EXCLUSION_IDS.has(r))
+              )
+            )
           : [];
 
         await client.query(
@@ -1309,14 +1406,14 @@ const server = http.createServer(async (req, res) => {
   }
 
   // =========================================================================
-  // 9. POST /api/match-action (IDOR, Engel & Kırmızı Çizgi Korumalı Karşılıklı Onay)
+  // 9. POST /api/match-action (9 Soru Kapılı, Sunucu Puanlı, Çift Yönlü Engel İptalli)
   // =========================================================================
   if (method === 'POST' && path === '/api/match-action') {
-    const session = getBearerSession(req);
+    const session = await getVerifiedBearerSession(req);
     if (!session) {
       return sendJson(res, 401, { ok: false, error: 'Oturum gerekli.' });
     }
-    if (!allowRate(sessionMatchActionRateMap, session.aliasCode, 30, 10 * 60_000)) {
+    if (!allowRate(sessionMatchActionRate, session.aliasCode, 30, 10 * 60_000)) {
       return sendJson(res, 429, {
         ok: false,
         error: 'Çok hızlı eşleşme işlemi yapıldı. Lütfen birkaç dakika bekleyin.',
@@ -1325,7 +1422,6 @@ const server = http.createServer(async (req, res) => {
 
     const targetAlias = cleanSafeText(body.targetAliasCode, 32);
     const actionStatus = String(body.action || '');
-    const score = Math.max(0, Math.min(100, Number(body.compatibilityScore) || 0));
 
     if (
       !/^UYE-[A-F0-9]{6,16}$/.test(targetAlias) ||
@@ -1347,12 +1443,14 @@ const server = http.createServer(async (req, res) => {
       await client.query(`SELECT set_config('app.server_query_scope', 'match_engine_read', true)`);
 
       const selfRes = await client.query(
-        `SELECT looking_for FROM kullanici_profilleri WHERE blind_user_token = $1 LIMIT 1`,
+        `SELECT looking_for, city, hometown, interests
+         FROM kullanici_profilleri WHERE blind_user_token = $1 LIMIT 1`,
         [session.blindUserToken]
       );
       const targetProfileRes = await client.query(
-        `SELECT blind_user_token, gender, preferred_contact_platform,
-                encrypted_phone_number, encrypted_instagram, encrypted_email
+        `SELECT blind_user_token, first_name, gender, city, hometown, interests,
+                preferred_contact_platform, encrypted_phone_number,
+                encrypted_instagram, encrypted_email
          FROM kullanici_profilleri WHERE alias_code = $1 LIMIT 1`,
         [targetAlias]
       );
@@ -1376,7 +1474,6 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 403, { ok: false, error: 'Bu işlem gerçekleştirilemiyor.' });
       }
 
-      // Sunucu içi çift yönlü kırmızı çizgi kontrolü (Sahte alias ile atlatılamaz)
       const [selfAnsRes, targetAnsRes] = await Promise.all([
         client.query(
           `SELECT question_id, selected_option_id, follow_up_answers, excluded_red_ids
@@ -1390,6 +1487,14 @@ const server = http.createServer(async (req, res) => {
         ),
       ]);
 
+      if (selfAnsRes.rows.length < 9 || targetAnsRes.rows.length < 9) {
+        await client.query('ROLLBACK');
+        return sendJson(res, 403, {
+          ok: false,
+          error: 'Eşleşme işlemi için 9 sorunun tamamlanmış olması gerekir.',
+        });
+      }
+
       if (
         actionStatus === 'interested' &&
         isMutuallyBlockedByRedFilter(selfAnsRes.rows, targetAnsRes.rows)
@@ -1398,15 +1503,39 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 403, { ok: false, error: 'Kırmızı çizgi filtresi nedeniyle işlem reddedildi.' });
       }
 
+      // Gerçek uyum puanını istemciye güvenmeden sunucuda hesapla
+      const serverScore = scoreLiveCandidateServerSide(
+        selfRes.rows[0],
+        selfAnsRes.rows,
+        targetProfileRes.rows[0],
+        targetAnsRes.rows
+      ).overallScore;
+
       await client.query(
         `INSERT INTO eslesme_ve_iletisim_onaylari (
           sender_alias, receiver_alias, action_status, compatibility_score
         ) VALUES ($1, $2, $3, $4)
         ON CONFLICT (sender_alias, receiver_alias) DO UPDATE SET
           action_status = EXCLUDED.action_status,
-          compatibility_score = EXCLUDED.compatibility_score`,
-        [session.aliasCode, targetAlias, actionStatus, score]
+          compatibility_score = EXCLUDED.compatibility_score,
+          mutual_contact_unlocked = CASE
+            WHEN EXCLUDED.action_status = 'blocked' THEN FALSE
+            ELSE eslesme_ve_iletisim_onaylari.mutual_contact_unlocked
+          END`,
+        [session.aliasCode, targetAlias, actionStatus, serverScore]
       );
+
+      // Engelleme halinde önceden açılmış karşılıklı iletişim kilidini her iki yönde anında iptal et
+      if (actionStatus === 'blocked') {
+        await client.query(
+          `UPDATE eslesme_ve_iletisim_onaylari
+           SET mutual_contact_unlocked = FALSE
+           WHERE (sender_alias = $1 AND receiver_alias = $2)
+              OR (sender_alias = $2 AND receiver_alias = $1)`,
+          [session.aliasCode, targetAlias]
+        );
+        await writeAuditLog(client, session.blindUserToken, 'MATCH_USER_BLOCKED', ipHash);
+      }
 
       let resultStatus = actionStatus === 'interested' ? 'requested' : actionStatus;
       let unlockedContact = null;
@@ -1453,10 +1582,10 @@ const server = http.createServer(async (req, res) => {
   }
 
   // =========================================================================
-  // 10. DELETE /api/account (TCK m.138 — Kalıcı Veri İmhası + RLS Cascade + Oturum İptali)
+  // 10. DELETE /api/account (TCK m.138 — Kalıcı Veri İmhası + Kalıcı Oturum İptali)
   // =========================================================================
   if (method === 'DELETE' && path === '/api/account') {
-    const session = getBearerSession(req);
+    const session = await getVerifiedBearerSession(req);
     if (!session) {
       return sendJson(res, 401, { ok: false, error: 'Geçersiz oturum.' });
     }
@@ -1483,7 +1612,7 @@ const server = http.createServer(async (req, res) => {
       );
 
       await client.query('COMMIT');
-      revokeSessionJti(session.jti, session.exp);
+      await blacklistToken(`jti:${session.jti}`, 'account_erased', session.exp);
 
       return sendJson(res, 200, {
         ok: true,
@@ -1505,6 +1634,17 @@ server.requestTimeout = 10_000;
 server.headersTimeout = 5_000;
 server.keepAliveTimeout = 5_000;
 server.maxHeadersCount = 40;
+
+function gracefulShutdown() {
+  clearInterval(cleanupInterval);
+  server.close(() => {
+    void dbPool.end().finally(() => process.exit(0));
+  });
+  setTimeout(() => process.exit(0), 5_000).unref();
+}
+
+process.on('SIGTERM', gracefulShutdown);
+process.on('SIGINT', gracefulShutdown);
 
 ensureSchemaMigrations()
   .then(() => {
