@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 // BUDEVİR (budevir.com) TÜRKİYE SUNUCUSU — KRİPTOGRAFİK ŞİFRELEME VE KÖR İNDEKS MOTORU
 // KVKK 2018/10 Kurul Kararı:
 //   - Veritabanı sütunları AES-256-GCM (authenticated encryption) ile şifrelenir.
-//   - Master Key (VAULT_MASTER_KEY_HEX) veritabanından ayrı ortamda / Huawei KMS'de tutulur.
+//   - Master Key (VAULT_MASTER_KEY_HEX) veritabanından ayrı ortamda tutulur.
 //   - Eksik veya zayıf anahtarla sunucu AÇILMAZ (Fail-Closed).
 // =============================================================================
 
@@ -55,17 +55,21 @@ export function encryptFieldAes256Gcm(plaintext) {
 }
 
 /**
- * AES-256-GCM şifreli BYTEA tamponunu çözer (Bütünlük bozulmuşsa hata fırlatır).
+ * AES-256-GCM şifreli BYTEA tamponunu çözer (Bütünlük bozulmuşsa fail-closed null döner).
  */
 export function decryptFieldAes256Gcm(packedBuffer) {
   if (!packedBuffer || packedBuffer.length < 28) return null;
-  const buf = Buffer.isBuffer(packedBuffer) ? packedBuffer : Buffer.from(packedBuffer);
-  const iv = buf.subarray(0, 12);
-  const authTag = buf.subarray(12, 28);
-  const ciphertext = buf.subarray(28);
-  const decipher = crypto.createDecipheriv('aes-256-gcm', getVaultKey(), iv);
-  decipher.setAuthTag(authTag);
-  return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+  try {
+    const buf = Buffer.isBuffer(packedBuffer) ? packedBuffer : Buffer.from(packedBuffer);
+    const iv = buf.subarray(0, 12);
+    const authTag = buf.subarray(12, 28);
+    const ciphertext = buf.subarray(28);
+    const decipher = crypto.createDecipheriv('aes-256-gcm', getVaultKey(), iv);
+    decipher.setAuthTag(authTag);
+    return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+  } catch {
+    return null;
+  }
 }
 
 export function hmacSha256Hex(domainTag, value) {
@@ -75,11 +79,11 @@ export function hmacSha256Hex(domainTag, value) {
     .digest('hex');
 }
 
+/**
+ * IP adresini anahtarlı HMAC-SHA256 ile özetler (IPv4 gökkuşağı tablosu saldırısına kapalı).
+ */
 export function computeIpSha256(ip) {
-  return crypto
-    .createHash('sha256')
-    .update(`BUDEVIR-IP-V1|${String(ip || 'unknown')}`)
-    .digest('hex');
+  return hmacSha256Hex('BUDEVIR-IP-HMAC-V2', String(ip || 'unknown'));
 }
 
 export function timingSafeEqualStr(a, b) {
@@ -110,8 +114,16 @@ export function verifyToken(token) {
   if (!timingSafeEqualStr(sig, expectedSig)) return null;
   try {
     const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
-    if (!parsed || typeof parsed !== 'object') return null;
-    if (parsed.exp && Date.now() > Number(parsed.exp)) return null;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    if (
+      Object.prototype.hasOwnProperty.call(parsed, '__proto__') ||
+      Object.prototype.hasOwnProperty.call(parsed, 'constructor') ||
+      Object.prototype.hasOwnProperty.call(parsed, 'prototype')
+    ) {
+      return null;
+    }
+    const exp = Number(parsed.exp);
+    if (!Number.isFinite(exp) || Date.now() > exp) return null;
     return parsed;
   } catch {
     return null;

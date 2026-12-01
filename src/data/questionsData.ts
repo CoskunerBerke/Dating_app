@@ -70,7 +70,7 @@ export const QUESTIONS: QuestionItem[] = [
         title: 'Karşı tarafın dini inancı veya yaşam tarzı senin için ne kadar önemli?',
         mode: 'single_select',
         allowCustomOther: true,
-        allowPreferNotToSay: false,
+        allowPreferNotToSay: true,
         options: [
           { id: 'sek_farketmez', label: 'Bana karışmadığı sürece inancı fark etmez' },
           { id: 'sek_benim_gibi', label: 'Tercihen benim gibi seküler / inançsız biri olmalı' },
@@ -207,7 +207,7 @@ export const QUESTIONS: QuestionItem[] = [
         title: 'İlişkide maddi paylaşım ve hesap ödeme konusunda yaklaşımın nedir?',
         mode: 'single_select',
         allowCustomOther: true,
-        allowPreferNotToSay: false,
+        allowPreferNotToSay: true,
         options: [
           { id: 'mad_centilmen', label: 'Geleneksel centilmenlik; ana maddi sorumluluk erkekte olmalı' },
           { id: 'mad_ortak', label: 'İki taraf da çalışmalı, hayatı ve masrafları ortak paylaşmalı' },
@@ -261,7 +261,7 @@ export const QUESTIONS: QuestionItem[] = [
         title: 'Futbol ve tuttuğun takım hayatında ne kadar yer kaplıyor?',
         mode: 'single_select',
         allowCustomOther: false,
-        allowPreferNotToSay: false,
+        allowPreferNotToSay: true,
         options: [
           { id: 'fan_koyu', label: 'Koyu taraftarım, maçları kaçırmam; birlikte maç izlemek isterim' },
           { id: 'fan_derbi', label: 'Sadece derbileri ve önemli maçları takip ederim' },
@@ -300,7 +300,7 @@ export const QUESTIONS: QuestionItem[] = [
         title: 'İzin gününde veya hafta sonunda vakit geçirmekten en çok keyif aldığın ortam hangisi?',
         mode: 'single_select',
         allowCustomOther: true,
-        allowPreferNotToSay: false,
+        allowPreferNotToSay: true,
         options: [
           { id: 'hs_sakin', label: 'Evde sakinlik, film/dizi veya baş başa yürüyüş' },
           { id: 'hs_kafe', label: 'Yeni kafeler, güzel restoranlar ve şehir gezisi' },
@@ -367,7 +367,7 @@ export const QUESTIONS: QuestionItem[] = [
         title: 'Birlikte olacağın kişinin giyim tarzı konusunda sınırın nedir?',
         mode: 'single_select',
         allowCustomOther: true,
-        allowPreferNotToSay: false,
+        allowPreferNotToSay: true,
         options: [
           { id: 'kb_tesettur_sart', label: 'Tesettürlü / İslami ölçülere uygun giyinmesi benim için şarttır' },
           { id: 'kb_olculu_olmali', label: 'Tesettür şart değil ama aşırı açık / dikkat çekici giyinmemeli' },
@@ -419,3 +419,26 @@ export const CATEGORY_LABELS: Record<string, string> = {
   sosyal_aliskanlik: 'Alkol, Giyim & Sosyal Ortam',
   iliski_sinirlari: 'Kıskançlık & İlişki Sınırları',
 };
+
+export const TOPIC_DISCLOSURE_LABELS: Record<string, string> = {
+  q_inanc: 'Din / İnanç Görüşü',
+  f_mezhep_secimi: 'Mezhep Tercihi',
+  f_kendi_cemaati: 'Cemaat / Topluluk Bağlılığı',
+  f_sekuler_beklenti: 'Karşı Tarafın İnanç Beklentisi',
+  q_cemaat_mezhep_ret: 'Cemaat & Mezhep Tavrı',
+  q_siyasi_gorus: 'Siyasi Görüş & İdeoloji',
+  q_meslek: 'Meslek & Çalışma Hayatı',
+  f_maddi_yaklasim: 'İlişkide Maddi Yaklaşım',
+  q_takim: 'Tuttuğu Takım',
+  f_fanatiklik: 'Taraftarlık Derecesi',
+  q_spor: 'Spor & Aktif Yaşam',
+  f_haftasonu: 'Hafta Sonu & Yaşam Ritmi',
+  q_alkol_sosyal: 'Alkol & Sosyal Ortam Tercihi',
+  q_giyim: 'Kendi Giyim Tarzı',
+  f_karsi_giyim_beklentisi: 'Partner Giyim Sınırı',
+  q_kiskanclik_sinirlar: 'Kıskançlık & Sosyal Medya Sınırları',
+};
+
+export function formatPreferNotToSayLabel(topicId: string): string {
+  return TOPIC_DISCLOSURE_LABELS[topicId] || topicId;
+}

@@ -159,6 +159,7 @@ export const CANDIDATE_POOL: CandidateProfile[] = [
     instagramHandle: 'mimar.elif.ank',
     emailAddress: 'elif.yilmaz@mimarlik.tr',
     encryptedContactHandle: 'Instagram: @mimar.elif.ank',
+    preferNotToSayTopics: ['f_kendi_cemaati', 'f_maddi_yaklasim'],
     tags: {
       inanc: 'İslam (Geleneksel & Manevi Değerlere Bağlı)',
       mezhep: 'Sünni — Hanefi',
@@ -489,6 +490,7 @@ export const CANDIDATE_POOL: CandidateProfile[] = [
     id: 'cand_m_01',
     poolCode: 'ADAY #TR-3108',
     firstName: 'Can',
+    preferNotToSayTopics: ['q_siyasi_gorus'],
     lastNameInitial: 'T.',
     gender: 'erkek',
     age: 24,

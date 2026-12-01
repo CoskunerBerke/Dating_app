@@ -7,9 +7,13 @@ import {
 
 // =============================================================================
 // BUDEVİR (budevir.com) — %100 TÜRKİYE SUNUCUSU CANLI API İSTEMCİSİ
-// Tüm istekler same-origin (/api/*) üzerinden İstanbul'daki Nginx TLS 1.3 -> Node API'ye gider.
+// Tüm istekler same-origin (/api/*) ve X-BuDevir-Client CSRF korumasıyla gönderilir.
 // Hiçbir veri localStorage/sessionStorage veya yurt dışı sunuculara yazılmaz.
 // =============================================================================
+
+const CLIENT_SECURITY_HEADERS = {
+  'X-BuDevir-Client': 'web-v1',
+};
 
 export async function registerUserOnTurkiyeServer(
   profile: UserSelfProfile,
@@ -29,7 +33,10 @@ export async function registerUserOnTurkiyeServer(
   try {
     const resp = await fetch('/api/register', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...CLIENT_SECURITY_HEADERS,
+      },
       body: JSON.stringify({
         smsVerificationProof: profile.smsVerificationProof,
         kvkkAccepted,
@@ -97,7 +104,10 @@ export async function loginOnTurkiyeServer(
   try {
     const resp = await fetch('/api/login', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...CLIENT_SECURITY_HEADERS,
+      },
       body: JSON.stringify({
         phoneNumber,
         smsVerificationProof,
@@ -137,6 +147,25 @@ export async function loginOnTurkiyeServer(
   }
 }
 
+export async function logoutOnTurkiyeServer(
+  sessionToken: string | undefined
+): Promise<void> {
+  if (!sessionToken) return;
+  try {
+    await fetch('/api/logout', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${sessionToken}`,
+        ...CLIENT_SECURITY_HEADERS,
+      },
+      body: JSON.stringify({}),
+    });
+  } catch {
+    // Sessiz çıkış
+  }
+}
+
 export async function saveAnswersOnTurkiyeServer(
   sessionToken: string | undefined,
   answers: Record<string, UserAnswer>
@@ -148,6 +177,7 @@ export async function saveAnswersOnTurkiyeServer(
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${sessionToken}`,
+        ...CLIENT_SECURITY_HEADERS,
       },
       body: JSON.stringify({
         answers: Object.values(answers),
@@ -174,6 +204,7 @@ export async function fetchLiveMatchesFromTurkiyeServer(
       method: 'GET',
       headers: {
         Authorization: `Bearer ${sessionToken}`,
+        ...CLIENT_SECURITY_HEADERS,
       },
     });
 
@@ -213,6 +244,7 @@ export async function sendMatchActionToTurkiyeServer(
   ok: boolean;
   status?: 'requested' | 'mutual_unlocked' | 'passed' | 'blocked';
   unlockedContact?: { platform: ContactPlatformChoice; value: string };
+  preferNotToSayTopics?: string[];
   errorMessage?: string;
 }> {
   if (!sessionToken) {
@@ -224,6 +256,7 @@ export async function sendMatchActionToTurkiyeServer(
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${sessionToken}`,
+        ...CLIENT_SECURITY_HEADERS,
       },
       body: JSON.stringify({
         targetAliasCode,
@@ -249,6 +282,9 @@ export async function sendMatchActionToTurkiyeServer(
       ok: true,
       status: data.status,
       unlockedContact: data.unlockedContact,
+      preferNotToSayTopics: Array.isArray(data.preferNotToSayTopics)
+        ? data.preferNotToSayTopics
+        : undefined,
     };
   } catch {
     return { ok: false, errorMessage: 'Sunucuya bağlanılamadı.' };
@@ -264,6 +300,7 @@ export async function eraseAccountOnTurkiyeServer(
       method: 'DELETE',
       headers: {
         Authorization: `Bearer ${sessionToken}`,
+        ...CLIENT_SECURITY_HEADERS,
       },
     });
     return resp.ok;

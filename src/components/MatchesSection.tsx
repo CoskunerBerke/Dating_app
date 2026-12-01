@@ -19,6 +19,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { buildSafeContactUrl } from '../utils/security';
+import { formatPreferNotToSayLabel } from '../data/questionsData';
 
 interface MatchesSectionProps {
   profile: UserSelfProfile;
@@ -35,6 +36,7 @@ interface MatchesSectionProps {
     ok: boolean;
     status?: 'requested' | 'mutual_unlocked' | 'passed' | 'blocked';
     unlockedContact?: { platform: ContactPlatformChoice; value: string };
+    preferNotToSayTopics?: string[];
     errorMessage?: string;
   }>;
   onGoToQuestionnaire: () => void;
@@ -56,6 +58,9 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
   >({});
   const [unlockedLiveContacts, setUnlockedLiveContacts] = useState<
     Record<string, { platform: ContactPlatformChoice; value: string }>
+  >({});
+  const [unlockedPreferNotToSayById, setUnlockedPreferNotToSayById] = useState<
+    Record<string, string[]>
   >({});
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
   const [actionErrorById, setActionErrorById] = useState<Record<string, string>>({});
@@ -124,6 +129,12 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
           setUnlockedLiveContacts((prev) => ({
             ...prev,
             [candidate.id]: resp.unlockedContact!,
+          }));
+        }
+        if (Array.isArray(resp.preferNotToSayTopics)) {
+          setUnlockedPreferNotToSayById((prev) => ({
+            ...prev,
+            [candidate.id]: resp.preferNotToSayTopics!,
           }));
         }
       } finally {
@@ -672,7 +683,12 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                     </div>
                   )}
 
-                  {reqState === 'mutual_unlocked' && (
+                  {reqState === 'mutual_unlocked' && (() => {
+                    const disclosedPrivateTopics =
+                      unlockedPreferNotToSayById[candidate.id] ??
+                      candidate.preferNotToSayTopics ??
+                      [];
+                    return (
                     <div className="p-4 rounded-md bg-[#1B4D3E] text-white space-y-3 animate-section-enter">
                       <div className="flex items-center justify-between text-[11px] font-medium text-[#D2E6DC]">
                         <span className="inline-flex items-center gap-1.5">
@@ -681,6 +697,31 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                         </span>
                         <span>İletişim açık</span>
                       </div>
+
+                      {/* Zorunlu Şeffaflık Bildirimi: Bahsetmek İstemediği Konular */}
+                      {disclosedPrivateTopics.length > 0 ? (
+                        <div className="p-3 rounded bg-[#FAF5EB] text-[#5C3D0E] border border-[#E6D6B5] text-xs space-y-1.5">
+                          <div className="font-semibold text-[#141413]">
+                            Şeffaflık Bildirimi: {candidate.firstName} şu{' '}
+                            {disclosedPrivateTopics.length === 1 ? 'konuda' : 'konularda'}{' '}
+                            “Bahsetmek İstemiyorum” seçeneğini işaretledi:
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {disclosedPrivateTopics.map((topicId) => (
+                              <span
+                                key={topicId}
+                                className="px-2 py-0.5 rounded bg-white border border-[#DEC9A2] text-[#4A310B] text-[11px] font-semibold"
+                              >
+                                {formatPreferNotToSayLabel(topicId)}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="px-3 py-2 rounded bg-black/15 text-[11px] text-[#D8EBE1]">
+                          Şeffaflık Bildirimi: {candidate.firstName} tüm soruları açıkça yanıtladı (“Bahsetmek İstemiyorum” seçimi yok).
+                        </div>
+                      )}
 
                       {/* İlk Mesaj Önerisi */}
                       <div className="p-2.5 rounded bg-black/20 text-[11px] text-[#EEF5F1] flex items-start justify-between gap-2">
@@ -748,7 +789,8 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                         )}
                       </div>
                     </div>
-                  )}
+                    );
+                  })()}
                 </div>
               </article>
             );

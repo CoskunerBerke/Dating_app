@@ -93,7 +93,10 @@ export async function issueSecureSmsOtpChallenge(phoneNumber: string): Promise<{
   try {
     const resp = await fetch('/api/verify-sms-otp', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-BuDevir-Client': 'web-v1',
+      },
       body: JSON.stringify({
         action: 'send',
         phoneNumber: normalizedPhone,
@@ -229,7 +232,10 @@ export async function verifySmsOtpCode(
     try {
       const resp = await fetch('/api/verify-sms-otp', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-BuDevir-Client': 'web-v1',
+        },
         body: JSON.stringify({
           action: 'verify',
           phoneNumber: normalizedCurrentPhone,

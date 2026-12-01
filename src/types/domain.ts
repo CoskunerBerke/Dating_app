@@ -134,6 +134,7 @@ export interface CandidateProfile {
   emailAddress: string;
   encryptedContactHandle: string;
   smsVerified?: boolean;
+  preferNotToSayTopics?: string[];
   tags: {
     inanc: string;
     mezhep: string;

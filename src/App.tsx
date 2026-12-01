@@ -21,6 +21,7 @@ import {
   LiveLoginResult,
   eraseAccountOnTurkiyeServer,
   fetchLiveMatchesFromTurkiyeServer,
+  logoutOnTurkiyeServer,
   saveAnswersOnTurkiyeServer,
   sendMatchActionToTurkiyeServer,
 } from './services/turkiyeApiClient';
@@ -146,8 +147,9 @@ export function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Sadece Oturumu Kapat (Hesap Türkiye sunucusunda şifreli olarak güvende kalır)
+  // Sadece Oturumu Kapat (Sunucuda token iptal edilir; hesap şifreli olarak güvende kalır)
   const handleLogoutOnly = () => {
+    void logoutOnTurkiyeServer(profile.serverSessionToken);
     clearLocalSessionState(false);
     setActiveSection('giris');
   };

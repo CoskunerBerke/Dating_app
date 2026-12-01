@@ -1,9 +1,8 @@
 # =============================================================================
-# MİZAN — %100 TÜRKİYE SUNUCUSU (İSTANBUL / ANKARA) DOCKER COMPOSE MİMARİSİ
+# BUDEVİR (budevir.com) — %100 TÜRKİYE SUNUCUSU DOCKER COMPOSE MİMARİSİ
 # Özellikler:
 #   - PostgreSQL 16 veritabanı İNTERNETE KAPALIDIR (port 5432 dışarı açılmaz)
-#   - İlk kurulumda database/turkiye_kvkk_schema.sql otomatik yüklenir
-#   - API servisi non-root ("node") kullanıcı ve read_only: true dosya sistemiyle çalışır
+#   - API servisi non-root ("node"), read_only: true, cap_drop: ALL, bellek/PID sınırlı
 # =============================================================================
 
 services:
@@ -11,6 +10,9 @@ services:
     image: postgres:16-alpine
     container_name: mizan_postgres_tr
     restart: always
+    mem_limit: 1g
+    security_opt:
+      - no-new-privileges:true
     environment:
       POSTGRES_DB: mizan_tr_vault
       POSTGRES_USER: mizan_app
@@ -34,6 +36,10 @@ services:
     container_name: mizan_api_tr
     restart: always
     read_only: true
+    mem_limit: 512m
+    pids_limit: 100
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
     depends_on:
@@ -44,7 +50,7 @@ services:
       PORT: 4000
       BIND_HOST: 0.0.0.0
       SERVER_REGION: TR-ISTANBUL-DC1
-      ALLOWED_ORIGIN: ${ALLOWED_ORIGIN:?ALLOWED_ORIGIN ornek https://mizan.com.tr}
+      ALLOWED_ORIGIN: ${ALLOWED_ORIGIN:?ALLOWED_ORIGIN ornek https://budevir.com,https://www.budevir.com}
       DATABASE_URL: postgres://mizan_app:${POSTGRES_PASSWORD}@postgres-tr:5432/mizan_tr_vault
       DATABASE_SSL: "false"
       VAULT_MASTER_KEY_HEX: ${VAULT_MASTER_KEY_HEX:?64 karakter hex master key zorunludur}

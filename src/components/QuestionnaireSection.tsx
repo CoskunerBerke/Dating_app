@@ -1327,6 +1327,12 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                 )}
               </div>
 
+              {currentAnswer.selectedOptionId === 'prefer_not_to_say' && (
+                <p className="mt-3 text-xs text-[#6B665D] bg-[#FAF8F4] border border-[#E5E0D6] rounded-md px-3.5 py-2.5">
+                  Not: Karşılıklı eşleşme olduğunda, bu konuda “Bahsetmek İstemiyorum” seçeneğini işaretlediğin karşı tarafa şeffaf biçimde bildirilir.
+                </p>
+              )}
+
               {currentAnswer.selectedOptionId === 'other_custom' && (
                 <div className="mt-3">
                   <input
@@ -1473,6 +1479,12 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                       </button>
                     )}
                   </div>
+
+                  {!isRedMode && selectedSingle === 'prefer_not_to_say' && (
+                    <p className="mt-2.5 text-xs text-[#6B665D] bg-[#FAF8F4] border border-[#E5E0D6] rounded-md px-3 py-2">
+                      Not: Karşılıklı eşleşme olduğunda bu alt konuda bahsetmek istemediğin karşı tarafa şeffaf biçimde bildirilir.
+                    </p>
+                  )}
 
                   {!isRedMode && selectedSingle === 'other_custom' && (
                     <div className="mt-3">
