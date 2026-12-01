@@ -117,7 +117,7 @@ export function analyzeCompatibility(
     candidate.allTraitIds.some((id) => id.startsWith('cem_') && id !== 'cem_bagimsiz')
   ) {
     blockedReasons.push(
-      `Cemaat Kırmızı Çizginiz: Aday "${candidate.tags.cemaat}" yapısına yakın.`
+      `Topluluk Kırmızı Çizginiz: Aday "${candidate.tags.cemaat || 'seçtiğiniz bir topluluk'}" yapısına yakın.`
     );
   }
 

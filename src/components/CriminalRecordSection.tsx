@@ -8,15 +8,12 @@ import {
 import { sanitizeBarcode, sanitizeTcKimlik } from '../utils/security';
 import {
   Upload,
-  CheckCircle2,
+  Check,
   AlertTriangle,
   XCircle,
   Search,
   ArrowRight,
-  FileWarning,
-  ShieldCheck,
   ExternalLink,
-  HelpCircle,
   ChevronDown,
   ChevronUp,
   Info,
@@ -85,7 +82,6 @@ export const CriminalRecordSection: React.FC<CriminalRecordSectionProps> = ({
       setBarcodeFeedback({ ok: check.ok, message: check.message });
     } finally {
       setIsAnalyzing(false);
-      // T.C. Kimlik numarasını ön-kontrol sonrasında bellekten hemen temizle
       setTcInput('');
     }
   };
@@ -102,81 +98,76 @@ export const CriminalRecordSection: React.FC<CriminalRecordSectionProps> = ({
     analysis.status === 'invalid_document';
 
   return (
-    <section className="max-w-xl mx-auto px-4 sm:px-6 py-6 sm:py-10 animate-section-enter">
-      <div className="bg-white rounded-[28px] border border-zinc-200/90 p-6 sm:p-8 shadow-sm space-y-6">
-        <div className="border-b border-zinc-100 pb-4">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-[#0F6E45]">
-            ADIM 3 / 4 • GÜVEN DOĞRULAMASI (OPSİYONEL)
-          </span>
-          <h1 className="text-xl sm:text-2xl font-bold text-zinc-900 mt-0.5">
-            e-Devlet Adli Sicil Belgeni Yükle
+    <section className="max-w-2xl mx-auto px-4 sm:px-6 py-6 sm:py-10 animate-section-enter">
+      <div className="bg-white rounded-lg border border-[#E2DDD3] p-6 sm:p-8 space-y-6">
+        <div className="border-b border-[#EBE6DD] pb-5">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#1B4D3E]">
+            Adım 03 · İsteğe Bağlı Doğrulama
+          </p>
+          <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#141413] mt-1">
+            e-Devlet Adli Sicil Belgesi
           </h1>
-          <p className="text-xs sm:text-sm text-zinc-500 mt-1 leading-relaxed">
-            PDF belgeni yüklediğinde profilinde{' '}
-            <strong className="text-[#0F6E45]">"Adli Sicil Belgesi: Yüklendi"</strong> yazar ve ham PDF belgen doğrulamanın ardından tarayıcı RAM'inden kalıcı olarak silinir. Yüklemeden geçersen profilinde{' '}
-            <strong className="text-amber-800">"Adli Sicil Belgesi: Yüklenmedi"</strong> yazar.
+          <p className="text-xs sm:text-sm text-[#5C574F] mt-1.5 leading-relaxed">
+            PDF belgeni yüklersen profilinde{' '}
+            <strong className="text-[#1B4D3E]">Adli Sicil Belgesi: Yüklendi</strong>{' '}
+            yazar; belge cihazında okunup anında temizlenir ve sunucuya kaydedilmez.
+            Yüklemeden geçersen profilinde{' '}
+            <strong className="text-[#141413]">Adli Sicil Belgesi: Yüklenmedi</strong>{' '}
+            görünür.
           </p>
         </div>
 
-        {/* Mevcut Profil Durumu */}
+        {/* Mevcut Durum Satırı */}
         <div
-          className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 ${
+          className={`px-4 py-3.5 rounded-md border flex items-center justify-between gap-3 text-xs sm:text-sm ${
             analysis.uploaded
-              ? 'bg-[#E6F4EC] border-emerald-300 text-[#0F6E45]'
-              : 'bg-amber-50 border-amber-200 text-amber-900'
+              ? 'bg-[#F3F8F5] border-[#C5DCD0] text-[#1B4D3E]'
+              : 'bg-[#FAF8F4] border-[#E2DDD3] text-[#433F39]'
           }`}
         >
-          <div className="flex items-center gap-2.5 text-xs sm:text-sm font-bold">
-            {analysis.uploaded ? (
-              <ShieldCheck className="w-5 h-5 shrink-0" />
-            ) : (
-              <FileWarning className="w-5 h-5 shrink-0" />
-            )}
-            <span>
-              {analysis.uploaded
-                ? 'Adli Sicil Belgesi: Yüklendi'
-                : 'Adli Sicil Belgesi: Yüklenmedi'}
-            </span>
-          </div>
-          <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-white/80 shrink-0">
+          <span className="font-semibold">
+            {analysis.uploaded
+              ? 'Adli Sicil Belgesi: Yüklendi'
+              : 'Adli Sicil Belgesi: Yüklenmedi'}
+          </span>
+          <span className="font-mono text-[11px] uppercase tracking-wider opacity-80 shrink-0">
             {analysis.uploaded ? 'Doğrulandı' : 'İsteğe Bağlı'}
           </span>
         </div>
 
-        {/* 30 Saniyede e-Devlet PDF Alma Rehberi (Açılır Kutu) */}
-        <div className="rounded-2xl border border-zinc-200 bg-[#FAF8F5] overflow-hidden">
+        {/* 30 Saniyede e-Devlet PDF Rehberi */}
+        <div className="rounded-md border border-[#E2DDD3] bg-[#FAF8F4] overflow-hidden">
           <button
             type="button"
             onClick={() => setShowHowToGuide((prev) => !prev)}
-            className="w-full px-4 py-3 flex items-center justify-between text-xs font-bold text-zinc-800 hover:bg-zinc-100/60 transition-colors"
+            className="w-full px-4 py-3 flex items-center justify-between text-xs font-semibold text-[#141413] hover:bg-[#F3EFE7] transition-colors"
           >
-            <span className="flex items-center gap-2">
-              <HelpCircle className="w-4 h-4 text-[#0F6E45]" />
-              <span>e-Devlet’ten Adli Sicil PDF’ini 30 saniyede nasıl alırım?</span>
-            </span>
+            <span>e-Devlet’ten Adli Sicil PDF’ini 30 saniyede nasıl alırım?</span>
             {showHowToGuide ? (
-              <ChevronUp className="w-4 h-4 text-zinc-500" />
+              <ChevronUp className="w-4 h-4 text-[#6B665D] shrink-0" />
             ) : (
-              <ChevronDown className="w-4 h-4 text-zinc-500" />
+              <ChevronDown className="w-4 h-4 text-[#6B665D] shrink-0" />
             )}
           </button>
 
           {showHowToGuide && (
-            <div className="px-4 pb-4 pt-1 text-xs text-zinc-600 space-y-2 border-t border-zinc-200/70">
+            <div className="px-4 pb-4 pt-3 text-xs text-[#4F4A43] space-y-2.5 border-t border-[#E2DDD3]">
               <ol className="list-decimal list-inside space-y-1.5 leading-relaxed">
                 <li>
-                  e-Devlet Kapısı’nda <strong>"Adli Sicil Kaydı Sorgulama"</strong> hizmetini aç.
+                  e-Devlet Kapısı’nda <strong>Adli Sicil Kaydı Sorgulama</strong>{' '}
+                  hizmetini aç.
                 </li>
                 <li>
-                  Verilecek kurum türü olarak <strong>"Özel"</strong> seçip belgeyi oluştur ve <strong>"Dosyayı İndir (PDF)"</strong> butonuna bas.
+                  Kurum türü olarak <strong>Özel</strong> seçip belgeyi oluştur ve{' '}
+                  <strong>Dosyayı İndir (PDF)</strong> seçeneğine dokun.
                 </li>
-                <li>İndirdiğin PDF dosyasını aşağıdaki alana sürükle veya seç.</li>
+                <li>İndirdiğin PDF dosyasını aşağıdaki alana seç veya bırak.</li>
               </ol>
               <a
                 href="https://www.turkiye.gov.tr/adli-sicil-kaydi"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 mt-1 text-[#0F6E45] font-bold hover:underline"
+                className="inline-flex items-center gap-1.5 text-[#1B4D3E] font-semibold hover:underline"
               >
                 <span>e-Devlet Adli Sicil Sayfasına Git</span>
                 <ExternalLink className="w-3.5 h-3.5" />
@@ -185,7 +176,7 @@ export const CriminalRecordSection: React.FC<CriminalRecordSectionProps> = ({
           )}
         </div>
 
-        {/* 1. Sürükle-Bırak / Tıkla PDF Yükleme Kutusu */}
+        {/* PDF Seç / Sürükle-Bırak Alanı */}
         <div
           onClick={() => fileInputRef.current?.click()}
           onDragOver={(e) => {
@@ -194,10 +185,10 @@ export const CriminalRecordSection: React.FC<CriminalRecordSectionProps> = ({
           }}
           onDragLeave={() => setIsDragging(false)}
           onDrop={handleDrop}
-          className={`rounded-2xl border-2 border-dashed p-7 text-center cursor-pointer transition-all ${
+          className={`rounded-md border border-dashed p-8 text-center cursor-pointer transition-colors ${
             isDragging
-              ? 'border-[#0F6E45] bg-[#E6F4EC]/60 scale-[1.01]'
-              : 'border-zinc-300 hover:border-[#0F6E45] bg-[#FAF8F5]'
+              ? 'border-[#1B4D3E] bg-[#F3F8F5]'
+              : 'border-[#C6BFB2] hover:border-[#141413] bg-[#FAF8F4]'
           }`}
         >
           <input
@@ -207,65 +198,61 @@ export const CriminalRecordSection: React.FC<CriminalRecordSectionProps> = ({
             onChange={handleFileChange}
             className="hidden"
           />
-          <Upload className="w-8 h-8 text-[#0F6E45] mx-auto mb-2.5" />
-          <p className="text-sm font-bold text-zinc-900">
+          <Upload className="w-6 h-6 text-[#1B4D3E] mx-auto mb-3" />
+          <p className="text-sm font-semibold text-[#141413]">
             {isAnalyzing
-              ? 'PDF Belgesi Güvenle Analiz Ediliyor...'
-              : 'e-Devlet Adli Sicil PDF Dosyasını Seç veya Buraya Bırak'}
+              ? 'PDF belgesi okunuyor...'
+              : 'e-Devlet Adli Sicil PDF dosyasını seç veya buraya bırak'}
           </p>
-          <p className="text-xs text-zinc-500 mt-1">
-            Yalnızca gerçek PDF (%PDF- imzalı, en fazla 5 MB) kabul edilir • Belge okunur okunmaz RAM’den silinir
+          <p className="text-xs text-[#6B665D] mt-1">
+            Yalnızca gerçek PDF (en fazla 5 MB) · Okuma sonrası bellekten silinir
           </p>
         </div>
 
-        {/* Analiz Sonucu (Yalnızca yükleme denemesi yapıldıktan sonra gösterilir) */}
+        {/* Doğrulama Sonucu */}
         {showResultBox && (
-          <div className="animate-section-enter">
-            <div
-              className={`p-4 rounded-2xl border ${
-                analysis.status === 'clean'
-                  ? 'bg-[#E6F4EC] border-emerald-300 text-[#0F6E45]'
-                  : analysis.status === 'has_record'
-                  ? 'bg-red-50 border-red-300 text-[#B90E0A]'
-                  : 'bg-amber-50 border-amber-300 text-amber-900'
-              }`}
-            >
-              <div className="flex items-start gap-3">
-                {analysis.status === 'clean' && (
-                  <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5" />
-                )}
-                {analysis.status === 'has_record' && (
-                  <XCircle className="w-5 h-5 shrink-0 mt-0.5" />
-                )}
-                {analysis.status === 'invalid_document' && (
-                  <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
-                )}
-                <div className="space-y-1">
-                  <h3 className="font-bold text-sm">{analysis.summaryTitle}</h3>
-                  <p className="text-xs opacity-90 leading-relaxed">
-                    {analysis.summaryDetail}
+          <div
+            className={`p-4 rounded-md border text-xs animate-section-enter ${
+              analysis.status === 'clean'
+                ? 'bg-[#F3F8F5] border-[#C5DCD0] text-[#1B4D3E]'
+                : analysis.status === 'has_record'
+                ? 'bg-[#FDF2F2] border-[#F2CACA] text-[#991B1B]'
+                : 'bg-[#FAF5EB] border-[#E6D6B5] text-[#784F14]'
+            }`}
+          >
+            <div className="flex items-start gap-3">
+              {analysis.status === 'clean' && (
+                <Check className="w-4 h-4 shrink-0 mt-0.5" />
+              )}
+              {analysis.status === 'has_record' && (
+                <XCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              )}
+              {analysis.status === 'invalid_document' && (
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              )}
+              <div className="space-y-1">
+                <h3 className="font-semibold text-sm">{analysis.summaryTitle}</h3>
+                <p className="leading-relaxed opacity-90">{analysis.summaryDetail}</p>
+                {analysis.maskedBarcode && (
+                  <p className="font-mono text-[11px] pt-1 opacity-80">
+                    Barkod: {analysis.maskedBarcode} · Ham PDF kaydedilmedi
                   </p>
-                  {analysis.maskedBarcode && (
-                    <p className="text-[11px] font-mono pt-1 opacity-80">
-                      Barkod: {analysis.maskedBarcode} • Ham PDF İmha Edildi
-                    </p>
-                  )}
-                </div>
+                )}
               </div>
             </div>
           </div>
         )}
 
-        {/* Opsiyonel Barkod Ön-Kontrol Paneli (Açılır) */}
-        <div className="rounded-2xl border border-zinc-200 overflow-hidden">
+        {/* İsteğe Bağlı Barkod Ön-Kontrolü */}
+        <div className="rounded-md border border-[#E2DDD3] overflow-hidden">
           <button
             type="button"
             onClick={() => setShowBarcodeCheck((prev) => !prev)}
-            className="w-full px-4 py-3 flex items-center justify-between text-xs font-semibold text-zinc-600 hover:bg-zinc-50 transition-colors"
+            className="w-full px-4 py-3 flex items-center justify-between text-xs font-semibold text-[#5C574F] hover:text-[#141413] hover:bg-[#FAF8F4] transition-colors"
           >
-            <span className="flex items-center gap-2">
+            <span className="inline-flex items-center gap-2">
               <Search className="w-3.5 h-3.5" />
-              <span>Barkod Format & e-Devlet Kapısı Ön-Kontrolü</span>
+              <span>Barkod Format Ön-Kontrolü</span>
             </span>
             {showBarcodeCheck ? (
               <ChevronUp className="w-4 h-4" />
@@ -277,25 +264,24 @@ export const CriminalRecordSection: React.FC<CriminalRecordSectionProps> = ({
           {showBarcodeCheck && (
             <form
               onSubmit={handleBarcodePreCheck}
-              className="p-4 border-t border-zinc-200 space-y-3 bg-[#FAF8F5]"
+              className="p-4 border-t border-[#E2DDD3] space-y-3 bg-[#FAF8F4]"
             >
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                    Sağ Üst Barkod Kodu
+                  <label className="block text-xs font-semibold text-[#433F39] mb-1">
+                    Belge Barkod Kodu
                   </label>
                   <input
                     type="text"
                     value={barcodeInput}
                     onChange={(e) => setBarcodeInput(sanitizeBarcode(e.target.value))}
                     placeholder="Örn: ADB00000000000"
-                    className="w-full px-3 py-2.5 rounded-xl border border-zinc-300 bg-white font-mono text-xs focus:outline-none focus:border-zinc-900"
+                    className="w-full px-3 py-2 rounded-md border border-[#D4CEC3] bg-white font-mono text-xs focus:outline-none focus:border-[#141413]"
                   />
                 </div>
-
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                    T.C. Kimlik Numaran (Saklanmaz)
+                  <label className="block text-xs font-semibold text-[#433F39] mb-1">
+                    T.C. Kimlik No (Saklanmaz)
                   </label>
                   <input
                     type="password"
@@ -305,17 +291,17 @@ export const CriminalRecordSection: React.FC<CriminalRecordSectionProps> = ({
                     value={tcInput}
                     onChange={(e) => setTcInput(sanitizeTcKimlik(e.target.value))}
                     placeholder="11 Haneli T.C. No"
-                    className="w-full px-3 py-2.5 rounded-xl border border-zinc-300 bg-white font-mono text-xs focus:outline-none focus:border-zinc-900"
+                    className="w-full px-3 py-2 rounded-md border border-[#D4CEC3] bg-white font-mono text-xs focus:outline-none focus:border-[#141413]"
                   />
                 </div>
               </div>
 
               {barcodeFeedback && (
                 <div
-                  className={`p-3 rounded-xl border text-xs flex items-start gap-2 ${
+                  className={`p-3 rounded-md border text-xs flex items-start gap-2 ${
                     barcodeFeedback.ok
-                      ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                      : 'bg-red-50 border-red-200 text-red-800'
+                      ? 'bg-[#F3F8F5] border-[#C5DCD0] text-[#1B4D3E]'
+                      : 'bg-[#FDF2F2] border-[#F2CACA] text-[#991B1B]'
                   }`}
                 >
                   <Info className="w-4 h-4 shrink-0 mt-0.5" />
@@ -326,7 +312,7 @@ export const CriminalRecordSection: React.FC<CriminalRecordSectionProps> = ({
               <button
                 type="submit"
                 disabled={isAnalyzing}
-                className="w-full py-2.5 px-4 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-bold transition-colors"
+                className="w-full py-2.5 px-4 rounded-md bg-[#141413] hover:bg-[#2A2A28] text-white text-xs font-semibold transition-colors"
               >
                 {isAnalyzing ? 'Kontrol Ediliyor...' : 'Barkod Formatını Kontrol Et'}
               </button>
@@ -334,26 +320,24 @@ export const CriminalRecordSection: React.FC<CriminalRecordSectionProps> = ({
           )}
         </div>
 
-        {/* Alt Aksiyon Butonları */}
-        <div className="pt-3 border-t border-zinc-100 space-y-2.5">
+        {/* Devam Butonları */}
+        <div className="pt-4 border-t border-[#EBE6DD]">
           {analysis.uploaded ? (
             <button
               type="button"
               onClick={onContinueToMatches}
-              className="w-full py-4 px-5 rounded-2xl bg-[#0F6E45] hover:bg-[#0b5736] text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors shadow-sm"
+              className="w-full py-3.5 px-5 rounded-md bg-[#1B4D3E] hover:bg-[#143B2F] text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
             >
-              <span>Belgem Doğrulandı → Eşleşmeleri Gör</span>
+              <span>Belgem Doğrulandı · Adayları Gör</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           ) : (
             <button
               type="button"
               onClick={handleSkipWithoutUploading}
-              className="w-full py-3.5 px-5 rounded-2xl border border-zinc-300 bg-zinc-50 hover:bg-zinc-100 text-zinc-800 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+              className="w-full py-3.5 px-5 rounded-md border border-[#141413] bg-transparent hover:bg-[#141413] hover:text-white text-[#141413] text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
             >
-              <span>
-                Şimdilik Yüklemeden Eşleşmelere Geç (Profilde "Yüklenmedi" Yazar)
-              </span>
+              <span>Şimdilik Yüklemeden Adaylara Geç</span>
               <ArrowRight className="w-4 h-4 shrink-0" />
             </button>
           )}

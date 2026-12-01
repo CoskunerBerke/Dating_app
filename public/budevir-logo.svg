@@ -1,9 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <rect width="64" height="64" rx="16" fill="#0F6E45"/>
-  <rect x="2.5" y="2.5" width="59" height="59" rx="13.5" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1.5"/>
-  <!-- İki uyumlu yörüngenin ("Bu Devir") kesişim amblemi -->
-  <circle cx="25.5" cy="32" r="13" stroke="#FFFFFF" stroke-width="3.2"/>
-  <circle cx="38.5" cy="32" r="13" stroke="#FFFFFF" stroke-width="3.2" stroke-opacity="0.92"/>
-  <!-- Kesişim merkezindeki altın denge noktası -->
-  <circle cx="32" cy="32" r="3.4" fill="#E2C275"/>
+  <rect width="64" height="64" rx="10" fill="#141413"/>
+  <rect x="2" y="2" width="60" height="60" rx="8" stroke="#F7F5F0" stroke-opacity="0.14" stroke-width="1"/>
+  <!-- Editorial lowercase serif 'b' path -->
+  <path
+    d="M19.5 14H25.2V28.4C26.9 26.2 29.6 24.9 32.8 24.9C39.2 24.9 43.8 29.8 43.8 37.3C43.8 45.1 38.8 50 32.1 50C28.8 50 26.2 48.6 24.6 46.2L24.1 49.4H19.5V14ZM31.3 45.8C35.5 45.8 38.1 42.6 38.1 37.4C38.1 32.3 35.5 29.1 31.3 29.1C27.2 29.1 25.1 32.3 25.1 37.4C25.1 42.6 27.2 45.8 31.3 45.8Z"
+    fill="#F7F5F0"
+  />
+  <!-- Forest emerald editorial period -->
+  <rect x="46.5" y="43.5" width="6.2" height="6.2" rx="1" fill="#2E7D5B"/>
 </svg>

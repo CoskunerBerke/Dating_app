@@ -23,10 +23,6 @@ import {
   Instagram,
   Mail,
   Lock,
-  ShieldCheck,
-  CheckCircle2,
-  MessageSquareCode,
-  Users,
   Clock,
 } from 'lucide-react';
 import {
@@ -54,6 +50,7 @@ import { registerUserOnTurkiyeServer } from '../services/turkiyeApiClient';
 interface QuestionnaireSectionProps {
   stepMode: 'kayit' | 'sorular';
   onChangeStepMode: (mode: 'kayit' | 'sorular') => void;
+  onGoToLogin: () => void;
   profile: UserSelfProfile;
   onUpdateProfile: (updated: UserSelfProfile) => void;
   answers: Record<string, UserAnswer>;
@@ -61,7 +58,7 @@ interface QuestionnaireSectionProps {
   compatibleCandidatesCount: number;
   totalPoolCount: number;
   kvkkApproved: boolean;
-  onToggleKvkkApproved: (approved: boolean) => void;
+  kvkkConsentId?: string;
   onRequestKvkkModal: () => void;
   onFinishQuestionnaire: () => void;
 }
@@ -108,6 +105,7 @@ export function isSingleQuestionValid(
 export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
   stepMode,
   onChangeStepMode,
+  onGoToLogin,
   profile,
   onUpdateProfile,
   answers,
@@ -115,24 +113,21 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
   compatibleCandidatesCount,
   totalPoolCount,
   kvkkApproved,
-  onToggleKvkkApproved,
+  kvkkConsentId,
   onRequestKvkkModal,
   onFinishQuestionnaire,
 }) => {
-  // Kayıt ekranı sadece 2 hızlı, sade adımdan oluşur: 1A (Kimlik & SMS) -> 1B (Profilin & KVKK)
   const [regSubStep, setRegSubStep] = useState<1 | 2>(1);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [slideDir, setSlideDir] = useState<'next' | 'prev'>('next');
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [alreadyRegisteredConflict, setAlreadyRegisteredConflict] = useState(false);
   const [isSealingVault, setIsSealingVault] = useState(false);
 
-  // SMS OTP Güvenlik Durumları
+  // SMS OTP Durumları
   const [smsChallenge, setSmsChallenge] = useState<SmsOtpChallenge | null>(null);
   const [otpInput, setOtpInput] = useState('');
   const [sandboxPreviewCode, setSandboxPreviewCode] = useState<string | null>(null);
-  const [smsGatewayMode, setSmsGatewayMode] = useState<
-    'live_tr_operator' | 'sandbox_preview' | 'local_dev' | null
-  >(null);
   const [smsError, setSmsError] = useState<string | null>(null);
   const [smsCooldownSec, setSmsCooldownSec] = useState(0);
   const [otpExpirySec, setOtpExpirySec] = useState(0);
@@ -141,7 +136,6 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
 
   const maxAdultBirthDate = getMaxAdultBirthDateIso();
 
-  // SMS Cooldown & 120sn Geçerlilik Geri Sayımı
   useEffect(() => {
     if (smsCooldownSec <= 0 && otpExpirySec <= 0) return;
     const timer = setInterval(() => {
@@ -189,21 +183,22 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
   });
 
   // =========================================================================
-  // SMS OTP GÖNDERİM & SUNUCU DOĞRULAMA
+  // SMS OTP GÖNDERİM & DOĞRULAMA
   // =========================================================================
   const handleSendSmsOtp = async () => {
     setSmsError(null);
     setValidationError(null);
+    setAlreadyRegisteredConflict(false);
 
     if (!isValidTurkishMobile(profile.phoneNumber)) {
       setSmsError(
-        'SMS kodu göndermek için önce geçerli bir Türkiye cep telefonu numarası (05XX XXX XX XX) girin.'
+        'Geçerli bir Türkiye cep telefonu numarası gir (05XX XXX XX XX).'
       );
       return;
     }
 
     if (smsCooldownSec > 0) {
-      setSmsError(`Yeni SMS kodu istemek için lütfen ${smsCooldownSec} saniye bekleyin.`);
+      setSmsError(`Yeni kod istemek için ${smsCooldownSec} saniye bekleyin.`);
       return;
     }
 
@@ -216,7 +211,6 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
       }
       setSmsChallenge(resp.challenge);
       setSandboxPreviewCode(resp.sandboxPreviewCode || null);
-      setSmsGatewayMode(resp.gatewayMode || null);
       setOtpInput('');
       setSmsCooldownSec(45);
       setOtpExpirySec(120);
@@ -228,7 +222,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
   const handleVerifySmsOtp = async () => {
     setSmsError(null);
     if (!smsChallenge) {
-      setSmsError('Lütfen önce SMS doğrulama kodu gönderin.');
+      setSmsError('Önce SMS doğrulama kodu göndermelisin.');
       return;
     }
 
@@ -252,7 +246,8 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
       onUpdateProfile({
         ...profile,
         smsVerified: true,
-        smsVerificationId: result.verificationId || result.updatedChallenge.challengeId,
+        smsVerificationId:
+          result.verificationId || result.updatedChallenge.challengeId,
         smsVerificationProof: result.verificationProof,
       });
     } finally {
@@ -261,42 +256,42 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
   };
 
   // =========================================================================
-  // ADIM 1 DOĞRULAMALARI (1A -> 1B)
+  // DOĞRULAMALAR (1A -> 1B)
   // =========================================================================
   const validateSubStep1 = (): string | null => {
     if (profile.firstName.trim().length < 2) {
       return 'Lütfen adını gir (en az 2 harf).';
     }
     if (profile.lastName.trim().length < 2) {
-      return 'Lütfen soyadını gir (en az 2 harf). Soyadın şifreli kasada gizli tutulur.';
+      return 'Lütfen soyadını gir (en az 2 harf). Soyadın adaylara gösterilmez.';
     }
     if (!isValidAdultBirthDate(profile.birthDate)) {
-      return 'Lütfen geçerli bir doğum tarihi seç (Uygulamaya kayıt için 18 yaş sınırı zorunludur).';
+      return 'Lütfen geçerli bir doğum tarihi seç (18 yaş sınırı zorunludur).';
     }
     if (!isValidEmail(profile.email)) {
-      return 'Lütfen geçerli bir e-posta (mail) adresi gir.';
+      return 'Lütfen geçerli bir e-posta adresi gir.';
     }
     if (!isValidTurkishMobile(profile.phoneNumber)) {
       return 'Lütfen geçerli bir Türkiye cep telefonu numarası gir (05XX XXX XX XX).';
     }
     if (!profile.smsVerified) {
-      return 'Devam etmek için telefon numaranı 6 haneli SMS kodu ile doğrulamalısın.';
+      return 'Devam etmek için telefon numaranı 6 haneli SMS koduyla doğrulamalısın.';
     }
     return null;
   };
 
   const validateSubStep2 = (): string | null => {
     if (!profile.city.trim()) {
-      return 'Lütfen şu an yaşadığın şehri seç.';
+      return 'Lütfen yaşadığın şehri seç.';
     }
     if (!profile.hometown.trim()) {
-      return 'Lütfen nereli olduğunu (memleketini) seç.';
+      return 'Lütfen memleketini seç.';
     }
     if (
       profile.preferredContactPlatform === 'instagram' &&
       !isValidInstagramHandle(profile.instagramHandle)
     ) {
-      return 'İletişim kanalı olarak Instagram seçtiğin için lütfen geçerli bir Instagram kullanıcı adı gir.';
+      return 'İletişim kanalı Instagram seçili olduğu için geçerli bir kullanıcı adı gir.';
     }
     if (
       profile.instagramHandle.trim().length > 0 &&
@@ -305,13 +300,13 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
       return 'Instagram kullanıcı adı geçersiz karakter içeriyor.';
     }
     if (profile.characterTraits.length < 2) {
-      return 'Seni daha iyi tanıyabilmemiz için lütfen en az 2 kişisel özellik seç.';
+      return 'Lütfen seni tanımlayan en az 2 özellik seç.';
     }
     if (profile.interests.length < 2) {
-      return 'Ortak noktaları bulabilmemiz için lütfen en az 2 ilgi alanı seç.';
+      return 'Lütfen en az 2 ilgi alanı seç.';
     }
     if (!kvkkApproved) {
-      return 'Devam etmek için 6698 Sayılı KVKK Açık Rıza ve Türkiye Sunucu onay kutusunu işaretlemelisin.';
+      return 'Devam etmek için KVKK açık rıza onayı gereklidir.';
     }
     return null;
   };
@@ -341,6 +336,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
     }
 
     setValidationError(null);
+    setAlreadyRegisteredConflict(false);
     setIsSealingVault(true);
     try {
       const calculatedAge = calculateAgeFromBirthDate(profile.birthDate);
@@ -365,10 +361,12 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
         encryptedEnvelope: envelope,
       };
 
-      // Canlı Türkiye sunucusuna (/api/register) şifreli kayıt senkronizasyonu
       const serverResp = await registerUserOnTurkiyeServer(nextProfile, kvkkApproved);
       if (serverResp.errorMessage) {
         setValidationError(serverResp.errorMessage);
+        if (serverResp.alreadyRegistered) {
+          setAlreadyRegisteredConflict(true);
+        }
         return;
       }
 
@@ -386,16 +384,13 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
       setValidationError(
         err instanceof Error
           ? err.message
-          : 'Güvenli şifreleme sırasında bir hata oluştu. Lütfen HTTPS bağlantısı kullandığınızdan emin olun.'
+          : 'Hesap oluşturulurken bir hata oluştu. Lütfen tekrar deneyin.'
       );
     } finally {
       setIsSealingVault(false);
     }
   };
 
-  // =========================================================================
-  // YARDIMCI SEÇİM HANDLER'LARI
-  // =========================================================================
   const handleToggleCharacterTrait = (trait: string) => {
     setValidationError(null);
     const exists = profile.characterTraits.includes(trait);
@@ -456,7 +451,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
 
   const handleGoNextQuestion = () => {
     if (!isSingleQuestionValid(currentQuestion, currentAnswer)) {
-      setValidationError('Devam etmek için lütfen bu sorudaki zorunlu seçimi tamamla.');
+      setValidationError('Devam etmek için bu sorudaki zorunlu seçimi tamamla.');
       return;
     }
     setValidationError(null);
@@ -486,92 +481,97 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
   const agePreview = calculateAgeFromBirthDate(profile.birthDate);
 
   return (
-    <section className="max-w-2xl mx-auto px-4 sm:px-6 py-5 sm:py-8 animate-section-enter">
+    <section className="max-w-2xl mx-auto px-4 sm:px-6 py-6 sm:py-10 animate-section-enter">
       {/* =================================================================== */}
-      {/* ADIM 1: 2 HIZLI PARÇALI KOLAY KAYIT AKIŞI (1A -> 1B)                */}
+      {/* ADIM 01: KAYIT AKIŞI (1A -> 1B)                                     */}
       {/* =================================================================== */}
       {stepMode === 'kayit' && (
-        <div className="space-y-4">
-          {/* Kayıt İçi Mini İlerleme Çubuğu */}
-          <div className="bg-white rounded-2xl border border-zinc-200/90 p-3.5 sm:p-4 shadow-sm">
-            <div className="flex items-center justify-between text-xs font-bold text-zinc-700 mb-2.5">
-              <span className="text-[#0F6E45]">
-                ADIM 1 • HIZLI & GÜVENLİ KAYIT ({regSubStep} / 2)
-              </span>
-              <span className="text-zinc-500 font-medium">
-                {regSubStep === 1 ? 'Kimlik & SMS Doğrulama' : 'Profilin, Tercihin & KVKK'}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              {[
-                { num: 1 as const, label: '1A. Kimlik & SMS', unlocked: true, done: isSubStep1Done },
-                {
-                  num: 2 as const,
-                  label: '1B. Profilin & KVKK',
-                  unlocked: isSubStep1Done,
-                  done: profile.registrationCompleted,
-                },
-              ].map((s) => {
-                const isActive = regSubStep === s.num;
-                return (
-                  <button
-                    key={s.num}
-                    type="button"
-                    disabled={!s.unlocked}
-                    onClick={() => {
-                      if (!s.unlocked) return;
-                      setValidationError(null);
-                      setRegSubStep(s.num);
-                    }}
-                    className={`py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
-                      isActive
-                        ? 'bg-zinc-900 text-white shadow-sm'
-                        : s.done
-                        ? 'bg-[#E6F4EC] text-[#0F6E45] border border-emerald-200'
-                        : !s.unlocked
-                        ? 'bg-zinc-100 text-zinc-400 cursor-not-allowed opacity-60'
-                        : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'
-                    }`}
-                  >
-                    {!s.unlocked ? (
-                      <Lock className="w-3 h-3 shrink-0" />
-                    ) : s.done && !isActive ? (
-                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                    ) : null}
-                    <span className="truncate">{s.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+        <div className="space-y-5">
+          {/* Editoryal Alt-Adım Şeridi */}
+          <div className="grid grid-cols-2 border border-[#E2DDD3] rounded-md bg-white overflow-hidden">
+            {[
+              {
+                num: 1 as const,
+                code: '1A',
+                label: 'Kimlik & SMS',
+                unlocked: true,
+                done: isSubStep1Done,
+              },
+              {
+                num: 2 as const,
+                code: '1B',
+                label: 'Profil & İletişim',
+                unlocked: isSubStep1Done,
+                done: profile.registrationCompleted,
+              },
+            ].map((s, idx) => {
+              const isActive = regSubStep === s.num;
+              return (
+                <button
+                  key={s.num}
+                  type="button"
+                  disabled={!s.unlocked}
+                  onClick={() => {
+                    if (!s.unlocked) return;
+                    setValidationError(null);
+                    setRegSubStep(s.num);
+                  }}
+                  className={`py-3 px-4 text-xs font-semibold flex items-center justify-center gap-2 transition-colors ${
+                    idx === 1 ? 'border-l border-[#E2DDD3]' : ''
+                  } ${
+                    isActive
+                      ? 'bg-[#141413] text-white'
+                      : s.done
+                      ? 'bg-[#F3F8F5] text-[#1B4D3E]'
+                      : !s.unlocked
+                      ? 'bg-[#FAF8F4] text-[#AEA89D] cursor-not-allowed'
+                      : 'bg-white text-[#4F4A43] hover:bg-[#FAF8F4]'
+                  }`}
+                >
+                  <span className="font-mono text-[11px] opacity-75">{s.code}</span>
+                  <span>{s.label}</span>
+                  {!s.unlocked ? (
+                    <Lock className="w-3 h-3 shrink-0" />
+                  ) : s.done && !isActive ? (
+                    <Check className="w-3.5 h-3.5 shrink-0" />
+                  ) : null}
+                </button>
+              );
+            })}
           </div>
 
           {/* KART 1A: KİMLİK & SMS DOĞRULAMA */}
           {regSubStep === 1 && (
-            <div className="bg-white rounded-[28px] border border-zinc-200/90 p-5 sm:p-8 shadow-sm space-y-6 animate-section-enter">
-              <div className="flex items-start justify-between gap-3 border-b border-zinc-100 pb-4">
+            <div className="bg-white rounded-lg border border-[#E2DDD3] p-6 sm:p-8 space-y-6 animate-section-enter">
+              <div className="border-b border-[#EBE6DD] pb-5 flex flex-wrap items-end justify-between gap-3">
                 <div>
-                  <h1 className="text-xl sm:text-2xl font-bold text-zinc-900">
-                    BuDevir’e Hoş Geldin
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#1B4D3E]">
+                    Adım 01 · Yeni Üyelik
+                  </p>
+                  <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#141413] mt-1">
+                    Temel bilgilerin ve telefon doğrulaması
                   </h1>
-                  <p className="text-xs sm:text-sm text-zinc-500 mt-1">
-                    Başlamak için temel bilgilerini gir ve cep telefonunu 6 haneli SMS koduyla doğrula.
+                  <p className="text-xs sm:text-sm text-[#5C574F] mt-1.5">
+                    Soyadın, e-posta adresin ve numaran diğer üyelere görünmez.
                   </p>
                 </div>
-                <div className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[#0F6E45] text-[11px] font-bold shrink-0">
-                  <Lock className="w-3.5 h-3.5" />
-                  <span>AES-256-GCM</span>
-                </div>
+                {!profile.registrationCompleted && (
+                  <button
+                    type="button"
+                    onClick={onGoToLogin}
+                    className="text-xs font-semibold text-[#1B4D3E] hover:underline whitespace-nowrap"
+                  >
+                    Zaten üyeyim →
+                  </button>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="flex items-center justify-between text-xs font-bold text-zinc-800 mb-1.5">
-                    <span>
-                      İsim <span className="text-red-600">*</span>
-                    </span>
+                  <label className="flex items-center justify-between text-xs font-semibold text-[#141413] mb-1.5">
+                    <span>İsim</span>
                     {profile.firstName.trim().length >= 2 && (
-                      <CheckCircle2 className="w-3.5 h-3.5 text-[#0F6E45]" />
+                      <Check className="w-3.5 h-3.5 text-[#1B4D3E]" />
                     )}
                   </label>
                   <input
@@ -588,18 +588,18 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                       });
                     }}
                     placeholder="Örn: Can"
-                    className="w-full px-3.5 py-3 text-sm rounded-xl border border-zinc-300 bg-[#FAF8F5] font-medium focus:outline-none focus:border-zinc-900 focus:bg-white transition-colors"
+                    className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4CEC3] bg-[#FAF8F4] text-[#141413] focus:outline-none focus:border-[#141413] focus:bg-white transition-colors"
                   />
                 </div>
 
                 <div>
-                  <label className="flex items-center justify-between text-xs font-bold text-zinc-800 mb-1.5">
+                  <label className="flex items-center justify-between text-xs font-semibold text-[#141413] mb-1.5">
                     <span>
-                      Soy İsim <span className="text-red-600">*</span>{' '}
-                      <span className="text-[10px] font-normal text-zinc-500">(Gizli tutulur)</span>
+                      Soy İsim{' '}
+                      <span className="font-normal text-[#7A746B]">(Gizli)</span>
                     </span>
                     {profile.lastName.trim().length >= 2 && (
-                      <CheckCircle2 className="w-3.5 h-3.5 text-[#0F6E45]" />
+                      <Check className="w-3.5 h-3.5 text-[#1B4D3E]" />
                     )}
                   </label>
                   <input
@@ -616,18 +616,16 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                       });
                     }}
                     placeholder="Örn: Yılmaz"
-                    className="w-full px-3.5 py-3 text-sm rounded-xl border border-zinc-300 bg-[#FAF8F5] font-medium focus:outline-none focus:border-zinc-900 focus:bg-white transition-colors"
+                    className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4CEC3] bg-[#FAF8F4] text-[#141413] focus:outline-none focus:border-[#141413] focus:bg-white transition-colors"
                   />
                 </div>
 
                 <div>
-                  <label className="flex items-center justify-between text-xs font-bold text-zinc-800 mb-1.5">
-                    <span>
-                      Doğum Tarihi <span className="text-red-600">*</span>
-                    </span>
+                  <label className="flex items-center justify-between text-xs font-semibold text-[#141413] mb-1.5">
+                    <span>Doğum Tarihi</span>
                     {agePreview >= 18 && (
-                      <span className="text-[11px] font-bold text-[#0F6E45]">
-                        {agePreview} Yaş (18+ Uygun)
+                      <span className="text-[11px] font-semibold text-[#1B4D3E]">
+                        {agePreview} yaş
                       </span>
                     )}
                   </label>
@@ -646,17 +644,15 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         registrationCompleted: false,
                       });
                     }}
-                    className="w-full px-3.5 py-3 text-sm rounded-xl border border-zinc-300 bg-[#FAF8F5] font-medium focus:outline-none focus:border-zinc-900 focus:bg-white transition-colors"
+                    className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4CEC3] bg-[#FAF8F4] text-[#141413] focus:outline-none focus:border-[#141413] focus:bg-white transition-colors"
                   />
                 </div>
 
                 <div>
-                  <label className="flex items-center justify-between text-xs font-bold text-zinc-800 mb-1.5">
-                    <span>
-                      E-posta (Mail) Adresi <span className="text-red-600">*</span>
-                    </span>
+                  <label className="flex items-center justify-between text-xs font-semibold text-[#141413] mb-1.5">
+                    <span>E-posta Adresi</span>
                     {isValidEmail(profile.email) && (
-                      <CheckCircle2 className="w-3.5 h-3.5 text-[#0F6E45]" />
+                      <Check className="w-3.5 h-3.5 text-[#1B4D3E]" />
                     )}
                   </label>
                   <input
@@ -673,24 +669,21 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                       });
                     }}
                     placeholder="ornek@eposta.com"
-                    className="w-full px-3.5 py-3 text-sm rounded-xl border border-zinc-300 bg-[#FAF8F5] font-medium focus:outline-none focus:border-zinc-900 focus:bg-white transition-colors"
+                    className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4CEC3] bg-[#FAF8F4] text-[#141413] focus:outline-none focus:border-[#141413] focus:bg-white transition-colors"
                   />
                 </div>
               </div>
 
-              {/* Telefon Numarası + Sunucu İmzalı SMS OTP Doğrulama */}
-              <div className="p-4 sm:p-5 rounded-2xl bg-[#FAF8F5] border border-zinc-200/90 space-y-3.5">
+              {/* Cep Telefonu & 6 Haneli SMS Doğrulama */}
+              <div className="p-4 sm:p-5 rounded-md bg-[#FAF8F4] border border-[#E2DDD3] space-y-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="flex items-center gap-2 text-xs sm:text-sm font-bold text-zinc-900">
-                    <MessageSquareCode className="w-4 h-4 text-[#0F6E45] shrink-0" />
-                    <span>
-                      Cep Telefonu & SMS Doğrulaması <span className="text-red-600">*</span>
-                    </span>
+                  <label className="text-xs font-semibold text-[#141413]">
+                    Cep Telefonu ve SMS Doğrulaması
                   </label>
                   {profile.smsVerified && (
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#E6F4EC] text-[#0F6E45] text-xs font-bold">
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>Doğrulandı ({profile.smsVerificationId})</span>
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#1B4D3E]">
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Doğrulandı</span>
                     </span>
                   )}
                 </div>
@@ -705,6 +698,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     onChange={(e) => {
                       setValidationError(null);
                       setSmsError(null);
+                      setAlreadyRegisteredConflict(false);
                       const formatted = formatTurkishMobileInput(e.target.value);
                       onUpdateProfile({
                         ...profile,
@@ -712,11 +706,12 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         whatsappNumber: formatted,
                         smsVerified: false,
                         smsVerificationId: undefined,
+                        smsVerificationProof: undefined,
                         registrationCompleted: false,
                       });
                     }}
                     placeholder="0532 123 45 67"
-                    className="flex-1 px-3.5 py-3 text-sm rounded-xl border border-zinc-300 bg-white font-mono font-semibold focus:outline-none focus:border-zinc-900"
+                    className="flex-1 px-3.5 py-2.5 text-sm rounded-md border border-[#D4CEC3] bg-white font-mono font-medium text-[#141413] focus:outline-none focus:border-[#141413]"
                   />
 
                   {!profile.smsVerified && (
@@ -728,14 +723,14 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         !isValidTurkishMobile(profile.phoneNumber)
                       }
                       onClick={handleSendSmsOtp}
-                      className="px-4 py-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 disabled:opacity-45 text-white text-xs font-bold transition-colors whitespace-nowrap"
+                      className="px-4 py-2.5 rounded-md bg-[#141413] hover:bg-[#2A2A28] disabled:opacity-40 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
                     >
                       {isDispatchingSms
                         ? 'Gönderiliyor...'
                         : smsCooldownSec > 0
-                        ? `Yeni Kod (${smsCooldownSec} sn)`
+                        ? `Yeni Kod (${smsCooldownSec}s)`
                         : smsChallenge
-                        ? 'Yeni SMS Kodu Gönder'
+                        ? 'Yeni Kod Gönder'
                         : 'SMS Kodu Gönder'}
                     </button>
                   )}
@@ -744,24 +739,19 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                 {!profile.smsVerified && (
                   <>
                     {sandboxPreviewCode && (
-                      <div className="p-3.5 rounded-xl bg-emerald-950 text-emerald-100 border border-emerald-800 flex flex-wrap items-center justify-between gap-3 text-xs animate-section-enter">
+                      <div className="p-3 rounded-md bg-[#141413] text-[#F7F5F0] flex flex-wrap items-center justify-between gap-3 text-xs animate-section-enter">
                         <div>
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400 block">
-                            {smsGatewayMode === 'local_dev'
-                              ? 'YEREL TEST SMS BİLDİRİMİ'
-                              : 'SANDBOX SMS BİLDİRİMİ (BUDEVİR)'}
+                          <span className="text-[10px] uppercase tracking-[0.12em] text-[#A8A296] block">
+                            Test Doğrulama Kodu
                           </span>
-                          <span>
-                            Tek kullanımlık doğrulama kodun:{' '}
-                            <strong className="font-mono text-sm text-white tracking-widest bg-white/10 px-2 py-0.5 rounded">
-                              {sandboxPreviewCode}
-                            </strong>
+                          <span className="font-mono text-sm font-semibold tracking-widest">
+                            {sandboxPreviewCode}
                           </span>
                         </div>
                         <button
                           type="button"
                           onClick={() => setOtpInput(sandboxPreviewCode)}
-                          className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-bold shrink-0"
+                          className="px-3 py-1.5 rounded border border-white/25 hover:bg-white/10 text-white text-xs font-medium shrink-0"
                         >
                           Kodu Doldur
                         </button>
@@ -769,18 +759,19 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     )}
 
                     {smsChallenge && !smsChallenge.lockedOut && (
-                      <div className="space-y-2 animate-section-enter">
-                        <div className="flex items-center justify-between text-[11px] text-zinc-500">
-                          <span className="flex items-center gap-1">
+                      <div className="space-y-2.5 pt-1 animate-section-enter">
+                        <div className="flex items-center justify-between text-[11px] text-[#6B665D]">
+                          <span className="inline-flex items-center gap-1">
                             <Clock className="w-3.5 h-3.5" />
-                            Kalan süre: <strong>{otpExpirySec} sn</strong>
+                            <span>Kalan süre: {otpExpirySec} sn</span>
                           </span>
                           <span>
                             Kalan hak:{' '}
-                            <strong>
-                              {Math.max(0, smsChallenge.maxAttempts - smsChallenge.attempts)} /{' '}
-                              {smsChallenge.maxAttempts}
-                            </strong>
+                            {Math.max(
+                              0,
+                              smsChallenge.maxAttempts - smsChallenge.attempts
+                            )}{' '}
+                            / {smsChallenge.maxAttempts}
                           </span>
                         </div>
                         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
@@ -792,16 +783,18 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                             value={otpInput}
                             onChange={(e) => {
                               setSmsError(null);
-                              setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6));
+                              setOtpInput(
+                                e.target.value.replace(/\D/g, '').slice(0, 6)
+                              );
                             }}
-                            placeholder="6 Haneli Doğrulama Kodu"
-                            className="flex-1 px-3.5 py-3 rounded-xl border border-zinc-300 bg-white font-mono text-base tracking-[0.25em] font-bold text-center focus:outline-none focus:border-[#0F6E45]"
+                            placeholder="6 Haneli Kod"
+                            className="flex-1 px-3.5 py-2.5 rounded-md border border-[#D4CEC3] bg-white font-mono text-base tracking-[0.28em] font-semibold text-center text-[#141413] focus:outline-none focus:border-[#1B4D3E]"
                           />
                           <button
                             type="button"
                             disabled={isVerifyingSms || otpInput.length !== 6}
                             onClick={handleVerifySmsOtp}
-                            className="px-5 py-3 rounded-xl bg-[#0F6E45] hover:bg-[#0b5736] disabled:opacity-45 text-white text-xs font-bold transition-colors whitespace-nowrap"
+                            className="px-5 py-2.5 rounded-md bg-[#1B4D3E] hover:bg-[#143B2F] disabled:opacity-45 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
                           >
                             {isVerifyingSms ? 'Doğrulanıyor...' : 'Kodu Doğrula'}
                           </button>
@@ -810,7 +803,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     )}
 
                     {smsError && (
-                      <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 font-medium">
+                      <div className="p-3 rounded-md bg-[#FDF2F2] border border-[#F2CACA] text-xs text-[#991B1B]">
                         {smsError}
                       </div>
                     )}
@@ -819,8 +812,8 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
               </div>
 
               {validationError && (
-                <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-900 font-medium flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 text-[#B90E0A] shrink-0" />
+                <div className="p-3.5 rounded-md bg-[#FDF2F2] border border-[#F2CACA] text-xs text-[#991B1B] flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
                   <span>{validationError}</span>
                 </div>
               )}
@@ -828,33 +821,36 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
               <button
                 type="button"
                 onClick={handleNextToSubStep2}
-                className={`w-full py-4 px-6 rounded-2xl text-sm font-bold flex items-center justify-center gap-2 transition-colors shadow-sm ${
+                className={`w-full py-3.5 px-6 rounded-md text-sm font-semibold flex items-center justify-center gap-2 transition-colors ${
                   isSubStep1Done
-                    ? 'bg-[#0F6E45] hover:bg-[#0b5736] text-white'
-                    : 'bg-zinc-900 hover:bg-zinc-800 text-white'
+                    ? 'bg-[#1B4D3E] hover:bg-[#143B2F] text-white'
+                    : 'bg-[#141413] hover:bg-[#2A2A28] text-white'
                 }`}
               >
-                <span>Devam Et: Profilin & KVKK Onayı</span>
+                <span>Devam Et: Profil ve İletişim Tercihi</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
           )}
 
-          {/* KART 1B: PROFİL, ŞEHİR, İLETİŞİM KANALI & KVKK ONAYI */}
+          {/* KART 1B: PROFİL, ŞEHİR & İLETİŞİM KANALI */}
           {regSubStep === 2 && (
-            <div className="bg-white rounded-[28px] border border-zinc-200/90 p-5 sm:p-8 shadow-sm space-y-6 animate-section-enter">
-              <div className="border-b border-zinc-100 pb-4">
-                <h1 className="text-xl sm:text-2xl font-bold text-zinc-900">
-                  Profil Bilgilerin & İletişim Tercihin
+            <div className="bg-white rounded-lg border border-[#E2DDD3] p-6 sm:p-8 space-y-6 animate-section-enter">
+              <div className="border-b border-[#EBE6DD] pb-5">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#1B4D3E]">
+                  Adım 01 · Profil Bilgilerin
+                </p>
+                <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#141413] mt-1">
+                  Kendini kısaca tanıt
                 </h1>
-                <p className="text-xs sm:text-sm text-zinc-500 mt-1">
-                  Aday kartında görünecek temel bilgilerini ve eşleşme olduğunda tercih ettiğin iletişim kanalını seç, ardından 9 soruya başla.
+                <p className="text-xs sm:text-sm text-[#5C574F] mt-1.5">
+                  Aday kartında görünecek temel bilgilerini ve karşılıklı eşleşmede açılacak iletişim kanalını seç.
                 </p>
               </div>
 
-              {/* Cinsiyet Seçimi */}
+              {/* Cinsiyet */}
               <div>
-                <label className="block text-xs font-bold text-zinc-800 mb-2">
+                <label className="block text-xs font-semibold text-[#141413] mb-2">
                   Cinsiyetin
                 </label>
                 <div className="grid grid-cols-2 gap-3">
@@ -874,16 +870,16 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                             lookingFor: g.val === 'erkek' ? 'kadin' : 'erkek',
                           })
                         }
-                        className={`p-3.5 rounded-2xl border text-left transition-all ${
+                        className={`p-3.5 rounded-md border text-left transition-colors ${
                           active
-                            ? 'border-zinc-900 bg-zinc-900 text-white shadow-sm'
-                            : 'border-zinc-300 bg-[#FAF8F5] text-zinc-800 hover:border-zinc-500'
+                            ? 'border-[#141413] bg-[#141413] text-white'
+                            : 'border-[#D4CEC3] bg-[#FAF8F4] text-[#141413] hover:border-[#141413]'
                         }`}
                       >
-                        <div className="text-sm font-bold">{g.label}</div>
+                        <div className="text-sm font-semibold">{g.label}</div>
                         <div
                           className={`text-[11px] mt-0.5 ${
-                            active ? 'text-zinc-300' : 'text-zinc-500'
+                            active ? 'text-[#C8C3BA]' : 'text-[#6B665D]'
                           }`}
                         >
                           {g.sub}
@@ -894,11 +890,11 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                 </div>
               </div>
 
-              {/* Yaşadığın Şehir & Memleket */}
+              {/* Şehir & Memleket */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-zinc-800 mb-1.5">
-                    Şu An Yaşadığın Şehir <span className="text-red-600">*</span>
+                  <label className="block text-xs font-semibold text-[#141413] mb-1.5">
+                    Yaşadığın Şehir
                   </label>
                   <select
                     value={profile.city}
@@ -910,9 +906,9 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         registrationCompleted: false,
                       });
                     }}
-                    className="w-full px-3.5 py-3 text-sm rounded-xl border border-zinc-300 bg-[#FAF8F5] font-medium focus:outline-none focus:border-zinc-900 focus:bg-white"
+                    className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4CEC3] bg-[#FAF8F4] text-[#141413] focus:outline-none focus:border-[#141413] focus:bg-white"
                   >
-                    <option value="">Şehir Seçiniz...</option>
+                    <option value="">Şehir seçiniz...</option>
                     {TURKIYE_ILLER.map((il) => (
                       <option key={`sehir-${il}`} value={il}>
                         {il}
@@ -922,8 +918,8 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-zinc-800 mb-1.5">
-                    Nerelisin? (Memleket) <span className="text-red-600">*</span>
+                  <label className="block text-xs font-semibold text-[#141413] mb-1.5">
+                    Memleketin
                   </label>
                   <select
                     value={profile.hometown}
@@ -935,9 +931,9 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         registrationCompleted: false,
                       });
                     }}
-                    className="w-full px-3.5 py-3 text-sm rounded-xl border border-zinc-300 bg-[#FAF8F5] font-medium focus:outline-none focus:border-zinc-900 focus:bg-white"
+                    className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4CEC3] bg-[#FAF8F4] text-[#141413] focus:outline-none focus:border-[#141413] focus:bg-white"
                   >
-                    <option value="">Memleket Seçiniz...</option>
+                    <option value="">Memleket seçiniz...</option>
                     {TURKIYE_ILLER.map((il) => (
                       <option key={`memleket-${il}`} value={il}>
                         {il}
@@ -947,12 +943,12 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                 </div>
               </div>
 
-              {/* Boy Kaydırıcısı & Fiziksel Yapı Butonları */}
-              <div className="space-y-4 pt-1">
+              {/* Boy & Fiziksel Yapı */}
+              <div className="space-y-4">
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
-                    <label className="text-xs font-bold text-zinc-800">Boyun</label>
-                    <span className="text-sm font-bold text-[#0F6E45] bg-[#E6F4EC] px-2.5 py-0.5 rounded-lg">
+                    <label className="text-xs font-semibold text-[#141413]">Boyun</label>
+                    <span className="font-mono text-xs font-semibold text-[#1B4D3E]">
                       {profile.heightCm} cm
                     </span>
                   </div>
@@ -967,9 +963,9 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         heightCm: Number(e.target.value),
                       })
                     }
-                    className="w-full accent-[#0F6E45] cursor-pointer"
+                    className="w-full accent-[#1B4D3E] cursor-pointer"
                   />
-                  <div className="flex justify-between text-[10px] text-zinc-400 mt-0.5">
+                  <div className="flex justify-between text-[10px] text-[#8B857B] mt-0.5 font-mono">
                     <span>145 cm</span>
                     <span>180 cm</span>
                     <span>215 cm</span>
@@ -977,7 +973,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-zinc-800 mb-2">
+                  <label className="block text-xs font-semibold text-[#141413] mb-2">
                     Fiziksel Yapın
                   </label>
                   <div className="flex flex-wrap gap-2">
@@ -988,10 +984,10 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                           key={bt}
                           type="button"
                           onClick={() => onUpdateProfile({ ...profile, bodyType: bt })}
-                          className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition-all ${
+                          className={`px-3.5 py-2 rounded-md text-xs font-medium border transition-colors ${
                             active
-                              ? 'border-zinc-900 bg-zinc-900 text-white'
-                              : 'border-zinc-300 bg-white text-zinc-700 hover:border-zinc-500'
+                              ? 'border-[#141413] bg-[#141413] text-white'
+                              : 'border-[#D4CEC3] bg-white text-[#433F39] hover:border-[#141413]'
                           }`}
                         >
                           {bt}
@@ -1002,18 +998,18 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                 </div>
               </div>
 
-              {/* Eşleşme Sonrası İletişim Kanalı Tercihi */}
-              <div className="p-4 rounded-2xl bg-[#FAF8F5] border border-zinc-200/90 space-y-3">
+              {/* İletişim Kanalı Tercihi */}
+              <div className="p-4 sm:p-5 rounded-md bg-[#FAF8F4] border border-[#E2DDD3] space-y-3.5">
                 <div>
-                  <h2 className="text-xs sm:text-sm font-bold text-zinc-900">
-                    Karşılıklı Eşleşme Olursa Nasıl İletişim Kurulsun?
+                  <h2 className="text-xs sm:text-sm font-semibold text-[#141413]">
+                    Karşılıklı eşleşmede hangi kanaldan iletişim kurulsun?
                   </h2>
-                  <p className="text-[11px] sm:text-xs text-zinc-500 mt-0.5">
-                    Bilgilerin yalnızca her iki taraf da "İlgileniyorum" dediğinde aşağıdaki tek kanal üzerinden açılır.
+                  <p className="text-xs text-[#6B665D] mt-0.5">
+                    İletişim bilgin yalnızca iki taraf da onay verdiğinde seçtiğin tek kanal üzerinden açılır.
                   </p>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="grid grid-cols-3 gap-2">
                   {[
                     { id: 'whatsapp' as const, label: 'WhatsApp', icon: Phone },
                     { id: 'instagram' as const, label: 'Instagram', icon: Instagram },
@@ -1026,13 +1022,13 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         key={ch.id}
                         type="button"
                         onClick={() => handleSelectContactPlatform(ch.id)}
-                        className={`p-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all ${
+                        className={`py-2.5 px-3 rounded-md border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
                           selected
-                            ? 'border-[#0F6E45] bg-[#0F6E45] text-white shadow-sm'
-                            : 'border-zinc-300 bg-white text-zinc-800 hover:border-zinc-500'
+                            ? 'border-[#1B4D3E] bg-[#1B4D3E] text-white'
+                            : 'border-[#D4CEC3] bg-white text-[#433F39] hover:border-[#141413]'
                         }`}
                       >
-                        <Icon className="w-4 h-4 shrink-0" />
+                        <Icon className="w-3.5 h-3.5 shrink-0" />
                         <span>{ch.label}</span>
                       </button>
                     );
@@ -1040,12 +1036,12 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  <label className="block text-xs font-semibold text-[#433F39] mb-1">
                     Instagram Kullanıcı Adın{' '}
-                    <span className="text-[11px] font-normal text-zinc-500">
+                    <span className="font-normal text-[#7A746B]">
                       {profile.preferredContactPlatform === 'instagram'
-                        ? '(İletişim için zorunlu)'
-                        : '(Opsiyonel)'}
+                        ? '(Zorunlu)'
+                        : '(İsteğe bağlı)'}
                     </span>
                   </label>
                   <input
@@ -1060,7 +1056,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                       });
                     }}
                     placeholder="kullanici_adin"
-                    className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-zinc-300 bg-white font-medium focus:outline-none focus:border-zinc-900"
+                    className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4CEC3] bg-white text-[#141413] focus:outline-none focus:border-[#141413]"
                   />
                 </div>
               </div>
@@ -1068,10 +1064,10 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
               {/* Kişisel Özellikler */}
               <div>
                 <div className="flex items-center justify-between mb-2">
-                  <label className="text-xs font-bold text-zinc-800">
-                    Seni Tanımlayan Özellikler <span className="text-red-600">*</span>
+                  <label className="text-xs font-semibold text-[#141413]">
+                    Seni Tanımlayan Özellikler
                   </label>
-                  <span className="text-[11px] text-zinc-500 font-medium">
+                  <span className="text-[11px] text-[#6B665D]">
                     {profile.characterTraits.length} seçildi (en az 2)
                   </span>
                 </div>
@@ -1083,10 +1079,10 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         key={trait}
                         type="button"
                         onClick={() => handleToggleCharacterTrait(trait)}
-                        className={`px-3 py-1.5 rounded-full text-xs font-medium transition-all ${
+                        className={`px-3 py-1.5 rounded-md border text-xs font-medium transition-colors ${
                           selected
-                            ? 'bg-zinc-900 text-white'
-                            : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'
+                            ? 'border-[#141413] bg-[#141413] text-white'
+                            : 'border-[#DFD9CE] bg-white text-[#4F4A43] hover:border-[#141413]'
                         }`}
                       >
                         {trait}
@@ -1099,10 +1095,10 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
               {/* İlgi Alanları */}
               <div>
                 <div className="flex items-center justify-between mb-2">
-                  <label className="text-xs font-bold text-zinc-800">
-                    İlgi Alanların <span className="text-red-600">*</span>
+                  <label className="text-xs font-semibold text-[#141413]">
+                    İlgi Alanların
                   </label>
-                  <span className="text-[11px] text-[#0F6E45] font-medium">
+                  <span className="text-[11px] text-[#1B4D3E] font-medium">
                     {profile.interests.length} seçildi (en az 2)
                   </span>
                 </div>
@@ -1114,10 +1110,10 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         key={interest}
                         type="button"
                         onClick={() => handleToggleInterest(interest)}
-                        className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-all ${
+                        className={`px-3 py-1.5 rounded-md border text-xs font-medium transition-colors ${
                           selected
-                            ? 'bg-[#0F6E45] text-white'
-                            : 'bg-[#E6F4EC] text-[#0F6E45] hover:bg-emerald-100'
+                            ? 'border-[#1B4D3E] bg-[#1B4D3E] text-white'
+                            : 'border-[#D2E2DA] bg-[#F4F9F6] text-[#1B4D3E] hover:border-[#1B4D3E]'
                         }`}
                       >
                         {interest}
@@ -1127,40 +1123,39 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                 </div>
               </div>
 
-              {/* KVKK Onay Kutusu */}
-              <div className="p-4 rounded-2xl bg-zinc-50 border border-zinc-200 flex items-start gap-3">
-                <input
-                  id="kvkk-register-check"
-                  type="checkbox"
-                  checked={kvkkApproved}
-                  onChange={(e) => {
-                    setValidationError(null);
-                    onToggleKvkkApproved(e.target.checked);
-                  }}
-                  className="mt-1 w-4 h-4 accent-[#0F6E45] rounded cursor-pointer shrink-0"
-                />
-                <div className="text-xs text-zinc-600 leading-relaxed">
-                  <label
-                    htmlFor="kvkk-register-check"
-                    className="font-semibold text-zinc-900 cursor-pointer"
-                  >
-                    6698 Sayılı KVKK Açık Rıza ve Türkiye İçi Şifreli Veri Saklama Onayı:
-                  </label>{' '}
-                  Kişisel bilgilerimin Türkiye sınırları içindeki sunucularda AES-256-GCM şifrelemesiyle korunmasını ve yalnızca karşılıklı eşleşmede paylaşılmasını kabul ediyorum.{' '}
-                  <button
-                    type="button"
-                    onClick={onRequestKvkkModal}
-                    className="text-[#0F6E45] font-bold underline hover:text-emerald-800"
-                  >
-                    Sözleşmeyi İncele
-                  </button>
-                </div>
+              {/* İlk Girişte Alınmış KVKK Onayı Doğrulama Satırı */}
+              <div className="px-4 py-3 rounded-md bg-[#FAF8F4] border border-[#E2DDD3] flex flex-wrap items-center justify-between gap-2 text-xs text-[#4F4A43]">
+                <span className="inline-flex items-center gap-2">
+                  <Check className="w-3.5 h-3.5 text-[#1B4D3E] shrink-0" />
+                  <span>
+                    KVKK açık rıza ve 18+ üyelik şartları onaylandı
+                    {kvkkConsentId ? ` (${kvkkConsentId})` : ''}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={onRequestKvkkModal}
+                  className="font-semibold text-[#1B4D3E] hover:underline whitespace-nowrap"
+                >
+                  Metni İncele
+                </button>
               </div>
 
               {validationError && (
-                <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-900 font-medium flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 text-[#B90E0A] shrink-0" />
-                  <span>{validationError}</span>
+                <div className="p-3.5 rounded-md bg-[#FDF2F2] border border-[#F2CACA] text-xs text-[#991B1B] space-y-2">
+                  <div className="flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{validationError}</span>
+                  </div>
+                  {alreadyRegisteredConflict && (
+                    <button
+                      type="button"
+                      onClick={onGoToLogin}
+                      className="px-3.5 py-2 rounded-md bg-[#141413] text-white text-xs font-semibold"
+                    >
+                      Giriş Yap Ekranına Geç →
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -1172,7 +1167,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     setRegSubStep(1);
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   }}
-                  className="px-4 py-3.5 rounded-2xl border border-zinc-300 text-zinc-700 hover:bg-zinc-50 text-xs sm:text-sm font-semibold flex items-center gap-1.5"
+                  className="px-4 py-3.5 rounded-md border border-[#D4CEC3] text-[#433F39] hover:border-[#141413] text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors"
                 >
                   <ArrowLeft className="w-4 h-4" />
                   <span>Geri</span>
@@ -1181,12 +1176,11 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                   type="button"
                   disabled={isSealingVault}
                   onClick={handleCompleteRegistrationAndStartQuestions}
-                  className="flex-1 py-4 px-5 rounded-2xl bg-[#0F6E45] hover:bg-[#0b5736] disabled:opacity-60 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-colors shadow-sm"
+                  className="flex-1 py-3.5 px-5 rounded-md bg-[#1B4D3E] hover:bg-[#143B2F] disabled:opacity-55 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
                 >
-                  <ShieldCheck className="w-4 h-4 shrink-0" />
                   <span>
                     {isSealingVault
-                      ? 'AES-256-GCM Kasası Mühürleniyor...'
+                      ? 'Hesabın Oluşturuluyor...'
                       : 'Kaydı Tamamla ve 9 Soruya Başla'}
                   </span>
                   <ArrowRight className="w-4 h-4 shrink-0" />
@@ -1198,30 +1192,31 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
       )}
 
       {/* =================================================================== */}
-      {/* ADIM 2: 9 SORULUK UYUM VE KIRMIZI ÇİZGİ TESTİ                       */}
+      {/* ADIM 02: 9 SORULUK UYUM VE KIRMIZI ÇİZGİ TESTİ                      */}
       {/* =================================================================== */}
       {stepMode === 'sorular' && profile.registrationCompleted && (
-        <div className="space-y-4 animate-section-enter">
-          {/* Üst İlerleme & Canlı Uyumlu Aday Havuzu Göstergesi */}
-          <div className="bg-white rounded-2xl border border-zinc-200/90 p-3.5 sm:p-4 shadow-sm space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-zinc-700">
-              <span>
-                ADIM 2 • SORU {currentIndex + 1} / {QUESTIONS.length}
-              </span>
-              <div className="flex items-center gap-3">
-                <span
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
-                    compatibleCandidatesCount > 0
-                      ? 'bg-[#E6F4EC] text-[#0F6E45]'
-                      : 'bg-amber-100 text-amber-900'
-                  }`}
-                >
-                  <Users className="w-3.5 h-3.5" />
-                  <span>
-                    Uyumlu Havuz: {compatibleCandidatesCount} / {totalPoolCount} Aday
-                  </span>
+        <div className="space-y-5 animate-section-enter">
+          {/* Sade Numaralı İlerleme Şeridi */}
+          <div className="bg-white rounded-lg border border-[#E2DDD3] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-[#141413]">
+                Soru {currentIndex + 1} / {QUESTIONS.length} ·{' '}
+                <span className="text-[#5C574F] font-normal">
+                  {currentQuestion.categoryLabel}
                 </span>
-                <span className="text-[#0F6E45]">%{progressPercent}</span>
+              </span>
+              <div className="flex items-center gap-3 text-xs">
+                {totalPoolCount > 0 && (
+                  <span className="text-[#5C574F]">
+                    Uyumlu havuz:{' '}
+                    <strong className="text-[#141413]">
+                      {compatibleCandidatesCount} / {totalPoolCount}
+                    </strong>
+                  </span>
+                )}
+                <span className="font-mono font-semibold text-[#1B4D3E]">
+                  %{progressPercent}
+                </span>
               </div>
             </div>
 
@@ -1243,17 +1238,17 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     }}
                     title={
                       !unlocked
-                        ? 'Önceki soruyu cevaplamadan bu soruya geçemezsin.'
+                        ? 'Önceki soruyu yanıtlamadan bu soruya geçemezsin.'
                         : `${idx + 1}. ${q.categoryLabel}`
                     }
-                    className={`h-8 rounded-lg text-xs font-bold transition-all flex items-center justify-center ${
+                    className={`h-8 rounded text-xs font-mono font-semibold transition-colors flex items-center justify-center ${
                       isCurrent
-                        ? 'bg-zinc-900 text-white shadow-sm'
+                        ? 'bg-[#141413] text-white'
                         : isDone
-                        ? 'bg-[#E6F4EC] text-[#0F6E45] border border-emerald-200'
+                        ? 'bg-[#EEF5F1] text-[#1B4D3E] border border-[#C7DDD2]'
                         : !unlocked
-                        ? 'bg-zinc-100 text-zinc-300 cursor-not-allowed select-none opacity-60'
-                        : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'
+                        ? 'bg-[#F5F2EC] text-[#C2BCB1] cursor-not-allowed select-none'
+                        : 'bg-[#FAF8F4] text-[#5C574F] border border-[#E2DDD3] hover:border-[#141413]'
                     }`}
                   >
                     {idx + 1}
@@ -1261,38 +1256,27 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                 );
               })}
             </div>
-
-            {compatibleCandidatesCount === 0 && (
-              <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900 font-medium">
-                Seçtiğin kırmızı çizgiler şu an havuzdaki tüm adayları eledi. İstersen çok katı olmayan kırmızı kutucukları gevşetebilirsin.
-              </div>
-            )}
           </div>
 
-          {/* Tek ve Ferah Soru Kartı */}
+          {/* Tek ve Ferah Editoryal Soru Kartı */}
           <div
             key={currentQuestion.id}
-            className={`bg-white rounded-[28px] border border-zinc-200/90 p-6 sm:p-8 shadow-sm space-y-7 ${
+            className={`bg-white rounded-lg border border-[#E2DDD3] p-6 sm:p-8 space-y-7 ${
               slideDir === 'next' ? 'animate-question-next' : 'animate-question-prev'
             }`}
           >
             <div>
-              <div className="flex items-center justify-between gap-2 mb-2">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-[#0F6E45]">
-                  SORU {currentQuestion.code} / 09 • {currentQuestion.categoryLabel}
-                </span>
-                <span className="text-[11px] text-zinc-400 font-medium">
-                  Zorunlu Seçim
-                </span>
-              </div>
-              <h2 className="text-xl sm:text-2xl font-bold text-zinc-900 leading-snug">
+              <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-[#1B4D3E]">
+                Soru {currentQuestion.code} / 09
+              </p>
+              <h2 className="font-serif text-xl sm:text-2xl font-bold text-[#141413] leading-snug mt-1.5">
                 {currentQuestion.prompt}
               </h2>
-              <p className="text-xs sm:text-sm text-zinc-500 mt-1">
+              <p className="text-xs sm:text-sm text-[#6B665D] mt-1.5">
                 {currentQuestion.helperText}
               </p>
 
-              <div className="flex flex-wrap gap-2.5 mt-4">
+              <div className="flex flex-wrap gap-2 mt-5">
                 {currentQuestion.options.map((opt) => {
                   const isSelected = currentAnswer.selectedOptionId === opt.id;
                   return (
@@ -1300,14 +1284,14 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                       key={opt.id}
                       type="button"
                       onClick={() => handleSelectMainOption(opt.id)}
-                      className={`px-4 py-2.5 min-h-[44px] rounded-xl text-xs sm:text-sm font-medium border transition-all flex items-center gap-2 ${
+                      className={`px-4 py-2.5 min-h-[42px] rounded-md text-xs sm:text-sm font-medium border transition-colors flex items-center gap-2 ${
                         isSelected
-                          ? 'border-zinc-900 bg-zinc-900 text-white shadow-sm animate-card-pop'
-                          : 'border-zinc-300 bg-white text-zinc-800 hover:border-zinc-500'
+                          ? 'border-[#141413] bg-[#141413] text-white'
+                          : 'border-[#D4CEC3] bg-white text-[#141413] hover:border-[#141413]'
                       }`}
                     >
                       <span>{opt.label}</span>
-                      {isSelected && <Check className="w-4 h-4 shrink-0" />}
+                      {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
                     </button>
                   );
                 })}
@@ -1316,13 +1300,13 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                   <button
                     type="button"
                     onClick={() => handleSelectMainOption('other_custom')}
-                    className={`px-4 py-2.5 min-h-[44px] rounded-xl text-xs sm:text-sm font-medium border transition-all flex items-center gap-1.5 ${
+                    className={`px-4 py-2.5 min-h-[42px] rounded-md text-xs sm:text-sm font-medium border transition-colors flex items-center gap-1.5 ${
                       currentAnswer.selectedOptionId === 'other_custom'
-                        ? 'border-zinc-900 bg-zinc-900 text-white'
-                        : 'border-dashed border-zinc-400 bg-zinc-50 text-zinc-700'
+                        ? 'border-[#141413] bg-[#141413] text-white'
+                        : 'border-dashed border-[#B5AEA1] bg-[#FAF8F4] text-[#433F39] hover:border-[#141413]'
                     }`}
                   >
-                    <PlusCircle className="w-4 h-4 shrink-0" />
+                    <PlusCircle className="w-3.5 h-3.5 shrink-0" />
                     <span>Diğer</span>
                   </button>
                 )}
@@ -1331,13 +1315,13 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                   <button
                     type="button"
                     onClick={() => handleSelectMainOption('prefer_not_to_say')}
-                    className={`px-4 py-2.5 min-h-[44px] rounded-xl text-xs sm:text-sm font-medium border transition-all flex items-center gap-1.5 ${
+                    className={`px-4 py-2.5 min-h-[42px] rounded-md text-xs sm:text-sm font-medium border transition-colors flex items-center gap-1.5 ${
                       currentAnswer.selectedOptionId === 'prefer_not_to_say'
-                        ? 'border-zinc-700 bg-zinc-700 text-white'
-                        : 'border-zinc-300 bg-zinc-100 text-zinc-600'
+                        ? 'border-[#5C574F] bg-[#5C574F] text-white'
+                        : 'border-[#DFD9CE] bg-[#F5F2EC] text-[#5C574F] hover:border-[#5C574F]'
                     }`}
                   >
-                    <EyeOff className="w-4 h-4 shrink-0" />
+                    <EyeOff className="w-3.5 h-3.5 shrink-0" />
                     <span>Bahsetmek İstemiyorum</span>
                   </button>
                 )}
@@ -1356,16 +1340,17 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                       })
                     }
                     placeholder="Kendi cevabını yaz..."
-                    className="w-full px-3.5 py-3 rounded-xl border border-zinc-300 bg-[#FAF8F5] text-sm text-zinc-900 focus:outline-none focus:border-zinc-900"
+                    className="w-full px-3.5 py-2.5 rounded-md border border-[#D4CEC3] bg-[#FAF8F4] text-sm text-[#141413] focus:outline-none focus:border-[#141413] focus:bg-white"
                   />
                 </div>
               )}
             </div>
 
-            {/* Alt Sorular & Kırmızı Kutucuklar */}
+            {/* Alt Sorular ve Kırmızı Çizgiler */}
             {activeFollowUps.map((fBlock: FollowUpBlock) => {
               const isRedMode = fBlock.mode === 'red_exclusion_multi';
-              const selectedSingle = currentAnswer.followUpSingleAnswers[fBlock.id] || '';
+              const selectedSingle =
+                currentAnswer.followUpSingleAnswers[fBlock.id] || '';
               const redCountForBlock = isRedMode
                 ? fBlock.options.filter((o) =>
                     currentAnswer.excludedRedIds.includes(o.id)
@@ -1375,18 +1360,21 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
               return (
                 <div
                   key={fBlock.id}
-                  className={`pt-6 border-t border-zinc-200 animate-section-enter ${
+                  className={`pt-6 animate-section-enter ${
                     isRedMode
-                      ? 'bg-red-50/40 -mx-4 sm:-mx-5 px-4 sm:px-5 py-5 rounded-2xl border border-red-100'
-                      : ''
+                      ? 'border-l-2 border-[#991B1B] bg-[#FDF7F7] pl-4 sm:pl-5 pr-4 py-5 rounded-r-md'
+                      : 'border-t border-[#EBE6DD]'
                   }`}
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
-                    <h3 className="text-base sm:text-lg font-bold text-zinc-900 leading-snug">
+                    <h3 className="text-sm sm:text-base font-semibold text-[#141413] leading-snug">
                       {isRedMode ? (
                         <>
-                          {fBlock.title.replace('kesinlikle birlikte olmazsınız?', '')}{' '}
-                          <span className="text-[#B90E0A]">
+                          {fBlock.title.replace(
+                            'kesinlikle birlikte olmazsınız?',
+                            ''
+                          )}{' '}
+                          <span className="text-[#991B1B]">
                             kesinlikle birlikte olmazsınız?
                           </span>
                         </>
@@ -1395,33 +1383,30 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                       )}
                     </h3>
                     {isRedMode && redCountForBlock > 0 && (
-                      <span className="px-2.5 py-0.5 rounded-full bg-[#B90E0A] text-white text-[11px] font-bold shrink-0">
-                        {redCountForBlock} kırmızı çizgi
+                      <span className="text-[11px] font-semibold text-[#991B1B] shrink-0">
+                        {redCountForBlock} seçim hariç tutulacak
                       </span>
                     )}
                   </div>
 
                   {fBlock.subtitle && (
-                    <p className="text-xs sm:text-sm text-zinc-500 mt-1">
-                      {fBlock.subtitle}
-                    </p>
+                    <p className="text-xs text-[#6B665D] mt-1">{fBlock.subtitle}</p>
                   )}
 
                   <div className="flex flex-wrap gap-2 mt-4">
                     {fBlock.options.map((subOpt) => {
                       if (isRedMode) {
-                        const isRedSelected = currentAnswer.excludedRedIds.includes(
-                          subOpt.id
-                        );
+                        const isRedSelected =
+                          currentAnswer.excludedRedIds.includes(subOpt.id);
                         return (
                           <button
                             key={subOpt.id}
                             type="button"
                             onClick={() => handleToggleRedExclusion(subOpt.id)}
-                            className={`px-3.5 py-2.5 min-h-[42px] rounded-xl text-xs sm:text-sm font-medium border transition-all ${
+                            className={`px-3.5 py-2 min-h-[40px] rounded-md text-xs sm:text-sm font-medium border transition-colors ${
                               isRedSelected
-                                ? 'border-[#B90E0A] bg-[#B90E0A] text-white shadow-sm'
-                                : 'border-zinc-300 bg-white text-zinc-800 hover:border-red-300'
+                                ? 'border-[#991B1B] bg-[#991B1B] text-white'
+                                : 'border-[#DECACA] bg-white text-[#433F39] hover:border-[#991B1B]'
                             }`}
                           >
                             {subOpt.label}
@@ -1437,14 +1422,16 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                           onClick={() =>
                             handleSelectFollowUpSingle(fBlock.id, subOpt.id)
                           }
-                          className={`px-4 py-2.5 min-h-[42px] rounded-xl text-xs sm:text-sm font-medium border transition-all flex items-center gap-1.5 ${
+                          className={`px-3.5 py-2 min-h-[40px] rounded-md text-xs sm:text-sm font-medium border transition-colors flex items-center gap-1.5 ${
                             isSingleSelected
-                              ? 'border-zinc-900 bg-zinc-900 text-white'
-                              : 'border-zinc-300 bg-white text-zinc-800 hover:border-zinc-500'
+                              ? 'border-[#141413] bg-[#141413] text-white'
+                              : 'border-[#D4CEC3] bg-white text-[#141413] hover:border-[#141413]'
                           }`}
                         >
                           <span>{subOpt.label}</span>
-                          {isSingleSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                          {isSingleSelected && (
+                            <Check className="w-3.5 h-3.5 shrink-0" />
+                          )}
                         </button>
                       );
                     })}
@@ -1455,10 +1442,10 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         onClick={() =>
                           handleSelectFollowUpSingle(fBlock.id, 'other_custom')
                         }
-                        className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-medium border transition-all flex items-center gap-1.5 ${
+                        className={`px-3.5 py-2 rounded-md text-xs sm:text-sm font-medium border transition-colors flex items-center gap-1.5 ${
                           selectedSingle === 'other_custom'
-                            ? 'border-zinc-900 bg-zinc-900 text-white'
-                            : 'border-dashed border-zinc-400 bg-zinc-50 text-zinc-700'
+                            ? 'border-[#141413] bg-[#141413] text-white'
+                            : 'border-dashed border-[#B5AEA1] bg-[#FAF8F4] text-[#433F39]'
                         }`}
                       >
                         <PlusCircle className="w-3.5 h-3.5" />
@@ -1470,12 +1457,15 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                       <button
                         type="button"
                         onClick={() =>
-                          handleSelectFollowUpSingle(fBlock.id, 'prefer_not_to_say')
+                          handleSelectFollowUpSingle(
+                            fBlock.id,
+                            'prefer_not_to_say'
+                          )
                         }
-                        className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-medium border transition-all flex items-center gap-1.5 ${
+                        className={`px-3.5 py-2 rounded-md text-xs sm:text-sm font-medium border transition-colors flex items-center gap-1.5 ${
                           selectedSingle === 'prefer_not_to_say'
-                            ? 'border-zinc-700 bg-zinc-700 text-white'
-                            : 'border-zinc-300 bg-zinc-100 text-zinc-600'
+                            ? 'border-[#5C574F] bg-[#5C574F] text-white'
+                            : 'border-[#DFD9CE] bg-[#F5F2EC] text-[#5C574F]'
                         }`}
                       >
                         <EyeOff className="w-3.5 h-3.5" />
@@ -1500,7 +1490,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                           })
                         }
                         placeholder="Kendi cevabını yaz..."
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-300 bg-[#FAF8F5] text-sm text-zinc-900 focus:outline-none focus:border-zinc-900"
+                        className="w-full px-3.5 py-2.5 rounded-md border border-[#D4CEC3] bg-[#FAF8F4] text-sm text-[#141413] focus:outline-none focus:border-[#141413] focus:bg-white"
                       />
                     </div>
                   )}
@@ -1509,36 +1499,36 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
             })}
 
             {validationError && (
-              <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-900 font-medium flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 text-[#B90E0A] shrink-0" />
+              <div className="p-3.5 rounded-md bg-[#FDF2F2] border border-[#F2CACA] text-xs text-[#991B1B] flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
                 <span>{validationError}</span>
               </div>
             )}
 
             {/* İleri / Geri */}
-            <div className="pt-4 border-t border-zinc-100 flex items-center justify-between gap-3">
+            <div className="pt-5 border-t border-[#EBE6DD] flex items-center justify-between gap-3">
               <button
                 type="button"
                 onClick={handleGoPrevQuestion}
-                className="px-4 py-3 rounded-xl border border-zinc-300 text-zinc-700 hover:bg-zinc-50 text-xs sm:text-sm font-semibold flex items-center gap-1.5"
+                className="px-4 py-3 rounded-md border border-[#D4CEC3] text-[#433F39] hover:border-[#141413] text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors"
               >
                 <ArrowLeft className="w-4 h-4" />
                 <span>
-                  {currentIndex === 0 ? 'Kayıt Ekranına Dön' : 'Önceki Soru'}
+                  {currentIndex === 0 ? 'Profile Dön' : 'Önceki Soru'}
                 </span>
               </button>
 
               <button
                 type="button"
                 onClick={handleGoNextQuestion}
-                className="px-6 py-3 rounded-xl bg-[#0F6E45] hover:bg-[#0b5736] text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-colors shadow-sm"
+                className="px-6 py-3 rounded-md bg-[#1B4D3E] hover:bg-[#143B2F] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
               >
                 <span>
                   {currentIndex === QUESTIONS.length - 1
-                    ? '9 Soruyu Bitir → Adli Sicil Adımına Geç'
+                    ? 'Adli Sicil Adımına Geç'
                     : `Sonraki Soru (${currentIndex + 2}/9)`}
                 </span>
-                <ArrowRight className="w-4 h-4" />
+                <ArrowRight className="w-4 h-4 shrink-0" />
               </button>
             </div>
           </div>

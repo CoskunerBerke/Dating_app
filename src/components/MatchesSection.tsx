@@ -1,13 +1,11 @@
 import React, { useState, useMemo } from 'react';
 import {
+  ContactPlatformChoice,
   CriminalRecordAnalysis,
   MatchAnalysisResult,
   UserSelfProfile,
 } from '../types/domain';
 import {
-  ShieldCheck,
-  ShieldAlert,
-  FileWarning,
   Unlock,
   Lock,
   Phone,
@@ -15,20 +13,33 @@ import {
   Mail,
   ExternalLink,
   RotateCcw,
-  Eye,
-  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Copy,
   Check,
-  SlidersHorizontal,
+  RefreshCw,
   X,
+  AlertCircle,
 } from 'lucide-react';
 import { buildSafeContactUrl } from '../utils/security';
 
 interface MatchesSectionProps {
   profile: UserSelfProfile;
-  matches: MatchAnalysisResult[];
+  liveMatches: MatchAnalysisResult[];
+  previewMatches: MatchAnalysisResult[];
+  isLoadingLive: boolean;
+  liveError: string | null;
+  onRefreshLiveMatches: () => void;
+  onSendRealMatchAction: (
+    targetAliasCode: string,
+    action: 'interested' | 'passed' | 'blocked',
+    compatibilityScore: number
+  ) => Promise<{
+    ok: boolean;
+    status?: 'requested' | 'mutual_unlocked' | 'passed' | 'blocked';
+    unlockedContact?: { platform: ContactPlatformChoice; value: string };
+    errorMessage?: string;
+  }>;
   userCriminalAnalysis: CriminalRecordAnalysis;
   onGoToCriminalCheck: () => void;
   onGoToQuestionnaire: () => void;
@@ -36,14 +47,25 @@ interface MatchesSectionProps {
 
 export const MatchesSection: React.FC<MatchesSectionProps> = ({
   profile,
-  matches,
+  liveMatches,
+  previewMatches,
+  isLoadingLive,
+  liveError,
+  onRefreshLiveMatches,
+  onSendRealMatchAction,
   userCriminalAnalysis,
   onGoToCriminalCheck,
   onGoToQuestionnaire,
 }) => {
+  const [showPreviewMode, setShowPreviewMode] = useState(false);
   const [contactRequests, setContactRequests] = useState<
     Record<string, 'none' | 'requested' | 'mutual_unlocked'>
   >({});
+  const [unlockedLiveContacts, setUnlockedLiveContacts] = useState<
+    Record<string, { platform: ContactPlatformChoice; value: string }>
+  >({});
+  const [actionBusyId, setActionBusyId] = useState<string | null>(null);
+  const [actionErrorById, setActionErrorById] = useState<Record<string, string>>({});
   const [passedIds, setPassedIds] = useState<Record<string, 'passed' | 'blocked'>>({});
   const [unlockedCriminalReportIds, setUnlockedCriminalReportIds] = useState<
     Record<string, boolean>
@@ -58,19 +80,22 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
   const [expandedDetailIds, setExpandedDetailIds] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // Kullanıcı Dostu Filtreler
+  // Filtreler
   const [hideRedBlocked, setHideRedBlocked] = useState(true);
   const [onlyCriminalUploaded, setOnlyCriminalUploaded] = useState(false);
   const [selectedCityFilter, setSelectedCityFilter] = useState<string>('ALL');
   const [sortBy, setSortBy] = useState<'score' | 'age'>('score');
 
+  const isUsingPreview = showPreviewMode;
+  const activePool = isUsingPreview ? previewMatches : liveMatches;
+
   const availableCities = useMemo(() => {
-    const cities = Array.from(new Set(matches.map((m) => m.candidate.city)));
+    const cities = Array.from(new Set(activePool.map((m) => m.candidate.city)));
     return cities.sort((a, b) => a.localeCompare(b, 'tr'));
-  }, [matches]);
+  }, [activePool]);
 
   const visibleMatches = useMemo(() => {
-    const filtered = matches.filter((m) => {
+    const filtered = activePool.filter((m) => {
       if (passedIds[m.candidate.id]) return false;
       if (hideRedBlocked && m.isBlockedByRedFilter) return false;
       if (onlyCriminalUploaded && !m.candidate.criminalRecord.uploaded) return false;
@@ -84,15 +109,59 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
       if (sortBy === 'age') return a.candidate.age - b.candidate.age;
       return b.overallScore - a.overallScore;
     });
-  }, [matches, passedIds, hideRedBlocked, onlyCriminalUploaded, selectedCityFilter, sortBy]);
+  }, [
+    activePool,
+    passedIds,
+    hideRedBlocked,
+    onlyCriminalUploaded,
+    selectedCityFilter,
+    sortBy,
+  ]);
 
-  const blockedCount = matches.filter((m) => m.isBlockedByRedFilter).length;
+  const blockedCount = activePool.filter((m) => m.isBlockedByRedFilter).length;
   const passedOrBlockedCount = Object.keys(passedIds).length;
 
-  const handleRequestContact = (candidateId: string) => {
+  const handleRequestContact = async (item: MatchAnalysisResult) => {
+    const { candidate, overallScore } = item;
+    setActionErrorById((prev) => ({ ...prev, [candidate.id]: '' }));
+
+    if (candidate.isRealUser) {
+      setActionBusyId(candidate.id);
+      try {
+        const resp = await onSendRealMatchAction(
+          candidate.poolCode,
+          'interested',
+          overallScore
+        );
+        if (!resp.ok) {
+          setActionErrorById((prev) => ({
+            ...prev,
+            [candidate.id]: resp.errorMessage || 'İşlem kaydedilemedi.',
+          }));
+          return;
+        }
+        const nextStatus =
+          resp.status === 'mutual_unlocked' ? 'mutual_unlocked' : 'requested';
+        setContactRequests((prev) => ({
+          ...prev,
+          [candidate.id]: nextStatus,
+        }));
+        if (resp.unlockedContact) {
+          setUnlockedLiveContacts((prev) => ({
+            ...prev,
+            [candidate.id]: resp.unlockedContact!,
+          }));
+        }
+      } finally {
+        setActionBusyId(null);
+      }
+      return;
+    }
+
+    // Örnek profil etkileşimi
     setContactRequests((prev) => ({
       ...prev,
-      [candidateId]: 'requested',
+      [candidate.id]: 'requested',
     }));
   };
 
@@ -103,10 +172,22 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
     }));
   };
 
-  const handlePassCandidate = (candidateId: string, action: 'passed' | 'blocked') => {
+  const handlePassCandidate = async (
+    item: MatchAnalysisResult,
+    action: 'passed' | 'blocked'
+  ) => {
+    const { candidate, overallScore } = item;
+    if (candidate.isRealUser) {
+      setActionBusyId(candidate.id);
+      try {
+        await onSendRealMatchAction(candidate.poolCode, action, overallScore);
+      } finally {
+        setActionBusyId(null);
+      }
+    }
     setPassedIds((prev) => ({
       ...prev,
-      [candidateId]: action,
+      [candidate.id]: action,
     }));
   };
 
@@ -125,7 +206,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
       setCopiedId(candidateId);
       setTimeout(() => setCopiedId(null), 1800);
     } catch {
-      // Clipboard izin hatasında sessiz geç
+      // Clipboard izni yoksa sessiz geç
     }
   };
 
@@ -137,165 +218,247 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
   };
 
   return (
-    <section className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-10 animate-section-enter">
-      {/* Kullanıcının Kendi Doğrulanmış Profil Özeti */}
-      <div className="bg-white rounded-2xl border border-zinc-200/90 p-4 sm:p-5 mb-6 flex flex-wrap items-center justify-between gap-3 shadow-sm">
-        <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-2xl bg-[#0F6E45] text-white font-bold flex items-center justify-center text-base shrink-0">
+    <section className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-10 animate-section-enter space-y-6">
+      {/* Kullanıcının Kendi Profil Özeti */}
+      <div className="bg-white rounded-lg border border-[#E2DDD3] px-5 py-4 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5">
+          <div className="w-10 h-10 rounded-md bg-[#141413] text-[#F7F5F0] font-serif font-bold flex items-center justify-center text-lg shrink-0">
             {profile.firstName ? profile.firstName[0].toUpperCase() : 'B'}
           </div>
           <div>
-            <div className="text-sm font-bold text-zinc-900">
+            <div className="text-sm font-semibold text-[#141413]">
               {profile.firstName}{' '}
-              {profile.lastName ? `${profile.lastName[0].toUpperCase()}.` : ''} •{' '}
+              {profile.lastName ? `${profile.lastName[0].toUpperCase()}.` : ''} ·{' '}
               {profile.age} yaş · {profile.city} (Aslen {profile.hometown})
             </div>
-            <div className="text-xs text-zinc-500 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="inline-flex items-center gap-1 text-[#0F6E45] font-semibold">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                SMS Onaylı
-              </span>
-              <span>•</span>
-              <strong
+            <div className="text-xs text-[#6B665D] mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span>SMS doğrulandı</span>
+              <span>·</span>
+              <span
                 className={
-                  userCriminalAnalysis.uploaded ? 'text-[#0F6E45]' : 'text-amber-700'
+                  userCriminalAnalysis.uploaded
+                    ? 'text-[#1B4D3E] font-semibold'
+                    : 'text-[#6B665D]'
                 }
               >
                 {userCriminalAnalysis.uploaded
                   ? 'Adli Sicil Belgesi: Yüklendi'
                   : 'Adli Sicil Belgesi: Yüklenmedi'}
-              </strong>
+              </span>
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={onGoToQuestionnaire}
-            className="px-3 py-2 rounded-xl border border-zinc-300 bg-white hover:bg-zinc-50 text-zinc-700 text-xs font-semibold whitespace-nowrap"
+            className="px-3.5 py-2 rounded-md border border-[#D4CEC3] bg-white hover:border-[#141413] text-[#433F39] text-xs font-semibold whitespace-nowrap transition-colors"
           >
-            9 Soruyu Düzenle
+            Soruları Düzenle
           </button>
           {!userCriminalAnalysis.uploaded && (
             <button
               type="button"
               onClick={onGoToCriminalCheck}
-              className="px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-bold transition-colors whitespace-nowrap"
+              className="px-3.5 py-2 rounded-md bg-[#141413] hover:bg-[#2A2A28] text-white text-xs font-semibold whitespace-nowrap transition-colors"
             >
-              Adli Sicil Belgeni Yükle →
+              Adli Sicil Yükle
             </button>
           )}
         </div>
       </div>
 
-      {/* Üst Başlık ve Akıllı Filtre Çubuğu */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
+      {/* Örnek Profil Modu Şeffaf Bilgilendirme Bandı */}
+      {isUsingPreview && (
+        <div className="px-4 py-3 rounded-md bg-[#FAF8F4] border border-[#D8D2C7] flex flex-wrap items-center justify-between gap-3 text-xs text-[#4F4A43]">
+          <span>
+            Şu an örnek profilleri inceliyorsun. Gerçek üyeler kayıt oldukça canlı havuzda listelenir.
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setShowPreviewMode(false);
+              setSelectedCityFilter('ALL');
+              onRefreshLiveMatches();
+            }}
+            className="font-semibold text-[#1B4D3E] hover:underline whitespace-nowrap"
+          >
+            Canlı Üye Havuzuna Dön
+          </button>
+        </div>
+      )}
+
+      {/* Başlık ve Filtre Satırı */}
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-[#E2DDD3] pb-5">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-zinc-900">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#1B4D3E]">
+            {isUsingPreview ? 'Örnek Profil Önizlemesi' : 'Adım 04 · Canlı Adaylar'}
+          </p>
+          <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#141413] mt-1">
             Sana Uyumlu Adaylar
           </h1>
-          <p className="text-xs text-zinc-500 mt-0.5">
-            {visibleMatches.length} aday listeleniyor • Kırmızı çizgilerin ve 9 soru yanıtlarına göre sıralandı
+          <p className="text-xs text-[#6B665D] mt-1">
+            {isLoadingLive
+              ? 'Canlı üye listesi güncelleniyor...'
+              : `${visibleMatches.length} aday listeleniyor · 9 soru ve kırmızı çizgi tercihlerine göre sıralandı`}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Uygunlar / Tümü */}
-          <div className="inline-flex bg-zinc-200/75 p-1 rounded-xl">
+          {!isUsingPreview && profile.serverSessionToken && (
             <button
               type="button"
-              onClick={() => setHideRedBlocked(true)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                hideRedBlocked ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-600'
-              }`}
+              disabled={isLoadingLive}
+              onClick={onRefreshLiveMatches}
+              className="px-3 py-2 rounded-md border border-[#D4CEC3] bg-white hover:border-[#141413] text-[#433F39] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
             >
-              Uygunlar ({matches.length - blockedCount})
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${isLoadingLive ? 'animate-spin' : ''}`}
+              />
+              <span>Yenile</span>
             </button>
-            {blockedCount > 0 && (
+          )}
+
+          {activePool.length > 0 && (
+            <>
+              <div className="inline-flex border border-[#D4CEC3] rounded-md bg-white overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setHideRedBlocked(true)}
+                  className={`px-3 py-2 text-xs font-semibold transition-colors ${
+                    hideRedBlocked
+                      ? 'bg-[#141413] text-white'
+                      : 'text-[#5C574F] hover:text-[#141413]'
+                  }`}
+                >
+                  Uygunlar ({activePool.length - blockedCount})
+                </button>
+                {blockedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setHideRedBlocked(false)}
+                    className={`px-3 py-2 text-xs font-semibold border-l border-[#D4CEC3] transition-colors ${
+                      !hideRedBlocked
+                        ? 'bg-[#141413] text-white'
+                        : 'text-[#5C574F] hover:text-[#141413]'
+                    }`}
+                  >
+                    Tümü ({activePool.length})
+                  </button>
+                )}
+              </div>
+
               <button
                 type="button"
-                onClick={() => setHideRedBlocked(false)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                  !hideRedBlocked ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-600'
+                onClick={() => setOnlyCriminalUploaded((prev) => !prev)}
+                className={`px-3 py-2 rounded-md text-xs font-semibold border transition-colors ${
+                  onlyCriminalUploaded
+                    ? 'border-[#1B4D3E] bg-[#EEF5F1] text-[#1B4D3E]'
+                    : 'border-[#D4CEC3] bg-white text-[#433F39] hover:border-[#141413]'
                 }`}
               >
-                Tümü ({matches.length})
+                Sicili Yüklüler
               </button>
-            )}
-          </div>
 
-          {/* Sadece Adli Sicil Yüklendi Filtresi */}
-          <button
-            type="button"
-            onClick={() => setOnlyCriminalUploaded((prev) => !prev)}
-            className={`px-3 py-2 rounded-xl text-xs font-bold border transition-all flex items-center gap-1.5 ${
-              onlyCriminalUploaded
-                ? 'border-[#0F6E45] bg-[#E6F4EC] text-[#0F6E45]'
-                : 'border-zinc-300 bg-white text-zinc-700 hover:border-zinc-500'
-            }`}
-          >
-            <ShieldCheck className="w-3.5 h-3.5" />
-            <span>Sadece Sicili Yüklüler</span>
-          </button>
+              <select
+                aria-label="Şehir filtresi"
+                value={selectedCityFilter}
+                onChange={(e) => setSelectedCityFilter(e.target.value)}
+                className="px-3 py-2 rounded-md text-xs font-semibold border border-[#D4CEC3] bg-white text-[#433F39] focus:outline-none focus:border-[#141413]"
+              >
+                <option value="ALL">Tüm Şehirler</option>
+                {availableCities.map((city) => (
+                  <option key={city} value={city}>
+                    {city}
+                  </option>
+                ))}
+              </select>
 
-          {/* Şehir Filtresi */}
-          <select
-            aria-label="Şehir filtresi"
-            value={selectedCityFilter}
-            onChange={(e) => setSelectedCityFilter(e.target.value)}
-            className="px-3 py-2 rounded-xl text-xs font-semibold border border-zinc-300 bg-white text-zinc-700 focus:outline-none focus:border-zinc-900"
-          >
-            <option value="ALL">Tüm Şehirler</option>
-            {availableCities.map((city) => (
-              <option key={city} value={city}>
-                {city}
-              </option>
-            ))}
-          </select>
+              <select
+                aria-label="Sıralama"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as 'score' | 'age')}
+                className="px-3 py-2 rounded-md text-xs font-semibold border border-[#D4CEC3] bg-white text-[#433F39] focus:outline-none focus:border-[#141413]"
+              >
+                <option value="score">En Yüksek Uyum</option>
+                <option value="age">Yaşa Göre</option>
+              </select>
 
-          {/* Sıralama */}
-          <div className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border border-zinc-300 bg-white text-xs text-zinc-700">
-            <SlidersHorizontal className="w-3.5 h-3.5 text-zinc-400" />
-            <select
-              aria-label="Sıralama"
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as 'score' | 'age')}
-              className="bg-transparent font-semibold focus:outline-none cursor-pointer"
-            >
-              <option value="score">En Yüksek Uyum</option>
-              <option value="age">Yaşa Göre</option>
-            </select>
-          </div>
-
-          {passedOrBlockedCount > 0 && (
-            <button
-              type="button"
-              onClick={() => setPassedIds({})}
-              className="px-3 py-2 rounded-xl text-xs font-semibold border border-zinc-300 bg-white text-zinc-700 flex items-center gap-1 hover:bg-zinc-50"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Geçilenleri Geri Al ({passedOrBlockedCount})</span>
-            </button>
+              {passedOrBlockedCount > 0 && isUsingPreview && (
+                <button
+                  type="button"
+                  onClick={() => setPassedIds({})}
+                  className="px-3 py-2 rounded-md text-xs font-semibold border border-[#D4CEC3] bg-white text-[#433F39] inline-flex items-center gap-1 hover:border-[#141413]"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Geri Al ({passedOrBlockedCount})</span>
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>
 
-      {/* Boş Sonuç Durumu */}
-      {visibleMatches.length === 0 ? (
-        <div className="bg-white rounded-[28px] border border-zinc-200 p-10 text-center space-y-3">
-          <p className="text-base font-bold text-zinc-900">
+      {liveError && !isUsingPreview && (
+        <div className="p-4 rounded-md bg-[#FDF2F2] border border-[#F2CACA] text-xs text-[#991B1B] flex items-center justify-between gap-3">
+          <span>{liveError}</span>
+          <button
+            type="button"
+            onClick={onRefreshLiveMatches}
+            className="font-semibold underline shrink-0"
+          >
+            Tekrar Dene
+          </button>
+        </div>
+      )}
+
+      {/* Canlı Havuz Boşsa (İlk Üyeler Beklenirken) Dürüst Durum Ekranı */}
+      {!isUsingPreview && liveMatches.length === 0 && !isLoadingLive ? (
+        <div className="bg-white rounded-lg border border-[#E2DDD3] p-8 sm:p-12 text-center max-w-2xl mx-auto space-y-4">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#1B4D3E]">
+            Canlı Üye Havuzu
+          </p>
+          <h2 className="font-serif text-2xl font-bold text-[#141413]">
+            Tercihlerine uyan ilk üyeler bekleniyor
+          </h2>
+          <p className="text-xs sm:text-sm text-[#5C574F] leading-relaxed max-w-lg mx-auto">
+            Profilin, 9 soru yanıtların ve kırmızı çizgilerin Türkiye sunucusuna kaydedildi. Aradığın kriterlere uyan yeni gerçek üyeler katıldıkça burada listelenecek. Dilersen sistemin nasıl çalıştığını görmek için örnek profilleri inceleyebilirsin.
+          </p>
+          <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
+            {profile.serverSessionToken && (
+              <button
+                type="button"
+                onClick={onRefreshLiveMatches}
+                className="px-5 py-2.5 rounded-md bg-[#1B4D3E] hover:bg-[#143B2F] text-white text-xs font-semibold inline-flex items-center gap-2 transition-colors"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Listeyi Yenile</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowPreviewMode(true)}
+              className="px-5 py-2.5 rounded-md border border-[#141413] text-[#141413] hover:bg-[#141413] hover:text-white text-xs font-semibold transition-colors"
+            >
+              Örnek Profilleri İncele
+            </button>
+          </div>
+        </div>
+      ) : visibleMatches.length === 0 && !isLoadingLive ? (
+        <div className="bg-white rounded-lg border border-[#E2DDD3] p-10 text-center space-y-3">
+          <p className="font-serif text-lg font-bold text-[#141413]">
             Seçtiğin filtrelere uyan aday bulunamadı.
           </p>
-          <p className="text-xs sm:text-sm text-zinc-500 max-w-md mx-auto">
-            Şehir filtresini, "Sadece Sicili Yüklüler" seçimini veya kırmızı çizgi tercihlerini esneterek diğer adayları görebilirsin.
+          <p className="text-xs sm:text-sm text-[#5C574F] max-w-md mx-auto">
+            Şehir, adli sicil veya kırmızı çizgi filtrelerini sıfırlayarak diğer adayları görebilirsin.
           </p>
           <button
             type="button"
             onClick={resetAllFilters}
-            className="px-5 py-2.5 rounded-xl bg-[#0F6E45] hover:bg-[#0b5736] text-white text-xs font-bold transition-colors"
+            className="px-5 py-2.5 rounded-md bg-[#141413] hover:bg-[#2A2A28] text-white text-xs font-semibold transition-colors"
           >
-            Tüm Filtreleri Sıfırla
+            Filtreleri Sıfırla
           </button>
         </div>
       ) : (
@@ -316,7 +479,24 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
               firstMessageIdea,
             } = item;
 
-            const reqState = contactRequests[candidate.id] || 'none';
+            const reqState =
+              contactRequests[candidate.id] || candidate.relationState || 'none';
+            const liveUnlocked = unlockedLiveContacts[candidate.id];
+            const effectivePlatform =
+              liveUnlocked?.platform || candidate.preferredContactPlatform;
+            const effectiveWhatsapp =
+              liveUnlocked?.platform === 'whatsapp'
+                ? liveUnlocked.value
+                : candidate.whatsappNumber;
+            const effectiveInstagram =
+              liveUnlocked?.platform === 'instagram'
+                ? liveUnlocked.value
+                : candidate.instagramHandle;
+            const effectiveEmail =
+              liveUnlocked?.platform === 'email'
+                ? liveUnlocked.value
+                : candidate.emailAddress;
+
             const isCriminalUploaded = candidate.criminalRecord.uploaded;
             const isCriminalReportUnlocked = Boolean(
               unlockedCriminalReportIds[candidate.id]
@@ -327,128 +507,131 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
               acceptedCandidateRecords[candidate.id]
             );
             const isDetailExpanded = Boolean(expandedDetailIds[candidate.id]);
+            const isBusy = actionBusyId === candidate.id;
+            const rowActionError = actionErrorById[candidate.id];
 
-            const safeWaUrl = candidate.whatsappNumber
-              ? buildSafeContactUrl('whatsapp', candidate.whatsappNumber)
+            const safeWaUrl = effectiveWhatsapp
+              ? buildSafeContactUrl('whatsapp', effectiveWhatsapp)
               : '';
-            const safeIgUrl = candidate.instagramHandle
-              ? buildSafeContactUrl('instagram', candidate.instagramHandle)
+            const safeIgUrl = effectiveInstagram
+              ? buildSafeContactUrl('instagram', effectiveInstagram)
               : '';
-            const safeEmailUrl = candidate.emailAddress
-              ? buildSafeContactUrl('email', candidate.emailAddress)
+            const safeEmailUrl = effectiveEmail
+              ? buildSafeContactUrl('email', effectiveEmail)
               : '';
 
             return (
               <article
                 key={candidate.id}
-                className="bg-white rounded-[28px] border border-zinc-200/90 p-6 sm:p-7 shadow-sm flex flex-col justify-between transition-all hover:shadow-md"
+                className="bg-white rounded-lg border border-[#E2DDD3] p-6 flex flex-col justify-between transition-colors hover:border-[#C5BEB1]"
               >
                 <div>
-                  {/* Üst Satır: Sol (İsim & Bilgiler) | Sağ (%91 & Çok yüksek uyum) */}
-                  <div className="flex items-start justify-between gap-4">
+                  {/* Üst Satır: Sol (İsim & Bilgiler) | Sağ (% Uyum) */}
+                  <div className="flex items-start justify-between gap-4 pb-4 border-b border-[#EFECE5]">
                     <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="text-2xl sm:text-[26px] font-bold text-zinc-900 leading-tight">
-                          {candidate.firstName}
-                        </h2>
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#E6F4EC] text-[#0F6E45] text-[10px] font-bold">
-                          <CheckCircle2 className="w-3 h-3" />
-                          <span>SMS Onaylı</span>
-                        </span>
-                      </div>
-                      <p className="text-sm sm:text-[15px] text-zinc-600 leading-snug mt-1">
-                        {candidate.age} yaş · {candidate.heightCm} cm · {candidate.bodyType} ·{' '}
-                        {candidate.city} (Aslen {candidate.hometown}) · {candidate.profession}
+                      <h2 className="font-serif text-2xl font-bold text-[#141413] leading-tight">
+                        {candidate.firstName}
+                      </h2>
+                      <p className="text-xs sm:text-[13px] text-[#5C574F] leading-relaxed mt-1">
+                        {candidate.age} yaş · {candidate.heightCm} cm ·{' '}
+                        {candidate.bodyType} · {candidate.city} (Aslen{' '}
+                        {candidate.hometown})
+                        {candidate.profession && candidate.profession !== 'Üye'
+                          ? ` · ${candidate.profession}`
+                          : ''}
                       </p>
                     </div>
 
                     <div className="text-right shrink-0">
                       <span
-                        className={`text-3xl sm:text-[34px] font-bold leading-none block ${
+                        className={`font-mono text-2xl sm:text-3xl font-bold leading-none block ${
                           isBlockedByRedFilter
-                            ? 'text-[#B90E0A]'
+                            ? 'text-[#991B1B]'
                             : overallScore >= 78
-                            ? 'text-[#0F6E45]'
-                            : 'text-amber-700'
+                            ? 'text-[#1B4D3E]'
+                            : 'text-[#8C5B1A]'
                         }`}
                       >
                         %{overallScore}
                       </span>
-                      <span className="text-xs sm:text-sm font-bold text-zinc-800 block mt-1">
+                      <span className="text-xs font-semibold text-[#141413] block mt-1">
                         {verdictBadge}
                       </span>
-                      <span className="text-[11px] sm:text-xs text-zinc-500 block">
+                      <span className="text-[11px] text-[#7A746B] block">
                         {topPercentileLabel}
                       </span>
                     </div>
                   </div>
 
-                  {/* Kırmızı Çizgi Uyarısı (Tümü modunda gösterilir) */}
+                  {/* Kırmızı Çizgi Uyarısı */}
                   {isBlockedByRedFilter && blockedReasons.length > 0 && (
-                    <div className="mt-3 p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-900">
-                      <strong className="text-[#B90E0A] block mb-0.5">
-                        Kırmızı Çizgi Uyuşmazlığı:
+                    <div className="mt-4 p-3 rounded-md bg-[#FDF7F7] border-l-2 border-[#991B1B] text-xs text-[#7F1D1D]">
+                      <strong className="text-[#991B1B] block mb-0.5">
+                        Kırmızı Çizgi Uyuşmazlığı
                       </strong>
                       {blockedReasons[0]}
                     </div>
                   )}
 
-                  {/* Gri Kişisel Özellik Etiketleri */}
-                  <div className="flex flex-wrap gap-1.5 mt-4">
-                    {candidate.characterTraits.map((trait) => (
-                      <span
-                        key={trait}
-                        className="px-3 py-1 rounded-full bg-zinc-100 text-zinc-700 text-xs font-medium"
-                      >
-                        {trait}
-                      </span>
-                    ))}
-                  </div>
+                  {/* Kişisel Özellikler */}
+                  {candidate.characterTraits.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 mt-4">
+                      {candidate.characterTraits.map((trait) => (
+                        <span
+                          key={trait}
+                          className="px-2.5 py-1 rounded border border-[#E5E0D6] bg-[#FAF8F4] text-[#433F39] text-xs"
+                        >
+                          {trait}
+                        </span>
+                      ))}
+                    </div>
+                  )}
 
                   {/* Ortak İlgi Alanları */}
-                  <div className="mt-5">
-                    <h3 className="text-xs font-bold text-zinc-800 mb-2">
-                      Ortak ilgi alanlarınız ({commonInterests.length})
+                  <div className="mt-4">
+                    <h3 className="text-xs font-semibold text-[#141413] mb-2">
+                      Ortak ilgi alanları ({commonInterests.length})
                     </h3>
                     {commonInterests.length > 0 ? (
                       <div className="flex flex-wrap gap-1.5">
                         {commonInterests.map((interest) => (
                           <span
                             key={interest}
-                            className="px-3 py-1 rounded-full bg-[#E6F4EC] text-[#0F6E45] text-xs font-semibold"
+                            className="px-2.5 py-1 rounded border border-[#CFE0D7] bg-[#F3F8F5] text-[#1B4D3E] text-xs font-medium"
                           >
                             {interest}
                           </span>
                         ))}
                       </div>
                     ) : (
-                      <p className="text-xs text-zinc-500">
-                        Henüz birebir örtüşen ilgi alanı yok; adayın hobileri:{' '}
-                        {candidate.interests.slice(0, 3).join(', ')}.
+                      <p className="text-xs text-[#6B665D]">
+                        {candidate.interests.length > 0
+                          ? `İlgi alanları: ${candidate.interests.slice(0, 4).join(', ')}`
+                          : 'Ortak ilgi alanı bilgisi henüz girilmedi.'}
                       </p>
                     )}
                   </div>
 
                   {/* Uyumlu & Farklı Konular */}
                   {matchedTopicsWithStar.length > 0 && (
-                    <div className="mt-4 text-xs sm:text-[13px] leading-relaxed text-zinc-700">
-                      <strong className="text-[#0F6E45] font-bold">
-                        Uyumlu olduğunuz konular:{' '}
+                    <div className="mt-4 text-xs leading-relaxed text-[#433F39]">
+                      <strong className="text-[#1B4D3E] font-semibold">
+                        Uyumlu konular:{' '}
                       </strong>
                       <span>{matchedTopicsWithStar.join(', ')}</span>
                     </div>
                   )}
 
                   {differingTopicsWithStar.length > 0 && (
-                    <div className="mt-2.5 text-xs sm:text-[13px] leading-relaxed text-zinc-700">
-                      <strong className="text-[#9A5B13] font-bold">
-                        Farklı olduğunuz konular:{' '}
+                    <div className="mt-2 text-xs leading-relaxed text-[#433F39]">
+                      <strong className="text-[#8C5B1A] font-semibold">
+                        Farklı konular:{' '}
                       </strong>
                       <span>{differingTopicsWithStar.join(', ')}</span>
                     </div>
                   )}
 
-                  {/* Açılır Detaylı Uyum Analizi (Kategori Barları) */}
+                  {/* Detaylı Uyum Analizi */}
                   <div className="mt-4">
                     <button
                       type="button"
@@ -458,12 +641,12 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                           [candidate.id]: !prev[candidate.id],
                         }))
                       }
-                      className="text-xs font-bold text-zinc-700 hover:text-zinc-900 inline-flex items-center gap-1"
+                      className="text-xs font-semibold text-[#4F4A43] hover:text-[#141413] inline-flex items-center gap-1"
                     >
                       <span>
                         {isDetailExpanded
-                          ? 'Detaylı Uyum Grafiğini Gizle'
-                          : 'Detaylı Uyum Grafiğini Gör'}
+                          ? 'Kategori uyumunu gizle'
+                          : 'Kategori uyumunu incele'}
                       </span>
                       {isDetailExpanded ? (
                         <ChevronUp className="w-3.5 h-3.5" />
@@ -473,31 +656,23 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                     </button>
 
                     {isDetailExpanded && (
-                      <div className="mt-3 p-3.5 rounded-2xl bg-[#FAF8F5] border border-zinc-200/80 space-y-2.5 animate-section-enter">
+                      <div className="mt-3 p-3.5 rounded-md bg-[#FAF8F4] border border-[#E5E0D6] space-y-2.5 animate-section-enter">
                         {categoryScores.map((cat) => (
                           <div key={cat.category} className="space-y-1">
-                            <div className="flex items-center justify-between text-[11px] font-semibold text-zinc-700">
+                            <div className="flex items-center justify-between text-[11px] font-medium text-[#433F39]">
                               <span>{cat.label}</span>
-                              <span
-                                className={
-                                  cat.score >= 75
-                                    ? 'text-[#0F6E45]'
-                                    : cat.score >= 55
-                                    ? 'text-amber-700'
-                                    : 'text-[#B90E0A]'
-                                }
-                              >
+                              <span className="font-mono font-semibold text-[#141413]">
                                 %{cat.score}
                               </span>
                             </div>
-                            <div className="w-full h-1.5 bg-zinc-200 rounded-full overflow-hidden">
+                            <div className="w-full h-1 bg-[#E5E0D6] overflow-hidden">
                               <div
-                                className={`h-full rounded-full transition-all duration-300 ${
+                                className={`h-full transition-all duration-300 ${
                                   cat.score >= 75
-                                    ? 'bg-[#0F6E45]'
+                                    ? 'bg-[#1B4D3E]'
                                     : cat.score >= 55
-                                    ? 'bg-amber-500'
-                                    : 'bg-[#B90E0A]'
+                                    ? 'bg-[#A1732E]'
+                                    : 'bg-[#991B1B]'
                                 }`}
                                 style={{ width: `${cat.score}%` }}
                               />
@@ -508,20 +683,18 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                     )}
                   </div>
 
-                  {/* Adli Sicil Durumu: "Yüklendi" (Ücretli Detay Kilidi) veya "Yüklenmedi" */}
-                  <div className="mt-4 p-3.5 rounded-2xl bg-[#FAF8F5] border border-zinc-200/90 space-y-2.5">
+                  {/* Adli Sicil Durumu */}
+                  <div className="mt-4 p-3.5 rounded-md bg-[#FAF8F4] border border-[#E5E0D6] space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      {isCriminalUploaded ? (
-                        <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0F6E45]">
-                          <ShieldCheck className="w-4 h-4 shrink-0" />
-                          <span>Adli Sicil Belgesi: Yüklendi</span>
-                        </div>
-                      ) : (
-                        <div className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-800">
-                          <FileWarning className="w-4 h-4 shrink-0" />
-                          <span>Adli Sicil Belgesi: Yüklenmedi</span>
-                        </div>
-                      )}
+                      <span
+                        className={`text-xs font-semibold ${
+                          isCriminalUploaded ? 'text-[#1B4D3E]' : 'text-[#6B665D]'
+                        }`}
+                      >
+                        {isCriminalUploaded
+                          ? 'Adli Sicil Belgesi: Yüklendi'
+                          : 'Adli Sicil Belgesi: Yüklenmedi'}
+                      </span>
 
                       {isCriminalUploaded && !isCriminalReportUnlocked && (
                         <button
@@ -532,35 +705,32 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                               name: candidate.firstName,
                             })
                           }
-                          className="px-3 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-[11px] font-bold flex items-center gap-1.5 transition-colors"
+                          className="px-3 py-1.5 rounded bg-[#141413] hover:bg-[#2A2A28] text-white text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors"
                         >
                           <Lock className="w-3 h-3" />
-                          <span>Belge Detayını Gör (₺49,90)</span>
+                          <span>Detayı Gör (₺49,90)</span>
                         </button>
                       )}
 
                       {isCriminalUploaded && isCriminalReportUnlocked && (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#0F6E45]">
-                          <Eye className="w-3.5 h-3.5" />
-                          <span>Detay Açıldı</span>
+                        <span className="text-[11px] font-semibold text-[#1B4D3E]">
+                          Detay açık
                         </span>
                       )}
                     </div>
 
                     {isCriminalUploaded && isCriminalReportUnlocked && (
-                      <div className="pt-2 border-t border-zinc-200 text-xs animate-section-enter">
+                      <div className="pt-2 border-t border-[#E5E0D6] text-xs animate-section-enter">
                         {candidate.criminalRecord.clean ? (
-                          <p className="text-[#0F6E45] font-medium">
-                            e-Devlet Barkod Doğrulaması (
-                            {candidate.criminalRecord.barcodeMasked || 'e-Devlet Onaylı'}): Adli sicil ve arşiv kaydı yoktur.
+                          <p className="text-[#1B4D3E]">
+                            e-Devlet Barkod ({candidate.criminalRecord.barcodeMasked || 'Doğrulandı'}): Adli sicil ve arşiv kaydı yoktur.
                           </p>
                         ) : (
-                          <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-950">
-                            <div className="flex items-center gap-1.5 font-bold text-[#B90E0A]">
-                              <ShieldAlert className="w-4 h-4 shrink-0" />
-                              <span>DİKKAT: Adli Sicil Kaydı Mevcuttur</span>
-                            </div>
-                            <p className="text-[11px] text-red-900 mt-0.5">
+                          <div className="p-2.5 rounded bg-[#FDF2F2] border border-[#F2CACA] text-[#7F1D1D]">
+                            <strong className="text-[#991B1B] block">
+                              Adli Sicil Kaydı Mevcuttur
+                            </strong>
+                            <p className="text-[11px] mt-0.5">
                               {candidate.criminalRecord.recordSummary}
                             </p>
                           </div>
@@ -569,17 +739,24 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                     )}
                   </div>
 
-                  <p className="mt-2.5 text-[11px] text-zinc-400">
-                    Uyum puanı {evaluatedTopicsCount} gerçek kriter üzerinden hesaplandı.
+                  <p className="mt-2.5 text-[11px] text-[#8B857B]">
+                    {evaluatedTopicsCount} kriter üzerinden hesaplandı.
                   </p>
                 </div>
 
-                {/* Alt Butonlar: İlgileniyorum | Geç | Engelle */}
-                <div className="mt-5 pt-4 border-t border-zinc-100">
+                {/* Alt Aksiyonlar: İlgileniyorum | Geç | Engelle */}
+                <div className="mt-5 pt-4 border-t border-[#EFECE5] space-y-2.5">
+                  {rowActionError && (
+                    <div className="p-2.5 rounded-md bg-[#FDF2F2] border border-[#F2CACA] text-xs text-[#991B1B] flex items-center gap-2">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>{rowActionError}</span>
+                    </div>
+                  )}
+
                   {reqState === 'none' && (
                     <div className="space-y-3">
                       {isCriminalReportUnlocked && candidateHasRecord && (
-                        <label className="flex items-start gap-2 p-2.5 rounded-xl bg-red-50 border border-red-200 cursor-pointer text-xs text-red-950">
+                        <label className="flex items-start gap-2 p-2.5 rounded-md bg-[#FDF2F2] border border-[#F2CACA] cursor-pointer text-xs text-[#7F1D1D]">
                           <input
                             type="checkbox"
                             checked={isCandidateRecordAccepted}
@@ -589,7 +766,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                                 [candidate.id]: e.target.checked,
                               }))
                             }
-                            className="mt-0.5 w-4 h-4 accent-[#B90E0A] shrink-0"
+                            className="mt-0.5 w-4 h-4 accent-[#991B1B] shrink-0"
                           />
                           <span>
                             Adli sicil kaydını gördüm ve kabul ederek iletişime geçmek istiyorum.
@@ -597,38 +774,42 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                         </label>
                       )}
 
-                      <div className="grid grid-cols-12 gap-2.5">
+                      <div className="grid grid-cols-12 gap-2">
                         <button
                           type="button"
                           disabled={
-                            isCriminalReportUnlocked &&
-                            candidateHasRecord &&
-                            !isCandidateRecordAccepted
+                            isBusy ||
+                            (isCriminalReportUnlocked &&
+                              candidateHasRecord &&
+                              !isCandidateRecordAccepted)
                           }
-                          onClick={() => handleRequestContact(candidate.id)}
-                          className={`col-span-6 py-3 px-4 rounded-xl text-sm font-bold transition-all ${
-                            isCriminalReportUnlocked &&
-                            candidateHasRecord &&
-                            !isCandidateRecordAccepted
-                              ? 'bg-zinc-200 text-zinc-400 cursor-not-allowed'
-                              : 'bg-[#0F6E45] hover:bg-[#0b5736] text-white'
+                          onClick={() => handleRequestContact(item)}
+                          className={`col-span-6 py-2.5 px-3 rounded-md text-xs sm:text-sm font-semibold transition-colors ${
+                            isBusy ||
+                            (isCriminalReportUnlocked &&
+                              candidateHasRecord &&
+                              !isCandidateRecordAccepted)
+                              ? 'bg-[#E5E0D6] text-[#9A9488] cursor-not-allowed'
+                              : 'bg-[#1B4D3E] hover:bg-[#143B2F] text-white'
                           }`}
                         >
-                          İlgileniyorum
+                          {isBusy ? 'Gönderiliyor...' : 'İlgileniyorum'}
                         </button>
 
                         <button
                           type="button"
-                          onClick={() => handlePassCandidate(candidate.id, 'passed')}
-                          className="col-span-3 py-3 px-3 rounded-xl border border-zinc-300 bg-white hover:bg-zinc-50 text-zinc-800 text-sm font-semibold"
+                          disabled={isBusy}
+                          onClick={() => handlePassCandidate(item, 'passed')}
+                          className="col-span-3 py-2.5 px-2 rounded-md border border-[#D4CEC3] bg-white hover:border-[#141413] text-[#433F39] text-xs sm:text-sm font-semibold transition-colors"
                         >
                           Geç
                         </button>
 
                         <button
                           type="button"
-                          onClick={() => handlePassCandidate(candidate.id, 'blocked')}
-                          className="col-span-3 py-3 px-3 rounded-xl border border-zinc-300 bg-white hover:bg-red-50 hover:text-[#B90E0A] text-zinc-800 text-sm font-semibold"
+                          disabled={isBusy}
+                          onClick={() => handlePassCandidate(item, 'blocked')}
+                          className="col-span-3 py-2.5 px-2 rounded-md border border-[#D4CEC3] bg-white hover:border-[#991B1B] hover:text-[#991B1B] text-[#433F39] text-xs sm:text-sm font-semibold transition-colors"
                         >
                           Engelle
                         </button>
@@ -638,38 +819,45 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
 
                   {reqState === 'requested' && (
                     <div className="space-y-2.5 animate-section-enter">
-                      <div className="p-3 rounded-xl bg-[#FAF8F5] border border-zinc-200 text-xs text-zinc-700">
-                        <strong>Tanışma İsteği Gönderildi:</strong> {candidate.firstName} de onayladığında seçtiği iletişim kanalı açılacak.
+                      <div className="p-3 rounded-md bg-[#FAF8F4] border border-[#E2DDD3] text-xs text-[#433F39]">
+                        <strong className="text-[#141413]">
+                          Tanışma isteğin gönderildi.
+                        </strong>{' '}
+                        {candidate.firstName} de onayladığında seçtiği iletişim kanalı burada açılacak.
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => handleConfirmMutualDemo(candidate.id)}
-                        className="w-full py-2.5 px-4 rounded-xl border border-[#0F6E45] bg-[#E6F4EC] text-[#0F6E45] text-xs font-bold hover:bg-emerald-100 transition-colors"
-                      >
-                        Karşılıklı Onay Önizlemesini Aç →
-                      </button>
+                      {!candidate.isRealUser && (
+                        <button
+                          type="button"
+                          onClick={() => handleConfirmMutualDemo(candidate.id)}
+                          className="w-full py-2.5 px-4 rounded-md border border-[#1B4D3E] bg-[#F3F8F5] text-[#1B4D3E] text-xs font-semibold hover:bg-[#E6F1EB] transition-colors"
+                        >
+                          Karşılıklı Onay Önizlemesini Aç →
+                        </button>
+                      )}
                     </div>
                   )}
 
                   {reqState === 'mutual_unlocked' && (
-                    <div className="p-4 rounded-2xl bg-[#0F6E45] text-white space-y-3 animate-section-enter">
-                      <div className="flex items-center justify-between text-[11px] font-semibold text-emerald-100">
-                        <span className="flex items-center gap-1.5">
+                    <div className="p-4 rounded-md bg-[#1B4D3E] text-white space-y-3 animate-section-enter">
+                      <div className="flex items-center justify-between text-[11px] font-medium text-[#D2E6DC]">
+                        <span className="inline-flex items-center gap-1.5">
                           <Unlock className="w-3.5 h-3.5" />
-                          Karşılıklı Eşleşme Onaylandı
+                          <span>Karşılıklı eşleşme onaylandı</span>
                         </span>
-                        <span>İletişim Kanalı Açık</span>
+                        <span>İletişim açık</span>
                       </div>
 
-                      {/* Tek Tıkla Kopyalanabilir İlk Mesaj Önerisi */}
-                      <div className="p-2.5 rounded-xl bg-black/20 text-[11px] text-emerald-50 flex items-start justify-between gap-2">
+                      {/* İlk Mesaj Önerisi */}
+                      <div className="p-2.5 rounded bg-black/20 text-[11px] text-[#EEF5F1] flex items-start justify-between gap-2">
                         <span className="leading-relaxed italic">{firstMessageIdea}</span>
                         <button
                           type="button"
-                          onClick={() => handleCopyIcebreaker(candidate.id, firstMessageIdea)}
+                          onClick={() =>
+                            handleCopyIcebreaker(candidate.id, firstMessageIdea)
+                          }
                           title="İlk mesaj önerisini kopyala"
-                          className="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white shrink-0"
+                          className="p-1.5 rounded bg-white/15 hover:bg-white/25 text-white shrink-0"
                         >
                           {copiedId === candidate.id ? (
                             <Check className="w-3.5 h-3.5" />
@@ -680,53 +868,50 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                       </div>
 
                       <div className="space-y-1.5">
-                        {candidate.preferredContactPlatform === 'whatsapp' &&
-                          candidate.whatsappNumber && (
-                            <a
-                              href={safeWaUrl || '#'}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="w-full py-2.5 px-3 rounded-xl bg-white text-[#0F6E45] text-xs font-bold flex items-center justify-between gap-2"
-                            >
-                              <span className="flex items-center gap-2 truncate">
-                                <Phone className="w-3.5 h-3.5 shrink-0" />
-                                <span>Telefon / WhatsApp: {candidate.whatsappNumber}</span>
-                              </span>
-                              <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                            </a>
-                          )}
+                        {effectivePlatform === 'whatsapp' && effectiveWhatsapp && (
+                          <a
+                            href={safeWaUrl || '#'}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="w-full py-2.5 px-3 rounded bg-white text-[#141413] text-xs font-semibold flex items-center justify-between gap-2"
+                          >
+                            <span className="flex items-center gap-2 truncate">
+                              <Phone className="w-3.5 h-3.5 text-[#1B4D3E] shrink-0" />
+                              <span>WhatsApp: {effectiveWhatsapp}</span>
+                            </span>
+                            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                          </a>
+                        )}
 
-                        {candidate.preferredContactPlatform === 'instagram' &&
-                          candidate.instagramHandle && (
-                            <a
-                              href={safeIgUrl || '#'}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="w-full py-2.5 px-3 rounded-xl bg-white text-zinc-900 text-xs font-bold flex items-center justify-between gap-2"
-                            >
-                              <span className="flex items-center gap-2 truncate">
-                                <Instagram className="w-3.5 h-3.5 shrink-0" />
-                                <span>
-                                  Instagram: @{candidate.instagramHandle.replace(/^@/, '')}
-                                </span>
+                        {effectivePlatform === 'instagram' && effectiveInstagram && (
+                          <a
+                            href={safeIgUrl || '#'}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="w-full py-2.5 px-3 rounded bg-white text-[#141413] text-xs font-semibold flex items-center justify-between gap-2"
+                          >
+                            <span className="flex items-center gap-2 truncate">
+                              <Instagram className="w-3.5 h-3.5 shrink-0" />
+                              <span>
+                                Instagram: @{effectiveInstagram.replace(/^@/, '')}
                               </span>
-                              <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                            </a>
-                          )}
+                            </span>
+                            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                          </a>
+                        )}
 
-                        {candidate.preferredContactPlatform === 'email' &&
-                          candidate.emailAddress && (
-                            <a
-                              href={safeEmailUrl || '#'}
-                              className="w-full py-2.5 px-3 rounded-xl bg-white text-[#0F6E45] text-xs font-bold flex items-center justify-between gap-2"
-                            >
-                              <span className="flex items-center gap-2 truncate">
-                                <Mail className="w-3.5 h-3.5 shrink-0" />
-                                <span>E-posta: {candidate.emailAddress}</span>
-                              </span>
-                              <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                            </a>
-                          )}
+                        {effectivePlatform === 'email' && effectiveEmail && (
+                          <a
+                            href={safeEmailUrl || '#'}
+                            className="w-full py-2.5 px-3 rounded bg-white text-[#141413] text-xs font-semibold flex items-center justify-between gap-2"
+                          >
+                            <span className="flex items-center gap-2 truncate">
+                              <Mail className="w-3.5 h-3.5 text-[#1B4D3E] shrink-0" />
+                              <span>E-posta: {effectiveEmail}</span>
+                            </span>
+                            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                          </a>
+                        )}
                       </div>
                     </div>
                   )}
@@ -737,48 +922,49 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
         </div>
       )}
 
-      {/* Ücretli Adli Sicil Detay Kilidi Onay Modalı */}
+      {/* Adli Sicil Detay Görüntüleme Onay Modalı */}
       {pendingPayModalCandidate && (
         <div
-          className="fixed inset-0 z-50 bg-zinc-950/60 backdrop-blur-sm flex items-center justify-center p-4 animate-section-enter"
+          className="fixed inset-0 z-50 bg-[#141413]/55 backdrop-blur-[2px] flex items-center justify-center p-4 animate-section-enter"
           role="dialog"
           aria-modal="true"
         >
-          <div className="bg-white rounded-[28px] border border-zinc-200 p-6 max-w-md w-full shadow-xl space-y-4">
+          <div className="bg-white rounded-lg border border-[#D8D2C7] p-6 max-w-md w-full space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <span className="text-[11px] font-bold uppercase tracking-wider text-[#0F6E45]">
-                  ADLİ SİCİL DETAY GÖRÜNTÜLEME
-                </span>
-                <h3 className="text-lg font-bold text-zinc-900 mt-0.5">
-                  {pendingPayModalCandidate.name} — e-Devlet Doğrulama Detayı
+                <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#1B4D3E]">
+                  Adli Sicil Detayı
+                </p>
+                <h3 className="font-serif text-xl font-bold text-[#141413] mt-0.5">
+                  {pendingPayModalCandidate.name} · Doğrulama Sonucu
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setPendingPayModalCandidate(null)}
-                className="p-1.5 rounded-xl border border-zinc-200 text-zinc-500 hover:text-zinc-900"
+                className="p-1.5 rounded-md border border-[#E2DDD3] text-[#5C574F] hover:text-[#141413]"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <p className="text-xs text-zinc-600 leading-relaxed">
-              Bu aday sisteme resmi e-Devlet Adli Sicil belgesini yüklemiştir. Belgenin maskeli barkod doğrulama sonucunu görüntülemek <strong>₺49,90</strong> tek seferlik ücrete tabidir.
+            <p className="text-xs text-[#4F4A43] leading-relaxed">
+              Bu üye sisteme resmi e-Devlet Adli Sicil belgesini yüklemiştir. Belgenin maskeli barkod doğrulama sonucunu görüntülemek{' '}
+              <strong>₺49,90</strong> tek seferlik ücrete tabidir.
             </p>
 
             <div className="flex items-center gap-2.5 pt-2">
               <button
                 type="button"
                 onClick={() => setPendingPayModalCandidate(null)}
-                className="px-4 py-3 rounded-xl border border-zinc-300 text-zinc-700 text-xs font-semibold"
+                className="px-4 py-2.5 rounded-md border border-[#D4CEC3] text-[#433F39] text-xs font-semibold"
               >
                 Vazgeç
               </button>
               <button
                 type="button"
                 onClick={handleConfirmPaidUnlock}
-                className="flex-1 py-3 px-4 rounded-xl bg-[#0F6E45] hover:bg-[#0b5736] text-white text-xs font-bold transition-colors"
+                className="flex-1 py-2.5 px-4 rounded-md bg-[#1B4D3E] hover:bg-[#143B2F] text-white text-xs font-semibold transition-colors"
               >
                 Onayla ve Detayı Aç (₺49,90)
               </button>

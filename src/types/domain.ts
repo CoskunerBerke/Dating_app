@@ -156,6 +156,8 @@ export interface CriminalRecordAnalysis {
 export interface CandidateProfile {
   id: string;
   poolCode: string;
+  isRealUser?: boolean;
+  relationState?: 'none' | 'requested' | 'mutual_unlocked';
   firstName: string;
   lastNameInitial: string; // Örn: "Y."
   gender: 'kadin' | 'erkek';
