@@ -54,6 +54,8 @@ services:
       DATABASE_URL: postgres://mizan_app:${POSTGRES_PASSWORD}@postgres-tr:5432/mizan_tr_vault
       DATABASE_SSL: "false"
       VAULT_MASTER_KEY_HEX: ${VAULT_MASTER_KEY_HEX:?64 karakter hex master key zorunludur}
+      VAULT_RSA_PUBLIC_KEY_B64: ${VAULT_RSA_PUBLIC_KEY_B64:-}
+      VAULT_RSA_PRIVATE_KEY_B64: ${VAULT_RSA_PRIVATE_KEY_B64:-}
       SMS_HMAC_SECRET: ${SMS_HMAC_SECRET:?64 karakter hex HMAC secret zorunludur}
       OTP_SANDBOX_MODE: ${OTP_SANDBOX_MODE:-false}
       SMS_SANDBOX_MODE: ${SMS_SANDBOX_MODE:-false}

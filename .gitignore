@@ -8,3 +8,7 @@ dist-ssr
 .DS_Store
 Bilgiler.txt
 *.secrets.txt
+*.pem
+*.key
+keys/
+budevir_rsa2048_*

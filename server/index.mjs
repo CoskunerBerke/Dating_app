@@ -8,6 +8,8 @@ import {
   generateCsprngCode6,
   generateSecureHex,
   hmacSha256Hex,
+  isBufferRsa2048Envelope,
+  isRsa2048VaultActive,
   signToken,
   timingSafeEqualStr,
   verifyToken,
@@ -230,6 +232,84 @@ async function ensureSchemaMigrations() {
           );
         } catch {
           // Bireysel satır uyarısını yut, sunucu açılışını durdurma
+        }
+      }
+
+      // RSA-2048 (BDR2) aktifse eski AES-256-GCM satırlarını otomatik RSA-2048 hibrit zarfa yükselt
+      if (isRsa2048VaultActive()) {
+        await client.query(`SELECT set_config('app.server_query_scope', 'login_lookup', true)`);
+        const profRows = await client.query(
+          `SELECT id, blind_user_token, encrypted_last_name, encrypted_phone_number,
+                  encrypted_email, encrypted_birth_date, encrypted_instagram
+           FROM kullanici_profilleri`
+        );
+        for (const pRow of profRows.rows) {
+          try {
+            const needsUpgrade =
+              !isBufferRsa2048Envelope(pRow.encrypted_last_name) ||
+              !isBufferRsa2048Envelope(pRow.encrypted_phone_number) ||
+              !isBufferRsa2048Envelope(pRow.encrypted_email) ||
+              !isBufferRsa2048Envelope(pRow.encrypted_birth_date) ||
+              (pRow.encrypted_instagram && !isBufferRsa2048Envelope(pRow.encrypted_instagram));
+            if (!needsUpgrade) continue;
+
+            const decLast = decryptFieldAes256Gcm(pRow.encrypted_last_name);
+            const decPhone = decryptFieldAes256Gcm(pRow.encrypted_phone_number);
+            const decEmail = decryptFieldAes256Gcm(pRow.encrypted_email);
+            const decBirth = decryptFieldAes256Gcm(pRow.encrypted_birth_date);
+            const decIg = pRow.encrypted_instagram
+              ? decryptFieldAes256Gcm(pRow.encrypted_instagram)
+              : null;
+
+            await client.query(`SELECT set_config('app.current_blind_user_token', $1, true)`, [
+              pRow.blind_user_token,
+            ]);
+            await client.query(
+              `UPDATE kullanici_profilleri
+               SET encrypted_last_name = $2,
+                   encrypted_phone_number = $3,
+                   encrypted_email = $4,
+                   encrypted_birth_date = $5,
+                   encrypted_instagram = $6
+               WHERE id = $1`,
+              [
+                pRow.id,
+                decLast !== null ? encryptFieldAes256Gcm(decLast) : pRow.encrypted_last_name,
+                decPhone !== null
+                  ? encryptFieldAes256Gcm(decPhone || 'BELIRTILMEDI')
+                  : pRow.encrypted_phone_number,
+                decEmail !== null ? encryptFieldAes256Gcm(decEmail) : pRow.encrypted_email,
+                decBirth !== null ? encryptFieldAes256Gcm(decBirth) : pRow.encrypted_birth_date,
+                decIg !== null ? encryptFieldAes256Gcm(decIg) : pRow.encrypted_instagram,
+              ]
+            );
+          } catch {
+            // Bireysel satır uyarısı açılışı durdurmaz
+          }
+        }
+
+        await client.query(`SELECT set_config('app.server_query_scope', 'match_engine_read', true)`);
+        const ansRows = await client.query(
+          `SELECT id, blind_user_token, encrypted_payload
+           FROM kullanici_cevaplari
+           WHERE encrypted_payload IS NOT NULL`
+        );
+        for (const aRow of ansRows.rows) {
+          try {
+            if (isBufferRsa2048Envelope(aRow.encrypted_payload)) continue;
+            const plain = decryptFieldAes256Gcm(aRow.encrypted_payload);
+            if (!plain) continue;
+            const upgraded = encryptFieldAes256Gcm(plain);
+            await client.query(`SELECT set_config('app.current_blind_user_token', $1, true)`, [
+              aRow.blind_user_token,
+            ]);
+            await client.query(
+              `UPDATE kullanici_cevaplari SET encrypted_payload = $1 WHERE id = $2`,
+              [upgraded, aRow.id]
+            );
+          } catch {
+            // Bireysel satır uyarısı açılışı durdurmaz
+          }
         }
       }
       await client.query('COMMIT');
@@ -622,7 +702,7 @@ function decryptChosenContact(profileRow) {
     return { platform: 'email', value: val || '' };
   }
   const val = decryptFieldAes256Gcm(profileRow.encrypted_phone_number);
-  return { platform: 'whatsapp', value: val || '' };
+  return { platform: 'whatsapp', value: val && val !== 'BELIRTILMEDI' ? val : '' };
 }
 
 function decodeStoredAnswerRow(row) {
@@ -1538,7 +1618,7 @@ const server = http.createServer(async (req, res) => {
           emailBlindHash,
           firstName,
           encryptFieldAes256Gcm(lastName),
-          encryptFieldAes256Gcm(normPhone || ''),
+          encryptFieldAes256Gcm(normPhone || 'BELIRTILMEDI'),
           encryptFieldAes256Gcm(email),
           encryptFieldAes256Gcm(birthDate),
           instagramHandle ? encryptFieldAes256Gcm(instagramHandle) : null,
@@ -1690,7 +1770,7 @@ const server = http.createServer(async (req, res) => {
           firstName,
           encryptFieldAes256Gcm(lastName),
           phoneHash,
-          encryptFieldAes256Gcm(normPhone || ''),
+          encryptFieldAes256Gcm(normPhone || 'BELIRTILMEDI'),
           encryptFieldAes256Gcm(birthDate),
           instagramHandle ? encryptFieldAes256Gcm(instagramHandle) : null,
           hometown,
@@ -2068,7 +2148,12 @@ process.on('SIGINT', gracefulShutdown);
 ensureSchemaMigrations()
   .then(() => {
     server.listen(PORT, BIND_HOST, () => {
-      console.log(`[BUDEVİR TR-API] ${SERVER_REGION} üzerinde http://${BIND_HOST}:${PORT} dinleniyor.`);
+      const vaultMode = isRsa2048VaultActive()
+        ? 'RSA-2048-OAEP-SHA256 + AES-256-GCM (BDR2)'
+        : 'AES-256-GCM (RSA-2048 anahtarı bekleniyor)';
+      console.log(
+        `[BUDEVİR TR-API] ${SERVER_REGION} üzerinde http://${BIND_HOST}:${PORT} dinleniyor | Kasa: ${vaultMode}`
+      );
     });
   })
   .catch((err) => {
