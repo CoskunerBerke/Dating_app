@@ -249,13 +249,13 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
           {/* Editoryal Giriş Başlığı */}
           <div className="space-y-3 border-b border-[#E2DDD3] pb-7">
             <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#1B4D3E]">
-              Başlamadan Önce · 6698 Sayılı KVKK Aydınlatma ve Açık Rıza
+              BuDevir · Bu devirde bulmak zor.
             </p>
             <h1 className="font-serif text-3xl sm:text-4xl font-bold tracking-tight text-[#141413] leading-[1.15]">
-              Değerlerinle uyumlu, güvenli tanışma.
+              Bu devirde iyi bir insan bulmak zor.
             </h1>
             <p className="text-sm sm:text-[15px] text-[#57524A] leading-relaxed max-w-2xl">
-              BuDevir’de 6 haneli e-posta doğrulaması ve 9 soruluk kırmızı çizgi filtresiyle yalnızca temel değerlerinle uyumlu kişilerle tanışırsın. Herhangi bir kişisel veri girmeden önce aşağıdaki KVKK Aydınlatma Metni’ni inceleyip onayları tamamlaman gerekir.
+              Bu devirde değerlerinle uyumlu, güvenilir bir insan bulmak da tanımak da zor. BuDevir’de 6 haneli e-posta doğrulaması ve 9 soruluk kırmızı çizgi filtresiyle yalnızca temel çizginde buluştuğun kişilerle tanışırsın. Başlamadan önce aşağıdaki KVKK Aydınlatma Metni’ni inceleyip onayları tamamlaman gerekir.
             </p>
           </div>
 
@@ -407,7 +407,7 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
 
       <footer className="border-t border-[#E2DDD3] bg-[#F7F5F0] py-5">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 flex flex-wrap items-center justify-between gap-2 text-xs text-[#6B665D]">
-          <span>budevir.com · KVKK Başvuru: kvkk@budevir.com</span>
+          <span>BuDevir · Bu devirde bulmak zor. · KVKK: kvkk@budevir.com</span>
           <span>Türkiye Veri Merkezi · Çerezsiz & Dış Bağlantısız</span>
         </div>
       </footer>

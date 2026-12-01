@@ -132,6 +132,12 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
         return;
       }
 
+      if (loginResp.proofExpired) {
+        setEmailChallenge(null);
+        setOtpInput('');
+        setOtpExpirySec(0);
+      }
+
       setErrorMessage(loginResp.errorMessage || 'Giriş yapılamadı.');
     } finally {
       setIsVerifyingAndLoggingIn(false);
@@ -143,7 +149,7 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
       <div className="bg-white border border-[#E2DDD3] rounded-lg p-6 sm:p-8 space-y-6">
         <div className="border-b border-[#EBE6DD] pb-5">
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#1B4D3E]">
-            Üye Girişi
+            Üye Girişi · Bu devirde bulmak zor.
           </p>
           <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#141413] mt-1">
             Hesabına devam et
@@ -205,8 +211,15 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
                   autoComplete="email"
                   value={email}
                   onChange={(e) => {
+                    const nextEmail = sanitizeEmail(e.target.value);
                     setErrorMessage(null);
-                    setEmail(sanitizeEmail(e.target.value));
+                    setEmail(nextEmail);
+                    if (emailChallenge && nextEmail !== emailChallenge.normalizedEmail) {
+                      setEmailChallenge(null);
+                      setOtpInput('');
+                      setSandboxPreviewCode(null);
+                      setOtpExpirySec(0);
+                    }
                   }}
                   placeholder="ornek@eposta.com"
                   className="flex-1 px-3.5 py-3 text-sm rounded-md border border-[#D4CEC3] bg-[#FAF8F4] font-medium text-[#141413] focus:outline-none focus:border-[#141413] focus:bg-white transition-colors"
@@ -293,9 +306,19 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
                   className="w-full px-4 py-3 rounded-md border border-[#D4CEC3] bg-white font-mono text-base tracking-[0.3em] font-semibold text-center text-[#141413] focus:outline-none focus:border-[#1B4D3E]"
                 />
 
+                {otpExpirySec === 0 && (
+                  <div className="p-3 rounded-md bg-[#FAF5EB] border border-[#E6D6B5] text-xs text-[#5C3D0E]">
+                    Bu kodun süresi doldu. Yukarıdan <strong>Yeni Kod Gönder</strong> butonuna tıklayarak yeni kod isteyebilirsin.
+                  </div>
+                )}
+
                 <button
                   type="submit"
-                  disabled={isVerifyingAndLoggingIn || otpInput.length !== 6}
+                  disabled={
+                    isVerifyingAndLoggingIn ||
+                    otpInput.length !== 6 ||
+                    otpExpirySec === 0
+                  }
                   className="w-full py-3.5 px-5 rounded-md bg-[#1B4D3E] hover:bg-[#143B2F] disabled:opacity-45 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
                 >
                   <span>

@@ -92,6 +92,18 @@ export function normalizeEmailInput(raw) {
 export function isValidStrictEmail(email) {
   if (!email || email.length < 6 || email.length > 100) return false;
   if (email.includes('..') || email.startsWith('.') || email.endsWith('.')) return false;
+  const parts = email.split('@');
+  if (parts.length !== 2) return false;
+  const [local, domain] = parts;
+  if (
+    local.startsWith('.') ||
+    local.endsWith('.') ||
+    domain.startsWith('.') ||
+    domain.startsWith('-') ||
+    domain.endsWith('-')
+  ) {
+    return false;
+  }
   return /^[a-z0-9._%+-]{2,64}@[a-z0-9.-]{2,63}\.[a-z]{2,12}$/.test(email);
 }
 
@@ -198,7 +210,7 @@ export async function sendBuDevirOtpEmail(toEmail, otpCode) {
     'Güvenliğiniz için bu kodu kimseyle paylaşmayınız.',
     '',
     'Bu isteği siz yapmadıysanız bu e-postayı güvenle yok sayabilirsiniz.',
-    'budevir.com · %100 Türkiye İçi KVKK Uyumlu Altyapı',
+    'BuDevir (budevir.com) · Bu devirde bulmak zor.',
   ].join('\n');
 
   const htmlBody = `<!doctype html>
@@ -232,7 +244,7 @@ export async function sendBuDevirOtpEmail(toEmail, otpCode) {
     </tr>
     <tr>
       <td style="padding:16px 28px;border-top:1px solid #EBE6DD;background:#FAF8F4;font-size:11px;color:#7A746B;">
-        budevir.com · Veriler Türkiye içi sunucularda saklanır · KVKK: kvkk@budevir.com
+        <strong style="color:#141413;">BuDevir</strong> · Bu devirde bulmak zor. · Veriler Türkiye sunucularında saklanır · KVKK: kvkk@budevir.com
       </td>
     </tr>
   </table>

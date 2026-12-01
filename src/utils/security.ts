@@ -155,7 +155,19 @@ export function sanitizeEmail(input: string): string {
 
 export function isValidEmail(input: string): boolean {
   const clean = sanitizeEmail(input);
-  if (clean.includes('..')) return false;
+  if (clean.length < 6 || clean.includes('..')) return false;
+  const parts = clean.split('@');
+  if (parts.length !== 2) return false;
+  const [local, domain] = parts;
+  if (
+    local.startsWith('.') ||
+    local.endsWith('.') ||
+    domain.startsWith('.') ||
+    domain.startsWith('-') ||
+    domain.endsWith('-')
+  ) {
+    return false;
+  }
   return /^[a-z0-9._%+-]{2,64}@[a-z0-9.-]{2,63}\.[a-z]{2,12}$/.test(clean);
 }
 

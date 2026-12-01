@@ -7,13 +7,48 @@ import {
 
 // =============================================================================
 // BUDEVİR (budevir.com) — %100 TÜRKİYE SUNUCUSU CANLI API İSTEMCİSİ
-// Tüm istekler same-origin (/api/*) ve X-BuDevir-Client CSRF korumasıyla gönderilir.
+// Tüm istekler same-origin (/api/*), zaman aşımı (AbortController) ve
+// X-BuDevir-Client CSRF korumasıyla gönderilir.
 // Hiçbir veri localStorage/sessionStorage veya yurt dışı sunuculara yazılmaz.
 // =============================================================================
 
 const CLIENT_SECURITY_HEADERS = {
   'X-BuDevir-Client': 'web-v1',
 };
+
+function isLocalDevelopmentHost(): boolean {
+  if (typeof window === 'undefined') return false;
+  const h = window.location.hostname;
+  return h === 'localhost' || h === '127.0.0.1';
+}
+
+function isBrowserOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs = 14_000
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function formatNetworkError(err: unknown, fallback: string): string {
+  if (isBrowserOffline()) {
+    return 'İnternet bağlantısı kesildi. Bağlantın geri geldiğinde tekrar dene.';
+  }
+  if (err instanceof DOMException && err.name === 'AbortError') {
+    return 'Sunucu yanıt süresi aşıldı. İnternet bağlantını kontrol edip tekrar dene.';
+  }
+  return fallback;
+}
 
 export async function registerUserOnTurkiyeServer(
   profile: UserSelfProfile,
@@ -24,14 +59,29 @@ export async function registerUserOnTurkiyeServer(
   consentCode?: string;
   sessionToken?: string;
   alreadyRegistered?: boolean;
+  proofExpired?: boolean;
   errorMessage?: string;
 }> {
   if (!profile.emailVerificationProof) {
-    return { synced: false };
+    if (isLocalDevelopmentHost()) {
+      return { synced: false };
+    }
+    return {
+      synced: false,
+      proofExpired: true,
+      errorMessage: 'E-posta doğrulaması eksik veya süresi doldu. Lütfen yeni doğrulama kodu iste.',
+    };
+  }
+
+  if (isBrowserOffline()) {
+    return {
+      synced: false,
+      errorMessage: 'İnternet bağlantısı yok. Bağlantın geri geldiğinde kaydı tekrar tamamlayabilirsin.',
+    };
   }
 
   try {
-    const resp = await fetch('/api/register', {
+    const resp = await fetchWithTimeout('/api/register', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -59,13 +109,17 @@ export async function registerUserOnTurkiyeServer(
       }),
     });
 
-    if (resp.status === 404) {
+    if (resp.status === 404 && isLocalDevelopmentHost()) {
       return { synced: false };
     }
 
     const contentType = resp.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
-      return { synced: false };
+      if (isLocalDevelopmentHost()) return { synced: false };
+      return {
+        synced: false,
+        errorMessage: 'Sunucu geçici olarak yanıt vermedi. Lütfen birkaç saniye sonra tekrar dene.',
+      };
     }
 
     const data = await resp.json();
@@ -73,6 +127,7 @@ export async function registerUserOnTurkiyeServer(
       return {
         synced: false,
         alreadyRegistered: Boolean(data?.alreadyRegistered),
+        proofExpired: resp.status === 401,
         errorMessage: data?.error || 'Kayıt sunucuda doğrulanamadı.',
       };
     }
@@ -83,18 +138,33 @@ export async function registerUserOnTurkiyeServer(
       consentCode: data.consentCode,
       sessionToken: data.sessionToken,
     };
-  } catch {
-    return { synced: false };
+  } catch (err) {
+    if (isLocalDevelopmentHost()) {
+      return { synced: false };
+    }
+    return {
+      synced: false,
+      errorMessage: formatNetworkError(
+        err,
+        'Sunucuya bağlanılamadı. Kaydın gönderilemedi; lütfen tekrar dene.'
+      ),
+    };
   }
 }
 
 export async function updateProfileOnTurkiyeServer(
   sessionToken: string | undefined,
   profile: UserSelfProfile
-): Promise<{ ok: boolean; errorMessage?: string }> {
+): Promise<{ ok: boolean; sessionExpired?: boolean; errorMessage?: string }> {
   if (!sessionToken) return { ok: true };
+  if (isBrowserOffline()) {
+    return {
+      ok: false,
+      errorMessage: 'İnternet bağlantısı yok. Değişiklikleri kaydetmek için bağlantını kontrol et.',
+    };
+  }
   try {
-    const resp = await fetch('/api/profile', {
+    const resp = await fetchWithTimeout('/api/profile', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -121,21 +191,29 @@ export async function updateProfileOnTurkiyeServer(
 
     const contentType = resp.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
-      return { ok: false, errorMessage: 'Profil güncellemesi doğrulanamadı.' };
+      return { ok: false, errorMessage: 'Profil güncellemesi doğrulanamadı. Lütfen tekrar dene.' };
     }
     const data = await resp.json();
     if (!resp.ok || !data.ok) {
-      return { ok: false, errorMessage: data?.error || 'Profil güncellenemedi.' };
+      return {
+        ok: false,
+        sessionExpired: resp.status === 401,
+        errorMessage: data?.error || 'Profil güncellenemedi.',
+      };
     }
     return { ok: true };
-  } catch {
-    return { ok: false, errorMessage: 'Sunucuya bağlanılamadı.' };
+  } catch (err) {
+    return {
+      ok: false,
+      errorMessage: formatNetworkError(err, 'Sunucuya bağlanılamadı. Lütfen tekrar dene.'),
+    };
   }
 }
 
 export interface LiveLoginResult {
   ok: boolean;
   notRegistered?: boolean;
+  proofExpired?: boolean;
   offlineFallback?: boolean;
   sessionToken?: string;
   profile?: Partial<UserSelfProfile>;
@@ -147,8 +225,16 @@ export async function loginOnTurkiyeServer(
   email: string,
   emailVerificationProof: string
 ): Promise<LiveLoginResult> {
+  if (isBrowserOffline()) {
+    return {
+      ok: false,
+      offlineFallback: true,
+      errorMessage: 'İnternet bağlantısı yok. Bağlantın geri geldiğinde tekrar dene.',
+    };
+  }
+
   try {
-    const resp = await fetch('/api/login', {
+    const resp = await fetchWithTimeout('/api/login', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -174,6 +260,7 @@ export async function loginOnTurkiyeServer(
       return {
         ok: false,
         notRegistered: Boolean(data?.notRegistered),
+        proofExpired: resp.status === 401,
         errorMessage: data?.error || 'Giriş yapılamadı.',
       };
     }
@@ -184,11 +271,14 @@ export async function loginOnTurkiyeServer(
       profile: data.profile,
       answers: data.answers || {},
     };
-  } catch {
+  } catch (err) {
     return {
       ok: false,
       offlineFallback: true,
-      errorMessage: 'Sunucuya bağlanılamadı. İnternet bağlantınızı kontrol edin.',
+      errorMessage: formatNetworkError(
+        err,
+        'Sunucuya bağlanılamadı. İnternet bağlantınızı kontrol edin.'
+      ),
     };
   }
 }
@@ -196,17 +286,21 @@ export async function loginOnTurkiyeServer(
 export async function logoutOnTurkiyeServer(
   sessionToken: string | undefined
 ): Promise<void> {
-  if (!sessionToken) return;
+  if (!sessionToken || isBrowserOffline()) return;
   try {
-    await fetch('/api/logout', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${sessionToken}`,
-        ...CLIENT_SECURITY_HEADERS,
+    await fetchWithTimeout(
+      '/api/logout',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+          ...CLIENT_SECURITY_HEADERS,
+        },
+        body: JSON.stringify({}),
       },
-      body: JSON.stringify({}),
-    });
+      6_000
+    );
   } catch {
     // Sessiz çıkış
   }
@@ -215,10 +309,19 @@ export async function logoutOnTurkiyeServer(
 export async function saveAnswersOnTurkiyeServer(
   sessionToken: string | undefined,
   answers: Record<string, UserAnswer>
-): Promise<boolean> {
-  if (!sessionToken) return false;
+): Promise<{ ok: boolean; sessionExpired?: boolean; errorMessage?: string }> {
+  if (!sessionToken) return { ok: true };
+  if (isBrowserOffline()) {
+    return {
+      ok: false,
+      errorMessage: 'İnternet bağlantısı yok. Cevapların kaydedilemedi; bağlantın gelince tekrar dene.',
+    };
+  }
+  const answersList = Object.values(answers).filter((a) => Boolean(a?.selectedOptionId));
+  if (answersList.length === 0) return { ok: true };
+
   try {
-    const resp = await fetch('/api/answers', {
+    const resp = await fetchWithTimeout('/api/answers', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -226,12 +329,34 @@ export async function saveAnswersOnTurkiyeServer(
         ...CLIENT_SECURITY_HEADERS,
       },
       body: JSON.stringify({
-        answers: Object.values(answers),
+        answers: answersList,
       }),
     });
-    return resp.ok;
-  } catch {
-    return false;
+
+    const contentType = resp.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      return {
+        ok: false,
+        errorMessage: 'Cevaplar sunucuda doğrulanamadı. Lütfen birkaç saniye sonra tekrar dene.',
+      };
+    }
+    const data = await resp.json();
+    if (!resp.ok || !data.ok) {
+      return {
+        ok: false,
+        sessionExpired: resp.status === 401,
+        errorMessage: data?.error || 'Cevaplar kaydedilemedi.',
+      };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      errorMessage: formatNetworkError(
+        err,
+        'Bağlantı sorunu nedeniyle cevapların kaydedilemedi. Lütfen tekrar dene.'
+      ),
+    };
   }
 }
 
@@ -239,14 +364,22 @@ export async function fetchLiveMatchesFromTurkiyeServer(
   sessionToken: string | undefined
 ): Promise<{
   ok: boolean;
+  sessionExpired?: boolean;
   matches: MatchAnalysisResult[];
   errorMessage?: string;
 }> {
   if (!sessionToken) {
     return { ok: false, matches: [] };
   }
+  if (isBrowserOffline()) {
+    return {
+      ok: false,
+      matches: [],
+      errorMessage: 'İnternet bağlantısı yok. Aday listesi yüklenemedi.',
+    };
+  }
   try {
-    const resp = await fetch('/api/matches', {
+    const resp = await fetchWithTimeout('/api/matches', {
       method: 'GET',
       headers: {
         Authorization: `Bearer ${sessionToken}`,
@@ -256,13 +389,18 @@ export async function fetchLiveMatchesFromTurkiyeServer(
 
     const contentType = resp.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
-      return { ok: false, matches: [] };
+      return {
+        ok: false,
+        matches: [],
+        errorMessage: 'Aday servisi geçici olarak yanıt vermedi. Lütfen yenile.',
+      };
     }
 
     const data = await resp.json();
     if (!resp.ok || !data.ok) {
       return {
         ok: false,
+        sessionExpired: resp.status === 401,
         matches: [],
         errorMessage: data?.error || 'Aday listesi alınamadı.',
       };
@@ -272,11 +410,11 @@ export async function fetchLiveMatchesFromTurkiyeServer(
       ok: true,
       matches: Array.isArray(data.matches) ? data.matches : [],
     };
-  } catch {
+  } catch (err) {
     return {
       ok: false,
       matches: [],
-      errorMessage: 'Sunucuya bağlanılamadı.',
+      errorMessage: formatNetworkError(err, 'Sunucuya bağlanılamadı. Lütfen tekrar dene.'),
     };
   }
 }
@@ -288,6 +426,7 @@ export async function sendMatchActionToTurkiyeServer(
   compatibilityScore: number
 ): Promise<{
   ok: boolean;
+  sessionExpired?: boolean;
   status?: 'requested' | 'mutual_unlocked' | 'passed' | 'blocked';
   unlockedContact?: { platform: ContactPlatformChoice; value: string };
   preferNotToSayTopics?: string[];
@@ -296,8 +435,14 @@ export async function sendMatchActionToTurkiyeServer(
   if (!sessionToken) {
     return { ok: false, errorMessage: 'Oturum bulunamadı.' };
   }
+  if (isBrowserOffline()) {
+    return {
+      ok: false,
+      errorMessage: 'İnternet bağlantısı yok. İşlem gönderilemedi.',
+    };
+  }
   try {
-    const resp = await fetch('/api/match-action', {
+    const resp = await fetchWithTimeout('/api/match-action', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -313,13 +458,14 @@ export async function sendMatchActionToTurkiyeServer(
 
     const contentType = resp.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
-      return { ok: false, errorMessage: 'İşlem sunucuda doğrulanamadı.' };
+      return { ok: false, errorMessage: 'İşlem sunucuda doğrulanamadı. Lütfen tekrar dene.' };
     }
 
     const data = await resp.json();
     if (!resp.ok || !data.ok) {
       return {
         ok: false,
+        sessionExpired: resp.status === 401,
         errorMessage: data?.error || 'Eşleşme işlemi kaydedilemedi.',
       };
     }
@@ -332,25 +478,46 @@ export async function sendMatchActionToTurkiyeServer(
         ? data.preferNotToSayTopics
         : undefined,
     };
-  } catch {
-    return { ok: false, errorMessage: 'Sunucuya bağlanılamadı.' };
+  } catch (err) {
+    return {
+      ok: false,
+      errorMessage: formatNetworkError(err, 'Sunucuya bağlanılamadı. Lütfen tekrar dene.'),
+    };
   }
 }
 
 export async function eraseAccountOnTurkiyeServer(
   sessionToken: string | undefined
-): Promise<boolean> {
-  if (!sessionToken) return false;
+): Promise<{ ok: boolean; errorMessage?: string }> {
+  if (!sessionToken) return { ok: true };
+  if (isBrowserOffline()) {
+    return {
+      ok: false,
+      errorMessage: 'İnternet bağlantısı olmadan kalıcı silme işlemi sunucuya iletilemez.',
+    };
+  }
   try {
-    const resp = await fetch('/api/account', {
+    const resp = await fetchWithTimeout('/api/account', {
       method: 'DELETE',
       headers: {
         Authorization: `Bearer ${sessionToken}`,
         ...CLIENT_SECURITY_HEADERS,
       },
     });
-    return resp.ok;
-  } catch {
-    return false;
+    if (!resp.ok) {
+      return {
+        ok: false,
+        errorMessage: 'Hesap silme komutu sunucuda tamamlanamadı. Lütfen tekrar dene.',
+      };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      errorMessage: formatNetworkError(
+        err,
+        'Sunucuya ulaşılamadığı için hesap silinemedi. Lütfen tekrar dene.'
+      ),
+    };
   }
 }

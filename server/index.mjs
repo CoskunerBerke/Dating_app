@@ -1098,7 +1098,7 @@ const server = http.createServer(async (req, res) => {
         typ: 'email_proof',
         cid: decoded.cid,
         eh: emailBlindHash,
-        exp: Date.now() + 15 * 60_000,
+        exp: Date.now() + 30 * 60_000,
       });
 
       return sendJson(res, 200, {
@@ -1726,7 +1726,7 @@ const server = http.createServer(async (req, res) => {
     if (!session) {
       return sendJson(res, 401, { ok: false, error: 'Yetkisiz istek. Önce kayıt tamamlanmalıdır.' });
     }
-    if (!allowRate(sessionWriteRate, `ans:${session.aliasCode}`, 20, 15 * 60_000)) {
+    if (!allowRate(sessionWriteRate, `ans:${session.aliasCode}`, 45, 15 * 60_000)) {
       return sendJson(res, 429, { ok: false, error: 'Çok sık yanıt kaydı yapıldı. Lütfen bekleyin.' });
     }
 

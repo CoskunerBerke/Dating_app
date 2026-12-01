@@ -58,6 +58,10 @@ interface QuestionnaireSectionProps {
   onUpdateProfile: (updated: UserSelfProfile) => void;
   answers: Record<string, UserAnswer>;
   onUpdateAnswer: (questionId: string, updated: UserAnswer) => void;
+  onAutoSaveAnswers?: () => void;
+  onSessionExpired?: () => void;
+  isSavingAnswers?: boolean;
+  saveAnswersError?: string | null;
   compatibleCandidatesCount: number;
   totalPoolCount: number;
   kvkkApproved: boolean;
@@ -113,6 +117,10 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
   onUpdateProfile,
   answers,
   onUpdateAnswer,
+  onAutoSaveAnswers,
+  onSessionExpired,
+  isSavingAnswers = false,
+  saveAnswersError = null,
   compatibleCandidatesCount,
   totalPoolCount,
   kvkkApproved,
@@ -126,6 +134,17 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
   const [validationError, setValidationError] = useState<string | null>(null);
   const [alreadyRegisteredConflict, setAlreadyRegisteredConflict] = useState(false);
   const [isSealingVault, setIsSealingVault] = useState(false);
+
+  // Sorular ekranına geçildiğinde (ör. tekrar giriş sonrası) ilk boş sorudan devam et
+  useEffect(() => {
+    if (stepMode !== 'sorular') return;
+    const firstPending = QUESTIONS.findIndex(
+      (q) => !isSingleQuestionValid(q, answers[q.id])
+    );
+    setCurrentIndex(firstPending >= 0 ? firstPending : 0);
+    // Yalnızca stepMode sorular'a geçtiğinde konumlan
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stepMode]);
 
   // E-posta 6 Haneli OTP Durumları
   const [emailChallenge, setEmailChallenge] = useState<EmailOtpChallenge | null>(null);
@@ -379,6 +398,9 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
           nextProfile
         );
         if (!updResp.ok) {
+          if (updResp.sessionExpired) {
+            onSessionExpired?.();
+          }
           setValidationError(updResp.errorMessage || 'Profil güncellenemedi.');
           return;
         }
@@ -390,6 +412,21 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
 
       const serverResp = await registerUserOnTurkiyeServer(nextProfile, kvkkApproved);
       if (serverResp.errorMessage) {
+        if (serverResp.proofExpired) {
+          setEmailChallenge(null);
+          setOtpInput('');
+          setOtpExpirySec(0);
+          onUpdateProfile({
+            ...profile,
+            emailVerified: false,
+            smsVerified: false,
+            emailVerificationId: undefined,
+            emailVerificationProof: undefined,
+            registrationCompleted: false,
+          });
+          setRegSubStep(1);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
         setValidationError(serverResp.errorMessage);
         if (serverResp.alreadyRegistered) {
           setAlreadyRegisteredConflict(true);
@@ -551,12 +588,15 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
   };
 
   const handleGoNextQuestion = () => {
+    if (isSavingAnswers) return;
     if (!isSingleQuestionValid(currentQuestion, currentAnswer)) {
       setValidationError('Devam etmek için bu sorudaki zorunlu seçimi tamamla.');
       return;
     }
     setValidationError(null);
     if (currentIndex < QUESTIONS.length - 1) {
+      // Her soru geçişinde arka planda kademeli kayıt yap (yenileme / internet kesintisinde kayıp olmasın)
+      onAutoSaveAnswers?.();
       setSlideDir('next');
       setCurrentIndex((prev) => prev + 1);
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -580,6 +620,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
 
   const isSubStep1Done = validateSubStep1() === null;
   const agePreview = calculateAgeFromBirthDate(profile.birthDate);
+  const keepRegFlag = Boolean(profile.serverSessionToken);
 
   return (
     <section className="max-w-2xl mx-auto px-4 sm:px-6 py-6 sm:py-10 animate-section-enter">
@@ -647,13 +688,13 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
               <div className="border-b border-[#EBE6DD] pb-5 flex flex-wrap items-end justify-between gap-3">
                 <div>
                   <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#1B4D3E]">
-                    Adım 01 · Yeni Üyelik
+                    Adım 01 · Bu devirde bulmak zor.
                   </p>
                   <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#141413] mt-1">
                     Temel bilgilerin ve e-posta doğrulaması
                   </h1>
                   <p className="text-xs sm:text-sm text-[#5C574F] mt-1.5">
-                    Soyadın ve e-posta adresin diğer üyelere görünmez.
+                    Bu devirde iyi bir insan bulmak zor — bilgilerini doğrula, 9 net soruyla doğru eşleşmeye başla. Soyadın ve e-postan gizlidir.
                   </p>
                 </div>
                 {!profile.registrationCompleted && (
@@ -688,7 +729,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                       onUpdateProfile({
                         ...profile,
                         firstName: sanitizePersonName(e.target.value, 30),
-                        registrationCompleted: false,
+                        registrationCompleted: keepRegFlag,
                       });
                     }}
                     placeholder="Örn: Can"
@@ -716,7 +757,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                       onUpdateProfile({
                         ...profile,
                         lastName: sanitizePersonName(e.target.value, 35),
-                        registrationCompleted: false,
+                        registrationCompleted: keepRegFlag,
                       });
                     }}
                     placeholder="Örn: Yılmaz"
@@ -745,7 +786,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         ...profile,
                         birthDate: nextBirth,
                         age: calculateAgeFromBirthDate(nextBirth),
-                        registrationCompleted: false,
+                        registrationCompleted: keepRegFlag,
                       });
                     }}
                     className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4CEC3] bg-[#FAF8F4] text-[#141413] focus:outline-none focus:border-[#141413] focus:bg-white transition-colors"
@@ -775,14 +816,33 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     autoComplete="email"
                     disabled={Boolean(profile.serverSessionToken)}
                     value={profile.email}
+                    onKeyDown={(e) => {
+                      if (
+                        e.key === 'Enter' &&
+                        !profile.emailVerified &&
+                        !isDispatchingOtp &&
+                        otpCooldownSec === 0 &&
+                        isValidEmail(profile.email)
+                      ) {
+                        e.preventDefault();
+                        void handleSendEmailOtp();
+                      }
+                    }}
                     onChange={(e) => {
                       if (profile.serverSessionToken) return;
+                      const nextEmail = sanitizeEmail(e.target.value);
                       setValidationError(null);
                       setOtpError(null);
                       setAlreadyRegisteredConflict(false);
+                      if (emailChallenge && nextEmail !== emailChallenge.normalizedEmail) {
+                        setEmailChallenge(null);
+                        setOtpInput('');
+                        setSandboxPreviewCode(null);
+                        setOtpExpirySec(0);
+                      }
                       onUpdateProfile({
                         ...profile,
-                        email: sanitizeEmail(e.target.value),
+                        email: nextEmail,
                         emailVerified: false,
                         smsVerified: false,
                         emailVerificationId: undefined,
@@ -870,6 +930,17 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                             autoComplete="one-time-code"
                             maxLength={6}
                             value={otpInput}
+                            onKeyDown={(e) => {
+                              if (
+                                e.key === 'Enter' &&
+                                !isVerifyingOtp &&
+                                otpInput.length === 6 &&
+                                otpExpirySec > 0
+                              ) {
+                                e.preventDefault();
+                                void handleVerifyEmailOtp();
+                              }
+                            }}
                             onChange={(e) => {
                               setOtpError(null);
                               setOtpInput(
@@ -881,13 +952,23 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                           />
                           <button
                             type="button"
-                            disabled={isVerifyingOtp || otpInput.length !== 6}
+                            disabled={
+                              isVerifyingOtp ||
+                              otpInput.length !== 6 ||
+                              otpExpirySec === 0
+                            }
                             onClick={handleVerifyEmailOtp}
                             className="px-5 py-2.5 rounded-md bg-[#1B4D3E] hover:bg-[#143B2F] disabled:opacity-45 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
                           >
                             {isVerifyingOtp ? 'Doğrulanıyor...' : 'Kodu Doğrula'}
                           </button>
                         </div>
+
+                        {otpExpirySec === 0 && (
+                          <div className="p-2.5 rounded-md bg-[#FAF5EB] border border-[#E6D6B5] text-xs text-[#5C3D0E]">
+                            Kodun süresi doldu. Yukarıdan <strong>Yeni Kod Gönder</strong> butonuna tıkla.
+                          </div>
+                        )}
                       </div>
                     )}
 
@@ -994,7 +1075,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                       onUpdateProfile({
                         ...profile,
                         city: e.target.value,
-                        registrationCompleted: false,
+                        registrationCompleted: keepRegFlag,
                       });
                     }}
                     className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4CEC3] bg-[#FAF8F4] text-[#141413] focus:outline-none focus:border-[#141413] focus:bg-white"
@@ -1020,7 +1101,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                       onUpdateProfile({
                         ...profile,
                         hometown: e.target.value,
-                        registrationCompleted: false,
+                        registrationCompleted: keepRegFlag,
                       });
                     }}
                     className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4CEC3] bg-[#FAF8F4] text-[#141413] focus:outline-none focus:border-[#141413] focus:bg-white"
@@ -1747,10 +1828,10 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
               );
             })}
 
-            {validationError && (
+            {(validationError || saveAnswersError) && (
               <div className="p-3.5 rounded-md bg-[#FDF2F2] border border-[#F2CACA] text-xs text-[#991B1B] flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>{validationError}</span>
+                <span>{validationError || saveAnswersError}</span>
               </div>
             )}
 
@@ -1758,8 +1839,9 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
             <div className="pt-5 border-t border-[#EBE6DD] flex items-center justify-between gap-3">
               <button
                 type="button"
+                disabled={isSavingAnswers}
                 onClick={handleGoPrevQuestion}
-                className="px-4 py-3 rounded-md border border-[#D4CEC3] text-[#433F39] hover:border-[#141413] text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors"
+                className="px-4 py-3 rounded-md border border-[#D4CEC3] text-[#433F39] hover:border-[#141413] disabled:opacity-50 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors"
               >
                 <ArrowLeft className="w-4 h-4" />
                 <span>
@@ -1769,11 +1851,14 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
 
               <button
                 type="button"
+                disabled={isSavingAnswers}
                 onClick={handleGoNextQuestion}
-                className="px-6 py-3 rounded-md bg-[#1B4D3E] hover:bg-[#143B2F] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+                className="px-6 py-3 rounded-md bg-[#1B4D3E] hover:bg-[#143B2F] disabled:opacity-55 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
               >
                 <span>
-                  {currentIndex === QUESTIONS.length - 1
+                  {isSavingAnswers
+                    ? 'Cevaplar Kaydediliyor...'
+                    : currentIndex === QUESTIONS.length - 1
                     ? '9 Soruyu Bitir · Adayları Gör'
                     : `Sonraki Soru (${currentIndex + 2}/9)`}
                 </span>

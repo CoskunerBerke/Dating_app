@@ -356,13 +356,13 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
       {!isUsingPreview && liveMatches.length === 0 && !isLoadingLive ? (
         <div className="bg-white rounded-lg border border-[#E2DDD3] p-8 sm:p-12 text-center max-w-2xl mx-auto space-y-4">
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#1B4D3E]">
-            Canlı Üye Havuzu
+            Canlı Üye Havuzu · Bu devirde bulmak zor.
           </p>
           <h2 className="font-serif text-2xl font-bold text-[#141413]">
             Tercihlerine uyan ilk üyeler bekleniyor
           </h2>
           <p className="text-xs sm:text-sm text-[#5C574F] leading-relaxed max-w-lg mx-auto">
-            Profilin, 9 soru yanıtların ve kırmızı çizgilerin Türkiye sunucusuna kaydedildi. Aradığın kriterlere uyan yeni gerçek üyeler katıldıkça burada listelenecek. Dilersen sistemin nasıl çalıştığını görmek için örnek profilleri inceleyebilirsin.
+            Bu devirde iyi bir insan bulmak zor — profilin, 9 soru yanıtların ve kırmızı çizgilerin Türkiye sunucusunda şifreli olarak kaydedildi. Kriterlerine uyan gerçek üyeler katıldıkça burada listelenecek. Dilersen sistemin nasıl çalıştığını görmek için örnek profilleri inceleyebilirsin.
           </p>
           <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
             {profile.serverSessionToken && (

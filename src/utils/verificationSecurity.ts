@@ -72,6 +72,20 @@ function isLocalDevelopmentHost(): boolean {
   return h === 'localhost' || h === '127.0.0.1';
 }
 
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs = 18_000
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function issueSecureEmailOtpChallenge(emailAddress: string): Promise<{
   ok: boolean;
   challenge?: EmailOtpChallenge;
@@ -81,18 +95,29 @@ export async function issueSecureEmailOtpChallenge(emailAddress: string): Promis
 }> {
   const normalizedEmail = sanitizeEmail(emailAddress);
 
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return {
+      ok: false,
+      errorMessage: 'İnternet bağlantısı yok. Bağlantını kontrol edip tekrar dene.',
+    };
+  }
+
   try {
-    const resp = await fetch('/api/verify-email-otp', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-BuDevir-Client': 'web-v1',
+    const resp = await fetchWithTimeout(
+      '/api/verify-email-otp',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-BuDevir-Client': 'web-v1',
+        },
+        body: JSON.stringify({
+          action: 'send',
+          email: normalizedEmail,
+        }),
       },
-      body: JSON.stringify({
-        action: 'send',
-        email: normalizedEmail,
-      }),
-    });
+      18_000
+    );
 
     const contentType = resp.headers.get('content-type') || '';
     if (contentType.includes('application/json')) {
@@ -122,12 +147,14 @@ export async function issueSecureEmailOtpChallenge(emailAddress: string): Promis
         },
       };
     }
-  } catch {
+  } catch (err) {
     if (!isLocalDevelopmentHost()) {
+      const isTimeout = err instanceof DOMException && err.name === 'AbortError';
       return {
         ok: false,
-        errorMessage:
-          'Güvenli doğrulama sunucusuna ulaşılamadı. Lütfen bağlantınızı kontrol edip tekrar deneyin.',
+        errorMessage: isTimeout
+          ? 'E-posta sunucusu yanıt süresi aşıldı. Birkaç saniye sonra tekrar dene.'
+          : 'İnternet bağlantısı kesildi veya sunucuya ulaşılamadı. Bağlantını kontrol edip tekrar dene.',
       };
     }
   }
@@ -220,20 +247,39 @@ export async function verifyEmailOtpCode(
   }
 
   if (challenge.mode === 'server_hmac' && challenge.serverChallengeToken) {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return {
+        verified: false,
+        updatedChallenge: challenge,
+        errorMessage: 'İnternet bağlantısı yok. Bağlantın geri geldiğinde tekrar dene.',
+      };
+    }
     try {
-      const resp = await fetch('/api/verify-email-otp', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-BuDevir-Client': 'web-v1',
+      const resp = await fetchWithTimeout(
+        '/api/verify-email-otp',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-BuDevir-Client': 'web-v1',
+          },
+          body: JSON.stringify({
+            action: 'verify',
+            email: normalizedCurrentEmail,
+            challengeToken: challenge.serverChallengeToken,
+            code: cleanCode,
+          }),
         },
-        body: JSON.stringify({
-          action: 'verify',
-          email: normalizedCurrentEmail,
-          challengeToken: challenge.serverChallengeToken,
-          code: cleanCode,
-        }),
-      });
+        12_000
+      );
+      const contentType = resp.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        return {
+          verified: false,
+          updatedChallenge: challenge,
+          errorMessage: 'Doğrulama sunucusu geçici olarak yanıt vermedi. Lütfen tekrar deneyin.',
+        };
+      }
       const data = await resp.json();
       if (resp.ok && data.ok && data.verified) {
         return {
@@ -250,7 +296,8 @@ export async function verifyEmailOtpCode(
         };
       }
 
-      const nextAttempts = challenge.attempts + 1;
+      const nextAttempts =
+        resp.status === 429 && !data?.lockedOut ? challenge.attempts : challenge.attempts + 1;
       const locked = Boolean(data.lockedOut) || nextAttempts >= challenge.maxAttempts;
       return {
         verified: false,
@@ -261,11 +308,14 @@ export async function verifyEmailOtpCode(
         },
         errorMessage: data?.error || 'Doğrulama kodu hatalı.',
       };
-    } catch {
+    } catch (err) {
+      const isTimeout = err instanceof DOMException && err.name === 'AbortError';
       return {
         verified: false,
         updatedChallenge: challenge,
-        errorMessage: 'Doğrulama sunucusuna bağlanılamadı. Lütfen tekrar deneyin.',
+        errorMessage: isTimeout
+          ? 'Sunucu yanıt süresi aşıldı. Kodu tekrar doğrulamayı dene.'
+          : 'İnternet bağlantısı kesildi. Bağlantını kontrol edip tekrar dene.',
       };
     }
   }
