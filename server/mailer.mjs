@@ -244,7 +244,7 @@ export async function sendBuDevirOtpEmail(toEmail, otpCode) {
     </tr>
     <tr>
       <td style="padding:16px 28px;border-top:1px solid #EBE6DD;background:#FAF8F4;font-size:11px;color:#7A746B;">
-        <strong style="color:#141413;">BuDevir</strong> · Bu devirde bulmak zor. · Veriler Türkiye sunucularında saklanır · KVKK: kvkk@budevir.com
+        <strong style="color:#141413;">BuDevir</strong> · Bu devirde bulmak zor. · budevir.com
       </td>
     </tr>
   </table>

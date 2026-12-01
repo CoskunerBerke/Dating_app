@@ -8,6 +8,8 @@ interface KvkkConsentSectionProps {
   consent: KvkkConsentRecord;
   onSaveConsent: (updated: KvkkConsentRecord) => void;
   onApproveAndContinue?: (destination: 'register' | 'login') => void;
+  onGoToLoginDirect?: () => void;
+  onBackToWelcome?: () => void;
   onClose?: () => void;
   mode?: 'entry_gate' | 'modal';
 }
@@ -16,6 +18,8 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
   consent,
   onSaveConsent,
   onApproveAndContinue,
+  onGoToLoginDirect,
+  onBackToWelcome,
   onClose,
   mode = 'entry_gate',
 }) => {
@@ -101,7 +105,7 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
       onChange: setC1,
       tag: 'Aydınlatma & 18+ Üyelik',
       title: 'KVKK Madde 10 Aydınlatma Metni’ni Okudum ve 18+ Üyelik Şartlarını Kabul Ediyorum',
-      desc: '18 yaşından büyüğüm. Yukarıdaki 6 maddelik KVKK Aydınlatma Metni’ni okuyup bilgilendirildim; BuDevir Üyelik ve Kullanım Kuralları’nı, verilerimin Türkiye içi sunucularda işlenmesini kabul ediyorum.',
+      desc: '18 yaşından büyüğüm. Yukarıdaki 6 maddelik KVKK Aydınlatma Metni’ni okuyup bilgilendirildim ve BuDevir Üyelik ve Kullanım Kuralları’nı kabul ediyorum.',
     },
     {
       id: 'kvkk-c2',
@@ -232,15 +236,26 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
     );
   }
 
-  // ZORUNLU İLK GİRİŞ KVKK ONAY KAPISI
+  // YENİ ÜYELİK ÖNCESİ ZORUNLU KVKK ONAY ADIMI
   return (
     <div className="min-h-screen bg-[#F7F5F0] text-[#141413] flex flex-col justify-between animate-section-enter">
       <header className="w-full border-b border-[#E2DDD3] bg-[#F7F5F0]">
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <BuDevirLogo size="md" />
-          <span className="text-[11px] font-medium text-[#6B665D] whitespace-nowrap">
-            budevir.com · 18+
-          </span>
+        <div className="max-w-3xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => onBackToWelcome?.()}
+            className="flex items-center shrink-0"
+            aria-label="BuDevir Başlangıç"
+          >
+            <BuDevirLogo size="md" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onGoToLoginDirect?.()}
+            className="text-xs font-semibold text-[#1B4D3E] hover:underline whitespace-nowrap shrink-0"
+          >
+            Zaten üyeyim — Giriş Yap →
+          </button>
         </div>
       </header>
 
@@ -249,13 +264,13 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
           {/* Editoryal Giriş Başlığı */}
           <div className="space-y-3 border-b border-[#E2DDD3] pb-7">
             <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#1B4D3E]">
-              BuDevir · Bu devirde bulmak zor.
+              Yeni Üyelik · 6698 Sayılı KVKK Aydınlatma ve Açık Rıza
             </p>
             <h1 className="font-serif text-3xl sm:text-4xl font-bold tracking-tight text-[#141413] leading-[1.15]">
-              Bu devirde iyi bir insan bulmak zor.
+              Kayıt olmadan önce gizlilik onayları
             </h1>
             <p className="text-sm sm:text-[15px] text-[#57524A] leading-relaxed max-w-2xl">
-              Bu devirde değerlerinle uyumlu, güvenilir bir insan bulmak da tanımak da zor. BuDevir’de 6 haneli e-posta doğrulaması ve 9 soruluk kırmızı çizgi filtresiyle yalnızca temel çizginde buluştuğun kişilerle tanışırsın. Başlamadan önce aşağıdaki KVKK Aydınlatma Metni’ni inceleyip onayları tamamlaman gerekir.
+              Yeni üyelik oluşturmadan önce KVKK Aydınlatma Metni’ni inceleyip aşağıdaki 3 onayı tamamlaman gerekir. Mevcut bir hesabın varsa onay adımını geçip doğrudan giriş yapabilirsin.
             </p>
           </div>
 
@@ -301,9 +316,9 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-[#EBE6DD]">
                 <div className="p-4 text-xs text-[#4F4A43] leading-relaxed">
                   <strong className="text-[#141413] block mb-0.5">
-                    %100 Türkiye İçi
+                    Gizlilik ve Güvenlik
                   </strong>
-                  Veriler İstanbul’da şifreli tutulur; çerez, dış font veya yurt dışı aktarım yoktur.
+                  Bilgilerin üçüncü taraflarla paylaşılmaz; reklam veya takip çerezi kullanılmaz.
                 </div>
                 <div className="p-4 text-xs text-[#4F4A43] leading-relaxed">
                   <strong className="text-[#141413] block mb-0.5">
@@ -315,7 +330,7 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
                   <strong className="text-[#141413] block mb-0.5">
                     Başvuru & Kalıcı Silme
                   </strong>
-                  Tek tıkla TCK m.138 imhası ve tüm haklarınız için: kvkk@budevir.com
+                  Hesabını dilediğin an kalıcı silebilir, tüm hakların için kvkk@budevir.com’a yazabilirsin.
                 </div>
               </div>
             )}
@@ -365,40 +380,35 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
             ))}
           </div>
 
-          {/* Giriş / Kayıt Aksiyonları */}
+          {/* Kayıt Onayı & Doğrudan Giriş Seçeneği */}
           <div className="pt-2 space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
               <button
                 type="button"
                 disabled={!allChecked}
                 onClick={() => handleContinue('register')}
-                className={`py-3.5 px-5 rounded-md text-sm font-semibold flex items-center justify-center gap-2 transition-colors ${
+                className={`flex-1 py-3.5 px-5 rounded-md text-sm font-semibold flex items-center justify-center gap-2 transition-colors ${
                   allChecked
                     ? 'bg-[#1B4D3E] hover:bg-[#143B2F] text-white'
                     : 'bg-[#E5E0D6] text-[#9A9488] cursor-not-allowed'
                 }`}
               >
-                <span>Onayla ve Kayıt Ol</span>
+                <span>Onayla ve Kayda Devam Et</span>
                 <ArrowRight className="w-4 h-4 shrink-0" />
               </button>
 
               <button
                 type="button"
-                disabled={!allChecked}
-                onClick={() => handleContinue('login')}
-                className={`py-3.5 px-5 rounded-md border text-sm font-semibold flex items-center justify-center gap-2 transition-colors ${
-                  allChecked
-                    ? 'border-[#141413] bg-transparent text-[#141413] hover:bg-[#141413] hover:text-white'
-                    : 'border-[#DCD6CA] bg-transparent text-[#A49E92] cursor-not-allowed'
-                }`}
+                onClick={() => onGoToLoginDirect?.()}
+                className="py-3.5 px-5 rounded-md border border-[#141413] bg-transparent text-[#141413] hover:bg-[#141413] hover:text-white text-sm font-semibold flex items-center justify-center whitespace-nowrap transition-colors"
               >
-                <span>Zaten Üyeyim — Giriş Yap</span>
+                Zaten Üyeyim — Giriş Yap
               </button>
             </div>
 
             {!allChecked && (
               <p className="text-xs text-[#6B665D]">
-                Devam edebilmek için yukarıdaki 3 onay kutusunu ayrı ayrı işaretlemen gerekiyor.
+                Yeni üyelik oluşturabilmek için yukarıdaki 3 onay kutusunu ayrı ayrı işaretlemen gerekiyor.
               </p>
             )}
           </div>
@@ -407,8 +417,8 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
 
       <footer className="border-t border-[#E2DDD3] bg-[#F7F5F0] py-5">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 flex flex-wrap items-center justify-between gap-2 text-xs text-[#6B665D]">
-          <span>BuDevir · Bu devirde bulmak zor. · KVKK: kvkk@budevir.com</span>
-          <span>Türkiye Veri Merkezi · Çerezsiz & Dış Bağlantısız</span>
+          <span>BuDevir · Bu devirde bulmak zor.</span>
+          <span>budevir.com · KVKK: kvkk@budevir.com</span>
         </div>
       </footer>
     </div>

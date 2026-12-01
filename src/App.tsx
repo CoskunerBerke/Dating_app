@@ -7,6 +7,7 @@ import {
 import { LoginSection } from './components/LoginSection';
 import { MatchesSection } from './components/MatchesSection';
 import { KvkkConsentSection } from './components/KvkkConsentSection';
+import { WelcomeSection } from './components/WelcomeSection';
 import {
   KvkkConsentRecord,
   MatchAnalysisResult,
@@ -27,6 +28,8 @@ import {
   sendMatchActionToTurkiyeServer,
 } from './services/turkiyeApiClient';
 import { X, Trash2, LogOut, WifiOff, AlertCircle } from 'lucide-react';
+
+type EntryView = 'welcome' | 'kvkk_for_register' | 'app';
 
 function createInitialProfile(): UserSelfProfile {
   return {
@@ -68,10 +71,21 @@ function createInitialKvkkState(): KvkkConsentRecord {
   };
 }
 
+function createApprovedKvkkState(): KvkkConsentRecord {
+  return {
+    generalIlluminationAccepted: true,
+    specialCategoryExplicitConsent: true,
+    zeroRetentionPdfAccepted: true,
+    trServerTransferAccepted: true,
+  };
+}
+
 export function App() {
-  // ZORUNLU İLK GİRİŞ KVKK ONAY KAPISI: Siteye ilk girişte onaylanmadan hiçbir form açılmaz
-  const [kvkkGateApproved, setKvkkGateApproved] = useState(false);
-  const [activeSection, setActiveSection] = useState<AppSection>('kayit');
+  // İlk girişte temiz Başlangıç ekranı:
+  // - "Giriş Yap" diyen mevcut üyeler KVKK kutucuklarına takılmadan doğrudan giriş yapar.
+  // - "Yeni Üyelik Oluştur" diyen yeni üyeler kayıt öncesinde 3 ayrı KVKK onayını tamamlar.
+  const [entryView, setEntryView] = useState<EntryView>('welcome');
+  const [activeSection, setActiveSection] = useState<AppSection>('giris');
   const [isKvkkModalOpen, setIsKvkkModalOpen] = useState(false);
   const [isAccountModalOpen, setIsAccountModalOpen] = useState(false);
   const [confirmPermanentDelete, setConfirmPermanentDelete] = useState(false);
@@ -92,7 +106,6 @@ export function App() {
   const [kvkkConsent, setKvkkConsent] =
     useState<KvkkConsentRecord>(createInitialKvkkState);
 
-  // Canlı Türkiye PostgreSQL Üye Havuzu (Sunucuda puanlanmış, ham özel nitelikli veri sızdırmaz)
   const [liveMatches, setLiveMatches] = useState<MatchAnalysisResult[]>([]);
   const [isLoadingLiveMatches, setIsLoadingLiveMatches] = useState(false);
   const [liveMatchesError, setLiveMatchesError] = useState<string | null>(null);
@@ -115,6 +128,11 @@ export function App() {
       window.removeEventListener('online', handleOnline);
     };
   }, []);
+
+  const isKvkkApproved =
+    kvkkConsent.generalIlluminationAccepted &&
+    kvkkConsent.specialCategoryExplicitConsent &&
+    kvkkConsent.trServerTransferAccepted;
 
   const completedQuestionsCount = useMemo(
     () =>
@@ -146,52 +164,112 @@ export function App() {
   }, [hasAnySessionData]);
 
   // Tarayıcı Geri / İleri tuşlarıyla uygulama içi güvenli gezinme (URL'de sıfır veri)
-  const navigateToSection = useCallback((next: AppSection, pushHistory = true) => {
-    setActiveSection(next);
-    if (pushHistory && !suppressHistoryPushRef.current && typeof window !== 'undefined') {
-      try {
-        window.history.pushState({ budevirSection: next }, '', window.location.pathname);
-      } catch {
-        // Kısıtlı ortamlarda sessiz geç
-      }
+  const pushAppHistory = useCallback((view: EntryView, section?: AppSection) => {
+    if (suppressHistoryPushRef.current || typeof window === 'undefined') return;
+    try {
+      window.history.pushState(
+        { budevirView: view, budevirSection: section },
+        '',
+        window.location.pathname
+      );
+    } catch {
+      // Kısıtlı ortamlarda sessiz geç
     }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
+  const navigateToSection = useCallback(
+    (next: AppSection, pushHistory = true) => {
+      setEntryView('app');
+      setActiveSection(next);
+      if (pushHistory) {
+        pushAppHistory('app', next);
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [pushAppHistory]
+  );
+
+  const openRegisterFlow = useCallback(
+    (pushHistory = true) => {
+      if (isKvkkApproved || profile.registrationCompleted) {
+        navigateToSection('kayit', pushHistory);
+        return;
+      }
+      setEntryView('kvkk_for_register');
+      if (pushHistory) {
+        pushAppHistory('kvkk_for_register');
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [isKvkkApproved, profile.registrationCompleted, navigateToSection, pushAppHistory]
+  );
+
+  const openLoginFlow = useCallback(
+    (pushHistory = true) => {
+      if (profile.registrationCompleted) return;
+      navigateToSection('giris', pushHistory);
+    },
+    [profile.registrationCompleted, navigateToSection]
+  );
+
+  const openWelcomeFlow = useCallback(
+    (pushHistory = true) => {
+      setEntryView('welcome');
+      if (pushHistory) {
+        pushAppHistory('welcome');
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [pushAppHistory]
+  );
+
   useEffect(() => {
-    if (!kvkkGateApproved || typeof window === 'undefined') return;
+    if (typeof window === 'undefined') return;
     try {
       window.history.replaceState(
-        { budevirSection: activeSection },
+        { budevirView: 'welcome' },
         '',
         window.location.pathname
       );
     } catch {
       // Sessiz geç
     }
-    // Yalnızca KVKK kapısı açıldığında başlangıç geçmiş kaydını işaretle
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kvkkGateApproved]);
+  }, []);
 
   useEffect(() => {
-    if (!kvkkGateApproved) return;
     const handlePopState = (ev: PopStateEvent) => {
-      const target = ev.state?.budevirSection as AppSection | undefined;
-      if (!target) return;
+      const targetView = ev.state?.budevirView as EntryView | undefined;
+      const targetSection = ev.state?.budevirSection as AppSection | undefined;
+      if (!targetView) return;
       suppressHistoryPushRef.current = true;
       try {
-        if (target === 'giris' && !profile.registrationCompleted) {
-          setActiveSection('giris');
-        } else if (target === 'kayit') {
-          setActiveSection('kayit');
-        } else if (target === 'sorular' && profile.registrationCompleted) {
-          setActiveSection('sorular');
-        } else if (
-          target === 'eslesmeler' &&
-          profile.registrationCompleted &&
-          questionnaireCompleted
-        ) {
-          setActiveSection('eslesmeler');
+        if (targetView === 'welcome' && !profile.registrationCompleted) {
+          setEntryView('welcome');
+        } else if (targetView === 'kvkk_for_register' && !profile.registrationCompleted) {
+          setEntryView(isKvkkApproved ? 'app' : 'kvkk_for_register');
+          if (isKvkkApproved) setActiveSection('kayit');
+        } else if (targetView === 'app' && targetSection) {
+          if (targetSection === 'giris' && !profile.registrationCompleted) {
+            setEntryView('app');
+            setActiveSection('giris');
+          } else if (targetSection === 'kayit') {
+            if (isKvkkApproved || profile.registrationCompleted) {
+              setEntryView('app');
+              setActiveSection('kayit');
+            } else {
+              setEntryView('kvkk_for_register');
+            }
+          } else if (targetSection === 'sorular' && profile.registrationCompleted) {
+            setEntryView('app');
+            setActiveSection('sorular');
+          } else if (
+            targetSection === 'eslesmeler' &&
+            profile.registrationCompleted &&
+            questionnaireCompleted
+          ) {
+            setEntryView('app');
+            setActiveSection('eslesmeler');
+          }
         }
       } finally {
         suppressHistoryPushRef.current = false;
@@ -199,7 +277,7 @@ export function App() {
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [kvkkGateApproved, profile.registrationCompleted, questionnaireCompleted]);
+  }, [isKvkkApproved, profile.registrationCompleted, questionnaireCompleted]);
 
   const loadLiveMatches = useCallback(async (sessionToken?: string) => {
     if (!sessionToken) {
@@ -255,7 +333,7 @@ export function App() {
           }
           setSaveAnswersError(
             saveResp.errorMessage ||
-              'Cevapların sunucuya kaydedilemedi. Bağlantını kontrol edip tekrar dene.'
+              'Cevapların kaydedilemedi. Bağlantını kontrol edip tekrar dene.'
           );
           return;
         }
@@ -278,7 +356,7 @@ export function App() {
     navigateToSection,
   ]);
 
-  const clearLocalSessionState = (resetKvkkGate: boolean) => {
+  const clearLocalSessionState = (returnToWelcome: boolean) => {
     enforceZeroBrowserStorageLeak();
     setProfile(createInitialProfile());
     setAnswers({});
@@ -290,14 +368,15 @@ export function App() {
     setLiveMatchesError(null);
     setConfirmPermanentDelete(false);
     setIsAccountModalOpen(false);
-    if (resetKvkkGate) {
-      setKvkkConsent(createInitialKvkkState());
-      setKvkkGateApproved(false);
+    setKvkkConsent(createInitialKvkkState());
+    if (returnToWelcome) {
+      openWelcomeFlow(false);
+    } else {
+      navigateToSection('giris', false);
     }
-    navigateToSection('kayit', false);
   };
 
-  // Sadece Oturumu Kapat (Önce kaydedilmemiş cevapları güvenceye al, sonra token'ı sunucuda iptal et)
+  // Sadece Oturumu Kapat (Önce kaydedilmemiş cevapları güvenceye al, sonra oturumu iptal et)
   const handleLogoutOnly = async () => {
     if (isLoggingOut) return;
     setIsLoggingOut(true);
@@ -308,7 +387,6 @@ export function App() {
       }
       await logoutOnTurkiyeServer(profile.serverSessionToken);
       clearLocalSessionState(false);
-      navigateToSection('giris', false);
     } finally {
       setIsLoggingOut(false);
       skipUnloadGuardRef.current = false;
@@ -339,7 +417,7 @@ export function App() {
     }
   };
 
-  // Kayıtlı Üye E-posta + 6 Haneli Kod Giriş Başarılı
+  // Kayıtlı Üye E-posta + 6 Haneli Kod Giriş Başarılı (KVKK onayı kayıt anında zaten verilmiştir)
   const handleLoginSuccess = (result: LiveLoginResult) => {
     const base = createInitialProfile();
     const serverProfile = result.profile || {};
@@ -358,6 +436,7 @@ export function App() {
     };
 
     const hydratedAnswers = result.answers || {};
+    setKvkkConsent(createApprovedKvkkState());
     setProfile(hydratedProfile);
     setAnswers(hydratedAnswers);
     setAnswersDirty(false);
@@ -379,12 +458,11 @@ export function App() {
   // Sıralı Adım Kilidi (01 Kayıt -> 02 Sorular -> 03 Adaylar)
   const handleSafeNavigate = (target: AppSection) => {
     if (target === 'giris') {
-      if (profile.registrationCompleted) return;
-      navigateToSection('giris');
+      openLoginFlow();
       return;
     }
     if (target === 'kayit') {
-      navigateToSection('kayit');
+      openRegisterFlow();
       return;
     }
     if (target === 'sorular') {
@@ -423,18 +501,39 @@ export function App() {
     [liveMatches]
   );
 
-  // 0. ADIM: İLK GİRİŞTE ZORUNLU KVKK ONAY KAPISI
-  if (!kvkkGateApproved) {
+  // 0. BAŞLANGIÇ EKRANI (Yeni Üyelik Oluştur vs Doğrudan Giriş Yap)
+  if (entryView === 'welcome') {
+    return (
+      <>
+        <WelcomeSection
+          onStartRegister={() => openRegisterFlow()}
+          onStartLogin={() => openLoginFlow()}
+          onOpenKvkkModal={() => setIsKvkkModalOpen(true)}
+        />
+        {isKvkkModalOpen && (
+          <KvkkConsentSection
+            mode="modal"
+            consent={kvkkConsent}
+            onSaveConsent={setKvkkConsent}
+            onClose={() => setIsKvkkModalOpen(false)}
+          />
+        )}
+      </>
+    );
+  }
+
+  // 1. YALNIZCA YENİ KAYIT ÖNCESİ ZORUNLU KVKK ONAY ADIMI
+  if (entryView === 'kvkk_for_register') {
     return (
       <KvkkConsentSection
         mode="entry_gate"
         consent={kvkkConsent}
         onSaveConsent={setKvkkConsent}
-        onApproveAndContinue={(destination) => {
-          setKvkkGateApproved(true);
-          setActiveSection(destination === 'login' ? 'giris' : 'kayit');
-          window.scrollTo({ top: 0, behavior: 'smooth' });
+        onApproveAndContinue={() => {
+          navigateToSection('kayit');
         }}
+        onGoToLoginDirect={() => openLoginFlow()}
+        onBackToWelcome={() => openWelcomeFlow()}
       />
     );
   }
@@ -487,10 +586,7 @@ export function App() {
             </span>
             <button
               type="button"
-              onClick={() => {
-                clearLocalSessionState(false);
-                navigateToSection('giris', false);
-              }}
+              onClick={() => clearLocalSessionState(false)}
               className="px-3.5 py-1.5 rounded-md bg-[#991B1B] hover:bg-[#7F1D1D] text-white font-semibold whitespace-nowrap shrink-0 transition-colors"
             >
               Yeniden Giriş Yap
@@ -514,7 +610,7 @@ export function App() {
                   emailVerificationProof: prefill.emailVerificationProof,
                 }));
               }
-              navigateToSection('kayit');
+              openRegisterFlow();
             }}
           />
         )}
@@ -530,7 +626,7 @@ export function App() {
               if (mode === 'sorular' && !profile.registrationCompleted) return;
               navigateToSection(mode);
             }}
-            onGoToLogin={() => navigateToSection('giris')}
+            onGoToLogin={() => openLoginFlow()}
             profile={profile}
             onUpdateProfile={setProfile}
             answers={answers}
@@ -541,7 +637,7 @@ export function App() {
             saveAnswersError={saveAnswersError}
             compatibleCandidatesCount={compatibleLiveCount}
             totalPoolCount={liveMatches.length}
-            kvkkApproved={kvkkConsent.specialCategoryExplicitConsent}
+            kvkkApproved={isKvkkApproved}
             kvkkConsentId={kvkkConsent.consentId}
             onRequestKvkkModal={() => setIsKvkkModalOpen(true)}
             onFinishQuestionnaire={() => {
@@ -627,7 +723,7 @@ export function App() {
                 Sadece oturumu kapat
               </div>
               <p className="text-xs text-[#5C574F] leading-relaxed">
-                Yanıtladığın sorular kaydedilir, tarayıcı belleği temizlenir ve aktif oturum anahtarın sunucuda iptal edilir. Hesabın Türkiye sunucusunda şifreli olarak saklanmaya devam eder; e-posta adresine gelen 6 haneli kodla dilediğin zaman kaldığın yerden giriş yapabilirsin.
+                Yanıtladığın sorular kaydedilir ve oturumun güvenle kapatılır. Hesabın saklanmaya devam eder; e-posta adresine gelen 6 haneli kodla dilediğin zaman kaldığın yerden giriş yapabilirsin.
               </p>
               <button
                 type="button"
@@ -640,13 +736,13 @@ export function App() {
               </button>
             </div>
 
-            {/* 2. TCK m.138 Kalıcı Veri İmhası */}
+            {/* 2. Kalıcı Hesap Silme */}
             <div className="p-4 rounded-md bg-[#FDF7F7] border border-[#F0D4D4] space-y-3">
               <div className="text-xs font-semibold text-[#991B1B]">
-                Hesabımı ve tüm verilerimi kalıcı sil (TCK m.138)
+                Hesabımı ve tüm verilerimi kalıcı sil
               </div>
               <p className="text-xs text-[#6E3B3B] leading-relaxed">
-                Profilin, 9 soru yanıtların ve tüm eşleşme geçmişin veritabanından geri döndürülemez biçimde imha edilir.
+                Profilin, 9 soru yanıtların ve tüm eşleşme geçmişin geri döndürülemez biçimde silinir.
               </p>
 
               <label className="flex items-start gap-2.5 cursor-pointer text-xs text-[#7F1D1D]">
@@ -680,7 +776,7 @@ export function App() {
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>
                   {isErasingAccount
-                    ? 'Veriler İmha Ediliyor...'
+                    ? 'Hesap Siliniyor...'
                     : 'Hesabımı Kalıcı Olarak Sil'}
                 </span>
               </button>
@@ -700,7 +796,8 @@ export function App() {
             <span className="font-medium text-[#433F39]">
               Bu devirde bulmak zor.
             </span>
-            <span>·</span>
+          </div>
+          <div className="flex items-center gap-4">
             <button
               type="button"
               onClick={() => setIsKvkkModalOpen(true)}
@@ -708,9 +805,7 @@ export function App() {
             >
               KVKK Aydınlatma Metni
             </button>
-          </div>
-          <div>
-            budevir.com · Veriler Türkiye’deki sunucularda AES-256-GCM şifreli saklanır
+            <span>budevir.com · 18+</span>
           </div>
         </div>
       </footer>
