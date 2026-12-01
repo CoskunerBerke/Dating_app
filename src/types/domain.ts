@@ -92,6 +92,8 @@ export interface UserSelfProfile {
   contactPreferenceConfirmed: boolean;
   smsVerified: boolean; // 6 Haneli SMS OTP Doğrulaması (Zorunlu)
   smsVerificationId?: string;
+  smsVerificationProof?: string; // Sunucu imzalı tek kullanımlık SMS kanıtı (RAM-only)
+  serverSessionToken?: string; // Türkiye API oturum belirteci (RAM-only)
   registrationCompleted: boolean;
   encryptedEnvelope?: EncryptedIdentityEnvelope;
 }

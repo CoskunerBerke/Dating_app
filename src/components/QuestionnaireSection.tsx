@@ -49,6 +49,7 @@ import {
   issueSecureSmsOtpChallenge,
   verifySmsOtpCode,
 } from '../utils/verificationSecurity';
+import { registerUserOnTurkiyeServer } from '../services/turkiyeApiClient';
 
 interface QuestionnaireSectionProps {
   stepMode: 'kayit' | 'sorular';
@@ -252,6 +253,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
         ...profile,
         smsVerified: true,
         smsVerificationId: result.verificationId || result.updatedChallenge.challengeId,
+        smsVerificationProof: result.verificationProof,
       });
     } finally {
       setIsVerifyingSms(false);
@@ -354,13 +356,28 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
         preferredContactChannel: profile.preferredContactPlatform,
       });
 
-      onUpdateProfile({
+      const nextProfile: UserSelfProfile = {
         ...profile,
         age: calculatedAge,
         whatsappNumber: profile.phoneNumber.trim(),
         contactPreferenceConfirmed: true,
         registrationCompleted: true,
         encryptedEnvelope: envelope,
+      };
+
+      // Canlı Türkiye sunucusuna (/api/register) şifreli kayıt senkronizasyonu
+      const serverResp = await registerUserOnTurkiyeServer(nextProfile, kvkkApproved);
+      if (serverResp.errorMessage) {
+        setValidationError(serverResp.errorMessage);
+        return;
+      }
+
+      onUpdateProfile({
+        ...nextProfile,
+        ...(serverResp.aliasCode ? { aliasCode: serverResp.aliasCode } : {}),
+        ...(serverResp.sessionToken
+          ? { serverSessionToken: serverResp.sessionToken }
+          : {}),
       });
 
       onChangeStepMode('sorular');

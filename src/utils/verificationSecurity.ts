@@ -184,6 +184,7 @@ export async function verifySmsOtpCode(
 ): Promise<{
   verified: boolean;
   verificationId?: string;
+  verificationProof?: string;
   updatedChallenge: SmsOtpChallenge;
   errorMessage?: string;
 }> {
@@ -241,6 +242,10 @@ export async function verifySmsOtpCode(
         return {
           verified: true,
           verificationId: String(data.verificationId || challenge.challengeId),
+          verificationProof:
+            typeof data.verificationProof === 'string'
+              ? data.verificationProof
+              : undefined,
           updatedChallenge: {
             ...challenge,
             attempts: challenge.attempts + 1,

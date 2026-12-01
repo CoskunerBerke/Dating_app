@@ -17,6 +17,11 @@ import { QUESTIONS } from './data/questionsData';
 import { CANDIDATE_POOL } from './data/candidatesPool';
 import { analyzeCompatibility } from './services/matchingEngine';
 import { enforceZeroBrowserStorageLeak } from './utils/cryptoVault';
+import {
+  eraseAccountOnTurkiyeServer,
+  saveAnswersOnTurkiyeServer,
+  saveCriminalStatusOnTurkiyeServer,
+} from './services/turkiyeApiClient';
 
 function createInitialProfile(): UserSelfProfile {
   return {
@@ -109,6 +114,7 @@ export function App() {
     Object.keys(answers).length > 0;
 
   const handleResetSession = () => {
+    void eraseAccountOnTurkiyeServer(profile.serverSessionToken);
     enforceZeroBrowserStorageLeak();
     setProfile(createInitialProfile());
     setAnswers({});
@@ -220,6 +226,7 @@ export function App() {
             onRequestKvkkModal={() => setIsKvkkModalOpen(true)}
             onFinishQuestionnaire={() => {
               if (!profile.registrationCompleted || !questionnaireCompleted) return;
+              void saveAnswersOnTurkiyeServer(profile.serverSessionToken, answers);
               setActiveSection('sabika');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
@@ -233,11 +240,16 @@ export function App() {
               analysis={criminalAnalysis}
               onUpdateAnalysis={(res) => {
                 setCriminalAnalysis(res);
+                void saveCriminalStatusOnTurkiyeServer(profile.serverSessionToken, res);
                 if (res.uploaded) {
                   setCriminalStepCompleted(true);
                 }
               }}
               onContinueToMatches={() => {
+                void saveCriminalStatusOnTurkiyeServer(
+                  profile.serverSessionToken,
+                  criminalAnalysis
+                );
                 setCriminalStepCompleted(true);
                 setActiveSection('eslesmeler');
                 window.scrollTo({ top: 0, behavior: 'smooth' });

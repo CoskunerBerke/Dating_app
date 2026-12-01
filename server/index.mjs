@@ -542,6 +542,80 @@ const server = http.createServer(async (req, res) => {
   }
 
   // =========================================================================
+  // 5B. POST /api/criminal-status (Sıfır PDF & Sıfır T.C. Kaydıyla Durum Damgası)
+  // =========================================================================
+  if (method === 'POST' && path === '/api/criminal-status') {
+    const session = getBearerSession(req);
+    if (!session) {
+      return sendJson(res, 401, { ok: false, error: 'Yetkisiz istek.' });
+    }
+    if (body.rawPdf || body.tcKimlikNo) {
+      return sendJson(res, 400, {
+        ok: false,
+        error: 'KVKK Sıfır Kayıt Kuralı: Ham PDF veya T.C. Kimlik Numarası sunucuya gönderilemez.',
+      });
+    }
+
+    const allowedStatuses = new Set([
+      'unverified',
+      'not_uploaded',
+      'clean',
+      'has_record',
+      'invalid_document',
+    ]);
+    const statusVal = allowedStatuses.has(String(body.verificationStatus))
+      ? String(body.verificationStatus)
+      : 'not_uploaded';
+
+    const client = await dbPool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(`SELECT set_config('app.current_blind_user_token', $1, true)`, [
+        session.blindUserToken,
+      ]);
+
+      await client.query(
+        `INSERT INTO adli_sicil_dogrulamalari (
+          blind_user_token, uploaded, verification_status,
+          barcode_masked, document_hash_sha256,
+          adli_sicil_kaydi_yoktur, arsiv_kaydi_yoktur,
+          has_active_or_archive_record, profile_auto_stamp, raw_pdf_purged
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, TRUE)
+        ON CONFLICT (blind_user_token) DO UPDATE SET
+          uploaded = EXCLUDED.uploaded,
+          verification_status = EXCLUDED.verification_status,
+          barcode_masked = EXCLUDED.barcode_masked,
+          document_hash_sha256 = EXCLUDED.document_hash_sha256,
+          adli_sicil_kaydi_yoktur = EXCLUDED.adli_sicil_kaydi_yoktur,
+          arsiv_kaydi_yoktur = EXCLUDED.arsiv_kaydi_yoktur,
+          has_active_or_archive_record = EXCLUDED.has_active_or_archive_record,
+          profile_auto_stamp = EXCLUDED.profile_auto_stamp,
+          verified_at = NOW()`,
+        [
+          session.blindUserToken,
+          Boolean(body.uploaded),
+          statusVal,
+          body.barcodeMasked ? String(body.barcodeMasked).slice(0, 32) : null,
+          body.documentHashSha256 ? String(body.documentHashSha256).slice(0, 64) : null,
+          Boolean(body.adliSicilKaydiYoktur),
+          Boolean(body.arsivKaydiYoktur),
+          Boolean(body.hasActiveOrArchiveRecord),
+          String(body.profileAutoStamp || 'Adli Sicil Belgesi: Yüklenmedi').slice(0, 220),
+        ]
+      );
+
+      await writeAuditLog(client, session.blindUserToken, 'CRIMINAL_STATUS_RECORDED', ipHash);
+      await client.query('COMMIT');
+      return sendJson(res, 200, { ok: true, uploaded: Boolean(body.uploaded) });
+    } catch {
+      await client.query('ROLLBACK');
+      return sendJson(res, 500, { ok: false, error: 'Adli sicil durumu kaydedilemedi.' });
+    } finally {
+      client.release();
+    }
+  }
+
+  // =========================================================================
   // 6. DELETE /api/account (TCK m.138 — Kalıcı & Geri Döndürülemez Veri İmhası)
   // =========================================================================
   if (method === 'DELETE' && path === '/api/account') {
