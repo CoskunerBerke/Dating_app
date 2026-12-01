@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 
 // =============================================================================
-// MİZAN TÜRKİYE SUNUCUSU — KRİPTOGRAFİK ŞİFRELEME VE KÖR İNDEKS MOTORU
+// BUDEVİR (budevir.com) TÜRKİYE SUNUCUSU — KRİPTOGRAFİK ŞİFRELEME VE KÖR İNDEKS MOTORU
 // KVKK 2018/10 Kurul Kararı:
 //   - Veritabanı sütunları AES-256-GCM (authenticated encryption) ile şifrelenir.
 //   - Master Key (VAULT_MASTER_KEY_HEX) veritabanından ayrı ortamda / Huawei KMS'de tutulur.
@@ -78,7 +78,7 @@ export function hmacSha256Hex(domainTag, value) {
 export function computeIpSha256(ip) {
   return crypto
     .createHash('sha256')
-    .update(`MIZAN-IP-V1|${String(ip || 'unknown')}`)
+    .update(`BUDEVIR-IP-V1|${String(ip || 'unknown')}`)
     .digest('hex');
 }
 

@@ -341,7 +341,7 @@ export function analyzeCompatibility(
       'Kesinlikle istemediğinizi belirttiğiniz kriterlerden en az biri bu adayda mevcut veya yaşam tarzlarınız uzak.';
   }
 
-  const firstMessageIdea = `"Selam ${candidate.firstName}! Mizan'da uyum oranımız %${overallScore} çıkmış.${
+  const firstMessageIdea = `"Selam ${candidate.firstName}! BuDevir'de uyum oranımız %${overallScore} çıkmış.${
     commonInterests[0]
       ? ` Özellikle "${commonInterests[0]}" ortak ilgimizi görünce selam vermek istedim.`
       : ''

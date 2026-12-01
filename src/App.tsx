@@ -285,9 +285,11 @@ export function App() {
       <footer className="border-t border-zinc-200/90 bg-white py-6 mt-12">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-zinc-500">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-serif font-bold text-zinc-900">MİZAN</span>
+            <span className="font-serif font-bold text-zinc-900">
+              Bu<span className="text-[#0F6E45]">Devir</span>
+            </span>
             <span>•</span>
-            <span>Güven & Uyum Doğrulamalı Tanışma Uygulaması</span>
+            <span>budevir.com — Güven & Uyum Doğrulamalı Tanışma Platformu</span>
             <span>•</span>
             <button
               type="button"

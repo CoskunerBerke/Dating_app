@@ -1,24 +1,9 @@
-# Mizan - Kriter ve Guven Dogrulamali Tanisma Uygulamasi
+# BuDevir (`budevir.com`) — Güvenli ve Uyum Odaklı Tanışma Platformu
 
-Kullanicilarin inanc, mezhep, cemaat/topluluk, siyasi gorus, tuttugu takim, yaptigi spor, meslek ve iliski sinirlarini acikca secerek kendilerine en uygun kisilerle yuzdelik uyum uzerinden eslestigi tanisma platformu.
+**BuDevir**, 6698 sayılı KVKK ve TCK 135–138 standartlarına uygun olarak **%100 Türkiye sınırları içinde (İstanbul Tier-III Veri Merkezi)** çalışacak şekilde mimarisi kurulmuş, SMS doğrulamalı, 9 soruluk kırmızı çizgi filtreli ve sıfır PDF kayıtlı e-Devlet adli sicil doğrulamalı tanışma uygulamasıdır.
 
-## Temel Ozellikler
-
-- **Kapsamli Secenek Havuzu ve Kisiye Gore Acilan Alt Sorular:** Din, mezhep, dini cemaatler, siyasi gorusler, futbol takimlari, spor dallari, meslekler ve sosyal aliskanliklar icin en yaygin secenekler hazir kutucuklar halinde sunulur. Her soruda listede olmayanlar icin `Diger (Kendim Yazacagim)` ve paylasmak istemeyenler icin `Bahsetmek Istemiyorum` secenegi yer alir.
-- **Kirmizi Kutucuk (Kesinlikle Birlikte Olmam) Filtresi:** Kullanicilar karsi tarafta kesinlikle istemedikleri siyasi gorusleri, cemaatleri, mezhepleri veya aliskanliklari kirmizi kutucuklarla isaretleyerek o gruptaki adaylari tamamen eleyebilir.
-- **Canli e-Devlet Barkod Sorgulama ve Otomatik Profil Kaydi:** e-Devlet Adli Sicil belgesinin sag ustundeki karekodun altinda yer alan barkod numarasi (`ADB...`) ve T.C. Kimlik Numarasi ile canli sorgulama veya PDF analizi yapilir. Sorgu sonucunda adli sicil kaydi olup olmadigi kullanicinin profiline otomatik olarak yazdirilir. Bir adaya ait adli sicil kaydi varsa, karsi tarafin bu kaydi gorup acikca onaylamasi zorunludur.
-- **WhatsApp veya Instagram Iletisim Tercihi:** Profil tanitiminin sonunda kullaniciya karsilikli eslesme onaylandiginda WhatsApp uzerinden mi yoksa Instagram uzerinden mi iletisime gecilmesini istedigi sorulur.
-- **KVKK Sozlesmesi ve Sifir Veri Sizintisi Mimarisi:** Tum kullanici girdileri XSS ve enjeksiyon saldirilarina karsi temizlenir (`security.ts`), siki HTTP guvenlik basliklari (`CSP`, `HSTS`, `X-Frame-Options`) uygulanir ve T.C. Kimlik Numarasi ya da PDF dosyalari sunucuda asla saklanmaz.
-
-## Kurulum
-
-```bash
-npm install
-npm run dev
-```
-
-Derleme:
-
-```bash
-npm run build
-```
+## Mimari & Güvenlik
+- **Ön Yüz:** React + TypeScript + Vite (doğrudan İstanbul Nginx TLS 1.3 üzerinden sunulur).
+- **Arka Yüz (`server/index.mjs`):** Yalnızca `127.0.0.1:4000` üzerinde çalışan sıfır-framework Node.js 22 API.
+- **Veritabanı (`database/turkiye_kvkk_schema.sql`):** Dış internete kapalı PostgreSQL 16 + `AES-256-GCM` sütun şifreleme + `Row-Level Security (RLS)` + değiştirilemez erişim/imha denetim logları.
+- **Kurulum:** `deploy/TURKIYE_SUNUCU_KURULUM_REHBERI.md` & `deploy/install-turkiye-server.sh`.

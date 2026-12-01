@@ -5,7 +5,7 @@ import {
 } from '../types/domain';
 
 // =============================================================================
-// MİZAN — %100 TÜRKİYE SUNUCUSU CANLI API İSTEMCİSİ
+// BUDEVİR (budevir.com) — %100 TÜRKİYE SUNUCUSU CANLI API İSTEMCİSİ
 // Tüm istekler same-origin (/api/*) üzerinden İstanbul'daki Nginx TLS 1.3 -> Node API'ye gider.
 // Hiçbir veri localStorage/sessionStorage veya yurt dışı sunuculara yazılmaz.
 // =============================================================================

@@ -1,5 +1,6 @@
 import React from 'react';
 import { Lock, CheckCircle2, Shield, RotateCcw } from 'lucide-react';
+import { BuDevirLogo } from './BuDevirLogo';
 
 interface NavbarProps {
   activeSection: 'kayit' | 'sorular' | 'sabika' | 'eslesmeler';
@@ -67,23 +68,14 @@ export const Navbar: React.FC<NavbarProps> = ({
   return (
     <header className="sticky top-0 z-40 w-full bg-[#FAF8F5]/95 backdrop-blur-md border-b border-zinc-200/80">
       <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-        {/* Sol: Logo */}
+        {/* Sol: BuDevir Logo */}
         <button
           type="button"
           onClick={() => onNavigate('kayit')}
-          className="flex items-center gap-2.5 shrink-0 group"
+          className="flex items-center shrink-0 group"
+          aria-label="BuDevir Ana Sayfa"
         >
-          <div className="w-9 h-9 rounded-xl bg-[#0F6E45] text-white flex items-center justify-center font-serif text-base font-bold shadow-sm transition-transform group-hover:scale-[1.03]">
-            M
-          </div>
-          <div className="text-left">
-            <span className="font-serif text-lg font-bold tracking-tight text-zinc-900 block leading-none">
-              Mizan
-            </span>
-            <span className="text-[10px] font-medium text-zinc-500 block mt-0.5 whitespace-nowrap">
-              Güvenli Tanışma
-            </span>
-          </div>
+          <BuDevirLogo size="md" showSubtitle />
         </button>
 
         {/* Orta: Masaüstü Sıralı Adım Sekmeleri (Önceki adım bitmeden tıklanamaz) */}

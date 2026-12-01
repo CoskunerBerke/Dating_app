@@ -566,7 +566,7 @@ export const CANDIDATE_POOL: CandidateProfile[] = [
     preferredContactPlatform: 'whatsapp',
     whatsappNumber: '+90 532 715 90 12',
     instagramHandle: 'can.tech.izmir',
-    emailAddress: 'can.tekin@mizan.tr',
+    emailAddress: 'can.tekin@budevir.com',
     encryptedContactHandle: 'WhatsApp: +90 (532) 715 ** **',
     criminalRecord: {
       uploaded: true,

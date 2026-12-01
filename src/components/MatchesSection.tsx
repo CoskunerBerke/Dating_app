@@ -142,7 +142,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
       <div className="bg-white rounded-2xl border border-zinc-200/90 p-4 sm:p-5 mb-6 flex flex-wrap items-center justify-between gap-3 shadow-sm">
         <div className="flex items-center gap-3">
           <div className="w-11 h-11 rounded-2xl bg-[#0F6E45] text-white font-bold flex items-center justify-center text-base shrink-0">
-            {profile.firstName ? profile.firstName[0].toUpperCase() : 'M'}
+            {profile.firstName ? profile.firstName[0].toUpperCase() : 'B'}
           </div>
           <div>
             <div className="text-sm font-bold text-zinc-900">

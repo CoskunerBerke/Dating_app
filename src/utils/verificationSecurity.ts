@@ -1,5 +1,5 @@
 // =============================================================================
-// MİZAN — SIFIR SIZINTI SMS OTP GÜVENLİK MOTORU
+// BUDEVİR (budevir.com) — SIFIR SIZINTI SMS OTP GÜVENLİK MOTORU
 // Güvenlik İlkeleri:
 //   1. Üretimde Sunucu Taraflı HMAC-SHA256 + crypto.timingSafeEqual (/api/verify-sms-otp)
 //   2. Yerel geliştirme ortamında (localhost) otomatik CSPRNG + Salted SHA-256 + XOR fallback
@@ -69,7 +69,7 @@ async function computeSaltedOtpHashLocal(
   otpCode: string
 ): Promise<string> {
   const encoder = new TextEncoder();
-  const data = encoder.encode(`MIZAN-OTP-V2|${saltHex}|${normalizedPhone}|${otpCode.trim()}`);
+  const data = encoder.encode(`BUDEVIR-OTP-V2|${saltHex}|${normalizedPhone}|${otpCode.trim()}`);
   const digest = await window.crypto.subtle.digest('SHA-256', data);
   data.fill(0);
   return bytesToHex(new Uint8Array(digest));

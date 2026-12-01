@@ -13,7 +13,7 @@ import {
 } from './crypto.mjs';
 
 // =============================================================================
-// MİZAN — %100 TÜRKİYE İÇİ (İSTANBUL) BAĞIMSIZ ÜRETİM API SUNUCUSU
+// BUDEVİR (budevir.com) — %100 TÜRKİYE İÇİ (İSTANBUL) BAĞIMSIZ ÜRETİM API SUNUCUSU
 // - Vercel'den tamamen bağımsızdır; tek bir byte yurt dışına çıkmaz (KVKK m.9)
 // - Yalnızca 127.0.0.1 üzerinde dinler (Nginx TLS 1.3 ters vekili arkasında çalışır)
 // - PostgreSQL 16 + Row-Level Security (RLS) + AES-256-GCM Sütun Şifreleme
@@ -284,7 +284,7 @@ const server = http.createServer(async (req, res) => {
             usercode: String(process.env.NETGSM_USERCODE),
             password: String(process.env.NETGSM_PASSWORD),
             gsmno: normPhone,
-            message: `Mizan tek kullanimlik dogrulama kodunuz: ${otpCode}. Kimseyle paylasmayiniz.`,
+            message: `BuDevir tek kullanimlik dogrulama kodunuz: ${otpCode}. Kimseyle paylasmayiniz.`,
             msgheader: String(process.env.NETGSM_MSGHEADER),
             dil: 'TR',
           });
@@ -664,5 +664,5 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, BIND_HOST, () => {
-  console.log(`[MİZAN TR-API] ${SERVER_REGION} üzerinde http://${BIND_HOST}:${PORT} dinleniyor.`);
+  console.log(`[BUDEVİR TR-API] ${SERVER_REGION} üzerinde http://${BIND_HOST}:${PORT} dinleniyor.`);
 });

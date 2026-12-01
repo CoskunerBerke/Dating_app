@@ -287,7 +287,7 @@ export default async function handler(req: any, res: any) {
           usercode: String(process.env.NETGSM_USERCODE),
           password: String(process.env.NETGSM_PASSWORD),
           gsmno: normalizedPhone,
-          message: `Mizan tek kullanimlik dogrulama kodunuz: ${otpCode}. Bu kodu kimseyle paylasmayiniz.`,
+          message: `BuDevir tek kullanimlik dogrulama kodunuz: ${otpCode}. Bu kodu kimseyle paylasmayiniz.`,
           msgheader: String(process.env.NETGSM_MSGHEADER),
           dil: 'TR',
         });

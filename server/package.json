@@ -1,9 +1,9 @@
 {
-  "name": "mizan-turkiye-api",
+  "name": "budevir-turkiye-api",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Mizan 100% Türkiye İçi KVKK & TCK Uyumlu Şifreli Backend API Sunucusu",
+  "description": "BuDevir (budevir.com) %100 Türkiye İçi KVKK & TCK Uyumlu Şifreli Backend API Sunucusu",
   "scripts": {
     "start": "node index.mjs"
   },

@@ -164,7 +164,7 @@ fi
 
 echo "[6/7] Günlük 03:00 AES-256 şifreli otomatik veritabanı yedekleme kuruluyor..."
 chmod +x "$APP_DIR/deploy/backup-turkiye-db.sh"
-(crontab -l 2>/dev/null | grep -v "backup-turkiye-db.sh"; echo "0 3 * * * /var/www/mizan/deploy/backup-turkiye-db.sh >/var/log/mizan-backup.log 2>&1") | crontab -
+( (crontab -l 2>/dev/null || true) | grep -v "backup-turkiye-db.sh" || true; echo "0 3 * * * /var/www/mizan/deploy/backup-turkiye-db.sh >/var/log/mizan-backup.log 2>&1" ) | crontab -
 
 echo "[7/7] Sağlık kontrolü yapılıyor..."
 sleep 2

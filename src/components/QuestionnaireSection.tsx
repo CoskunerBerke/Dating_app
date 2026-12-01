@@ -552,7 +552,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
               <div className="flex items-start justify-between gap-3 border-b border-zinc-100 pb-4">
                 <div>
                   <h1 className="text-xl sm:text-2xl font-bold text-zinc-900">
-                    Mizan’a Hoş Geldin
+                    BuDevir’e Hoş Geldin
                   </h1>
                   <p className="text-xs sm:text-sm text-zinc-500 mt-1">
                     Başlamak için temel bilgilerini gir ve cep telefonunu 6 haneli SMS koduyla doğrula.
@@ -749,7 +749,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                           <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400 block">
                             {smsGatewayMode === 'local_dev'
                               ? 'YEREL TEST SMS BİLDİRİMİ'
-                              : 'SANDBOX SMS BİLDİRİMİ (MİZAN)'}
+                              : 'SANDBOX SMS BİLDİRİMİ (BUDEVİR)'}
                           </span>
                           <span>
                             Tek kullanımlık doğrulama kodun:{' '}
