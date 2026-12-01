@@ -1,13 +1,11 @@
 import React, { useState, useMemo } from 'react';
 import {
   ContactPlatformChoice,
-  CriminalRecordAnalysis,
   MatchAnalysisResult,
   UserSelfProfile,
 } from '../types/domain';
 import {
   Unlock,
-  Lock,
   Phone,
   Instagram,
   Mail,
@@ -18,7 +16,6 @@ import {
   Copy,
   Check,
   RefreshCw,
-  X,
   AlertCircle,
 } from 'lucide-react';
 import { buildSafeContactUrl } from '../utils/security';
@@ -40,8 +37,6 @@ interface MatchesSectionProps {
     unlockedContact?: { platform: ContactPlatformChoice; value: string };
     errorMessage?: string;
   }>;
-  userCriminalAnalysis: CriminalRecordAnalysis;
-  onGoToCriminalCheck: () => void;
   onGoToQuestionnaire: () => void;
 }
 
@@ -53,8 +48,6 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
   liveError,
   onRefreshLiveMatches,
   onSendRealMatchAction,
-  userCriminalAnalysis,
-  onGoToCriminalCheck,
   onGoToQuestionnaire,
 }) => {
   const [showPreviewMode, setShowPreviewMode] = useState(false);
@@ -67,22 +60,11 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
   const [actionErrorById, setActionErrorById] = useState<Record<string, string>>({});
   const [passedIds, setPassedIds] = useState<Record<string, 'passed' | 'blocked'>>({});
-  const [unlockedCriminalReportIds, setUnlockedCriminalReportIds] = useState<
-    Record<string, boolean>
-  >({});
-  const [pendingPayModalCandidate, setPendingPayModalCandidate] = useState<{
-    id: string;
-    name: string;
-  } | null>(null);
-  const [acceptedCandidateRecords, setAcceptedCandidateRecords] = useState<
-    Record<string, boolean>
-  >({});
   const [expandedDetailIds, setExpandedDetailIds] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // Filtreler
   const [hideRedBlocked, setHideRedBlocked] = useState(true);
-  const [onlyCriminalUploaded, setOnlyCriminalUploaded] = useState(false);
   const [selectedCityFilter, setSelectedCityFilter] = useState<string>('ALL');
   const [sortBy, setSortBy] = useState<'score' | 'age'>('score');
 
@@ -98,7 +80,6 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
     const filtered = activePool.filter((m) => {
       if (passedIds[m.candidate.id]) return false;
       if (hideRedBlocked && m.isBlockedByRedFilter) return false;
-      if (onlyCriminalUploaded && !m.candidate.criminalRecord.uploaded) return false;
       if (selectedCityFilter !== 'ALL' && m.candidate.city !== selectedCityFilter) {
         return false;
       }
@@ -109,14 +90,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
       if (sortBy === 'age') return a.candidate.age - b.candidate.age;
       return b.overallScore - a.overallScore;
     });
-  }, [
-    activePool,
-    passedIds,
-    hideRedBlocked,
-    onlyCriminalUploaded,
-    selectedCityFilter,
-    sortBy,
-  ]);
+  }, [activePool, passedIds, hideRedBlocked, selectedCityFilter, sortBy]);
 
   const blockedCount = activePool.filter((m) => m.isBlockedByRedFilter).length;
   const passedOrBlockedCount = Object.keys(passedIds).length;
@@ -158,7 +132,6 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
       return;
     }
 
-    // Örnek profil etkileşimi
     setContactRequests((prev) => ({
       ...prev,
       [candidate.id]: 'requested',
@@ -191,15 +164,6 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
     }));
   };
 
-  const handleConfirmPaidUnlock = () => {
-    if (!pendingPayModalCandidate) return;
-    setUnlockedCriminalReportIds((prev) => ({
-      ...prev,
-      [pendingPayModalCandidate.id]: true,
-    }));
-    setPendingPayModalCandidate(null);
-  };
-
   const handleCopyIcebreaker = async (candidateId: string, text: string) => {
     try {
       await navigator.clipboard.writeText(text.replace(/^"|"$/g, ''));
@@ -212,7 +176,6 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
 
   const resetAllFilters = () => {
     setHideRedBlocked(false);
-    setOnlyCriminalUploaded(false);
     setSelectedCityFilter('ALL');
     setPassedIds({});
   };
@@ -231,42 +194,19 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
               {profile.lastName ? `${profile.lastName[0].toUpperCase()}.` : ''} ·{' '}
               {profile.age} yaş · {profile.city} (Aslen {profile.hometown})
             </div>
-            <div className="text-xs text-[#6B665D] mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span>SMS doğrulandı</span>
-              <span>·</span>
-              <span
-                className={
-                  userCriminalAnalysis.uploaded
-                    ? 'text-[#1B4D3E] font-semibold'
-                    : 'text-[#6B665D]'
-                }
-              >
-                {userCriminalAnalysis.uploaded
-                  ? 'Adli Sicil Belgesi: Yüklendi'
-                  : 'Adli Sicil Belgesi: Yüklenmedi'}
-              </span>
+            <div className="text-xs text-[#6B665D] mt-0.5">
+              SMS doğrulandı · 9 soru tamamlandı
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={onGoToQuestionnaire}
-            className="px-3.5 py-2 rounded-md border border-[#D4CEC3] bg-white hover:border-[#141413] text-[#433F39] text-xs font-semibold whitespace-nowrap transition-colors"
-          >
-            Soruları Düzenle
-          </button>
-          {!userCriminalAnalysis.uploaded && (
-            <button
-              type="button"
-              onClick={onGoToCriminalCheck}
-              className="px-3.5 py-2 rounded-md bg-[#141413] hover:bg-[#2A2A28] text-white text-xs font-semibold whitespace-nowrap transition-colors"
-            >
-              Adli Sicil Yükle
-            </button>
-          )}
-        </div>
+        <button
+          type="button"
+          onClick={onGoToQuestionnaire}
+          className="px-3.5 py-2 rounded-md border border-[#D4CEC3] bg-white hover:border-[#141413] text-[#433F39] text-xs font-semibold whitespace-nowrap transition-colors shrink-0"
+        >
+          Soruları Düzenle
+        </button>
       </div>
 
       {/* Örnek Profil Modu Şeffaf Bilgilendirme Bandı */}
@@ -293,7 +233,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-[#E2DDD3] pb-5">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#1B4D3E]">
-            {isUsingPreview ? 'Örnek Profil Önizlemesi' : 'Adım 04 · Canlı Adaylar'}
+            {isUsingPreview ? 'Örnek Profil Önizlemesi' : 'Adım 03 · Canlı Adaylar'}
           </p>
           <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#141413] mt-1">
             Sana Uyumlu Adaylar
@@ -349,18 +289,6 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={() => setOnlyCriminalUploaded((prev) => !prev)}
-                className={`px-3 py-2 rounded-md text-xs font-semibold border transition-colors ${
-                  onlyCriminalUploaded
-                    ? 'border-[#1B4D3E] bg-[#EEF5F1] text-[#1B4D3E]'
-                    : 'border-[#D4CEC3] bg-white text-[#433F39] hover:border-[#141413]'
-                }`}
-              >
-                Sicili Yüklüler
-              </button>
-
               <select
                 aria-label="Şehir filtresi"
                 value={selectedCityFilter}
@@ -413,7 +341,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
         </div>
       )}
 
-      {/* Canlı Havuz Boşsa (İlk Üyeler Beklenirken) Dürüst Durum Ekranı */}
+      {/* Canlı Havuz Boşsa Dürüst Durum Ekranı */}
       {!isUsingPreview && liveMatches.length === 0 && !isLoadingLive ? (
         <div className="bg-white rounded-lg border border-[#E2DDD3] p-8 sm:p-12 text-center max-w-2xl mx-auto space-y-4">
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#1B4D3E]">
@@ -451,7 +379,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
             Seçtiğin filtrelere uyan aday bulunamadı.
           </p>
           <p className="text-xs sm:text-sm text-[#5C574F] max-w-md mx-auto">
-            Şehir, adli sicil veya kırmızı çizgi filtrelerini sıfırlayarak diğer adayları görebilirsin.
+            Şehir veya kırmızı çizgi filtrelerini sıfırlayarak diğer adayları görebilirsin.
           </p>
           <button
             type="button"
@@ -497,15 +425,6 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                 ? liveUnlocked.value
                 : candidate.emailAddress;
 
-            const isCriminalUploaded = candidate.criminalRecord.uploaded;
-            const isCriminalReportUnlocked = Boolean(
-              unlockedCriminalReportIds[candidate.id]
-            );
-            const candidateHasRecord =
-              isCriminalUploaded && !candidate.criminalRecord.clean;
-            const isCandidateRecordAccepted = Boolean(
-              acceptedCandidateRecords[candidate.id]
-            );
             const isDetailExpanded = Boolean(expandedDetailIds[candidate.id]);
             const isBusy = actionBusyId === candidate.id;
             const rowActionError = actionErrorById[candidate.id];
@@ -683,63 +602,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                     )}
                   </div>
 
-                  {/* Adli Sicil Durumu */}
-                  <div className="mt-4 p-3.5 rounded-md bg-[#FAF8F4] border border-[#E5E0D6] space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span
-                        className={`text-xs font-semibold ${
-                          isCriminalUploaded ? 'text-[#1B4D3E]' : 'text-[#6B665D]'
-                        }`}
-                      >
-                        {isCriminalUploaded
-                          ? 'Adli Sicil Belgesi: Yüklendi'
-                          : 'Adli Sicil Belgesi: Yüklenmedi'}
-                      </span>
-
-                      {isCriminalUploaded && !isCriminalReportUnlocked && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setPendingPayModalCandidate({
-                              id: candidate.id,
-                              name: candidate.firstName,
-                            })
-                          }
-                          className="px-3 py-1.5 rounded bg-[#141413] hover:bg-[#2A2A28] text-white text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors"
-                        >
-                          <Lock className="w-3 h-3" />
-                          <span>Detayı Gör (₺49,90)</span>
-                        </button>
-                      )}
-
-                      {isCriminalUploaded && isCriminalReportUnlocked && (
-                        <span className="text-[11px] font-semibold text-[#1B4D3E]">
-                          Detay açık
-                        </span>
-                      )}
-                    </div>
-
-                    {isCriminalUploaded && isCriminalReportUnlocked && (
-                      <div className="pt-2 border-t border-[#E5E0D6] text-xs animate-section-enter">
-                        {candidate.criminalRecord.clean ? (
-                          <p className="text-[#1B4D3E]">
-                            e-Devlet Barkod ({candidate.criminalRecord.barcodeMasked || 'Doğrulandı'}): Adli sicil ve arşiv kaydı yoktur.
-                          </p>
-                        ) : (
-                          <div className="p-2.5 rounded bg-[#FDF2F2] border border-[#F2CACA] text-[#7F1D1D]">
-                            <strong className="text-[#991B1B] block">
-                              Adli Sicil Kaydı Mevcuttur
-                            </strong>
-                            <p className="text-[11px] mt-0.5">
-                              {candidate.criminalRecord.recordSummary}
-                            </p>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  <p className="mt-2.5 text-[11px] text-[#8B857B]">
+                  <p className="mt-3 text-[11px] text-[#8B857B]">
                     {evaluatedTopicsCount} kriter üzerinden hesaplandı.
                   </p>
                 </div>
@@ -754,66 +617,37 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                   )}
 
                   {reqState === 'none' && (
-                    <div className="space-y-3">
-                      {isCriminalReportUnlocked && candidateHasRecord && (
-                        <label className="flex items-start gap-2 p-2.5 rounded-md bg-[#FDF2F2] border border-[#F2CACA] cursor-pointer text-xs text-[#7F1D1D]">
-                          <input
-                            type="checkbox"
-                            checked={isCandidateRecordAccepted}
-                            onChange={(e) =>
-                              setAcceptedCandidateRecords((prev) => ({
-                                ...prev,
-                                [candidate.id]: e.target.checked,
-                              }))
-                            }
-                            className="mt-0.5 w-4 h-4 accent-[#991B1B] shrink-0"
-                          />
-                          <span>
-                            Adli sicil kaydını gördüm ve kabul ederek iletişime geçmek istiyorum.
-                          </span>
-                        </label>
-                      )}
+                    <div className="grid grid-cols-12 gap-2">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleRequestContact(item)}
+                        className={`col-span-6 py-2.5 px-3 rounded-md text-xs sm:text-sm font-semibold transition-colors ${
+                          isBusy
+                            ? 'bg-[#E5E0D6] text-[#9A9488] cursor-not-allowed'
+                            : 'bg-[#1B4D3E] hover:bg-[#143B2F] text-white'
+                        }`}
+                      >
+                        {isBusy ? 'Gönderiliyor...' : 'İlgileniyorum'}
+                      </button>
 
-                      <div className="grid grid-cols-12 gap-2">
-                        <button
-                          type="button"
-                          disabled={
-                            isBusy ||
-                            (isCriminalReportUnlocked &&
-                              candidateHasRecord &&
-                              !isCandidateRecordAccepted)
-                          }
-                          onClick={() => handleRequestContact(item)}
-                          className={`col-span-6 py-2.5 px-3 rounded-md text-xs sm:text-sm font-semibold transition-colors ${
-                            isBusy ||
-                            (isCriminalReportUnlocked &&
-                              candidateHasRecord &&
-                              !isCandidateRecordAccepted)
-                              ? 'bg-[#E5E0D6] text-[#9A9488] cursor-not-allowed'
-                              : 'bg-[#1B4D3E] hover:bg-[#143B2F] text-white'
-                          }`}
-                        >
-                          {isBusy ? 'Gönderiliyor...' : 'İlgileniyorum'}
-                        </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handlePassCandidate(item, 'passed')}
+                        className="col-span-3 py-2.5 px-2 rounded-md border border-[#D4CEC3] bg-white hover:border-[#141413] text-[#433F39] text-xs sm:text-sm font-semibold transition-colors"
+                      >
+                        Geç
+                      </button>
 
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => handlePassCandidate(item, 'passed')}
-                          className="col-span-3 py-2.5 px-2 rounded-md border border-[#D4CEC3] bg-white hover:border-[#141413] text-[#433F39] text-xs sm:text-sm font-semibold transition-colors"
-                        >
-                          Geç
-                        </button>
-
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => handlePassCandidate(item, 'blocked')}
-                          className="col-span-3 py-2.5 px-2 rounded-md border border-[#D4CEC3] bg-white hover:border-[#991B1B] hover:text-[#991B1B] text-[#433F39] text-xs sm:text-sm font-semibold transition-colors"
-                        >
-                          Engelle
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handlePassCandidate(item, 'blocked')}
+                        className="col-span-3 py-2.5 px-2 rounded-md border border-[#D4CEC3] bg-white hover:border-[#991B1B] hover:text-[#991B1B] text-[#433F39] text-xs sm:text-sm font-semibold transition-colors"
+                      >
+                        Engelle
+                      </button>
                     </div>
                   )}
 
@@ -919,57 +753,6 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
               </article>
             );
           })}
-        </div>
-      )}
-
-      {/* Adli Sicil Detay Görüntüleme Onay Modalı */}
-      {pendingPayModalCandidate && (
-        <div
-          className="fixed inset-0 z-50 bg-[#141413]/55 backdrop-blur-[2px] flex items-center justify-center p-4 animate-section-enter"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="bg-white rounded-lg border border-[#D8D2C7] p-6 max-w-md w-full space-y-4">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#1B4D3E]">
-                  Adli Sicil Detayı
-                </p>
-                <h3 className="font-serif text-xl font-bold text-[#141413] mt-0.5">
-                  {pendingPayModalCandidate.name} · Doğrulama Sonucu
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPendingPayModalCandidate(null)}
-                className="p-1.5 rounded-md border border-[#E2DDD3] text-[#5C574F] hover:text-[#141413]"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <p className="text-xs text-[#4F4A43] leading-relaxed">
-              Bu üye sisteme resmi e-Devlet Adli Sicil belgesini yüklemiştir. Belgenin maskeli barkod doğrulama sonucunu görüntülemek{' '}
-              <strong>₺49,90</strong> tek seferlik ücrete tabidir.
-            </p>
-
-            <div className="flex items-center gap-2.5 pt-2">
-              <button
-                type="button"
-                onClick={() => setPendingPayModalCandidate(null)}
-                className="px-4 py-2.5 rounded-md border border-[#D4CEC3] text-[#433F39] text-xs font-semibold"
-              >
-                Vazgeç
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmPaidUnlock}
-                className="flex-1 py-2.5 px-4 rounded-md bg-[#1B4D3E] hover:bg-[#143B2F] text-white text-xs font-semibold transition-colors"
-              >
-                Onayla ve Detayı Aç (₺49,90)
-              </button>
-            </div>
-          </div>
         </div>
       )}
     </section>

@@ -1525,7 +1525,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
               >
                 <span>
                   {currentIndex === QUESTIONS.length - 1
-                    ? 'Adli Sicil Adımına Geç'
+                    ? '9 Soruyu Bitir · Adayları Gör'
                     : `Sonraki Soru (${currentIndex + 2}/9)`}
                 </span>
                 <ArrowRight className="w-4 h-4 shrink-0" />

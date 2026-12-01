@@ -83,14 +83,6 @@ export const CANDIDATE_POOL: CandidateProfile[] = [
     instagramHandle: 'zeynep.psk.tr',
     emailAddress: 'zeynep.kaya@psikoloji.tr',
     encryptedContactHandle: 'WhatsApp: +90 (532) 410 ** **',
-    criminalRecord: {
-      uploaded: true,
-      verified: true,
-      clean: true,
-      verifiedAt: '07.11.2026',
-      barcodeMasked: 'ADB028****9104',
-      profileAutoStamp: 'e-Devlet Doğrulandı: Adli Sicil ve Arşiv Kaydı Yoktur',
-    },
     tags: {
       inanc: 'İslam (İbadetlerine Özen Gösteren)',
       mezhep: 'Sünni — Hanefi',
@@ -167,14 +159,6 @@ export const CANDIDATE_POOL: CandidateProfile[] = [
     instagramHandle: 'mimar.elif.ank',
     emailAddress: 'elif.yilmaz@mimarlik.tr',
     encryptedContactHandle: 'Instagram: @mimar.elif.ank',
-    criminalRecord: {
-      uploaded: true,
-      verified: true,
-      clean: true,
-      verifiedAt: '07.11.2026',
-      barcodeMasked: 'ADB028****3318',
-      profileAutoStamp: 'e-Devlet Doğrulandı: Adli Sicil ve Arşiv Kaydı Yoktur',
-    },
     tags: {
       inanc: 'İslam (Geleneksel & Manevi Değerlere Bağlı)',
       mezhep: 'Sünni — Hanefi',
@@ -251,12 +235,6 @@ export const CANDIDATE_POOL: CandidateProfile[] = [
     instagramHandle: 'defne.dev.izmir',
     emailAddress: 'defne.soylu@yazilim.io',
     encryptedContactHandle: 'E-posta: defne.soylu@yazilim.io',
-    criminalRecord: {
-      uploaded: false,
-      verified: false,
-      clean: false,
-      profileAutoStamp: 'Adli Sicil Belgesi Yüklenmedi',
-    },
     tags: {
       inanc: 'Deist / Seküler Hümanist',
       mezhep: 'Mezhep Ayrımı Yok',
@@ -329,14 +307,6 @@ export const CANDIDATE_POOL: CandidateProfile[] = [
     instagramHandle: 'ecz.asli.bursa',
     emailAddress: 'asli.demir@eczaci.tr',
     encryptedContactHandle: 'WhatsApp: +90 (505) 612 ** **',
-    criminalRecord: {
-      uploaded: true,
-      verified: true,
-      clean: true,
-      verifiedAt: '05.11.2026',
-      barcodeMasked: 'ADB028****7729',
-      profileAutoStamp: 'e-Devlet Doğrulandı: Adli Sicil ve Arşiv Kaydı Yoktur',
-    },
     tags: {
       inanc: 'İslam (Geleneksel & Manevi Değerlere Bağlı)',
       mezhep: 'Sünni — Hanefi',
@@ -409,12 +379,6 @@ export const CANDIDATE_POOL: CandidateProfile[] = [
     instagramHandle: 'merve.egitim.42',
     emailAddress: 'merve.celik@egitim.tr',
     encryptedContactHandle: 'WhatsApp: +90 (536) 741 ** **',
-    criminalRecord: {
-      uploaded: false,
-      verified: false,
-      clean: false,
-      profileAutoStamp: 'Adli Sicil Belgesi Yüklenmedi',
-    },
     tags: {
       inanc: 'İslam (İbadetlerine Özen Gösteren)',
       mezhep: 'Sünni — Hanefi',
@@ -489,14 +453,6 @@ export const CANDIDATE_POOL: CandidateProfile[] = [
     instagramHandle: 'av.selin.ist',
     emailAddress: 'selin.arslan@hukuk.tr',
     encryptedContactHandle: 'Instagram: @av.selin.ist',
-    criminalRecord: {
-      uploaded: true,
-      verified: true,
-      clean: true,
-      verifiedAt: '07.11.2026',
-      barcodeMasked: 'ADB028****4401',
-      profileAutoStamp: 'e-Devlet Doğrulandı: Adli Sicil ve Arşiv Kaydı Yoktur',
-    },
     tags: {
       inanc: 'Kültürel İnançlı / Kalp Temizliği Odaklı',
       mezhep: 'Alevi — Bektaşi',
@@ -568,14 +524,6 @@ export const CANDIDATE_POOL: CandidateProfile[] = [
     instagramHandle: 'can.tech.izmir',
     emailAddress: 'can.tekin@budevir.com',
     encryptedContactHandle: 'WhatsApp: +90 (532) 715 ** **',
-    criminalRecord: {
-      uploaded: true,
-      verified: true,
-      clean: true,
-      verifiedAt: '07.11.2026',
-      barcodeMasked: 'ADB028****1927',
-      profileAutoStamp: 'e-Devlet Doğrulandı: Adli Sicil ve Arşiv Kaydı Yoktur',
-    },
     tags: {
       inanc: 'İslam (Geleneksel & Manevi Değerlere Bağlı)',
       mezhep: 'Sünni — Hanefi',
@@ -647,14 +595,6 @@ export const CANDIDATE_POOL: CandidateProfile[] = [
     instagramHandle: 'dr.emre.kardiyoloji',
     emailAddress: 'dr.emre@tip.tr',
     encryptedContactHandle: 'WhatsApp: +90 (506) 382 ** **',
-    criminalRecord: {
-      uploaded: true,
-      verified: true,
-      clean: true,
-      verifiedAt: '06.11.2026',
-      barcodeMasked: 'ADB028****8412',
-      profileAutoStamp: 'e-Devlet Doğrulandı: Adli Sicil ve Arşiv Kaydı Yoktur',
-    },
     tags: {
       inanc: 'İslam (İbadetlerine Özen Gösteren)',
       mezhep: 'Sünni — Hanefi',
@@ -728,12 +668,6 @@ export const CANDIDATE_POOL: CandidateProfile[] = [
     instagramHandle: 'burak.design.studio',
     emailAddress: 'burak@design.tr',
     encryptedContactHandle: 'Instagram: @burak.design.studio',
-    criminalRecord: {
-      uploaded: false,
-      verified: false,
-      clean: false,
-      profileAutoStamp: 'Adli Sicil Belgesi Yüklenmedi',
-    },
     tags: {
       inanc: 'Deist / Seküler Hümanist',
       mezhep: 'Mezhep Ayrımı Yok',
@@ -800,14 +734,6 @@ export const CANDIDATE_POOL: CandidateProfile[] = [
     instagramHandle: 'kerem.ozdemir.ist',
     emailAddress: 'kerem.ozdemir@hukuk.tr',
     encryptedContactHandle: 'E-posta: kerem.ozdemir@hukuk.tr',
-    criminalRecord: {
-      uploaded: true,
-      verified: true,
-      clean: true,
-      verifiedAt: '07.11.2026',
-      barcodeMasked: 'ADB028****5590',
-      profileAutoStamp: 'e-Devlet Doğrulandı: Adli Sicil ve Arşiv Kaydı Yoktur',
-    },
     tags: {
       inanc: 'İslam (Geleneksel / İnançlı)',
       mezhep: 'Sünni — Hanefi',

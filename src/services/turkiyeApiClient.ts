@@ -1,7 +1,6 @@
 import {
   CandidateProfile,
   ContactPlatformChoice,
-  CriminalRecordAnalysis,
   UserAnswer,
   UserSelfProfile,
 } from '../types/domain';
@@ -88,17 +87,6 @@ export interface LiveLoginResult {
   sessionToken?: string;
   profile?: Partial<UserSelfProfile>;
   answers?: Record<string, UserAnswer>;
-  criminalRecord?: {
-    uploaded: boolean;
-    status: CriminalRecordAnalysis['status'];
-    maskedBarcode?: string;
-    verificationHash?: string;
-    adliSicilKaydiYoktur: boolean;
-    arsivKaydiYoktur: boolean;
-    hasActiveOrArchiveRecord: boolean;
-    profileAutoStamp: string;
-    rawPdfPurged: boolean;
-  } | null;
   errorMessage?: string;
 }
 
@@ -139,7 +127,6 @@ export async function loginOnTurkiyeServer(
       sessionToken: data.sessionToken,
       profile: data.profile,
       answers: data.answers || {},
-      criminalRecord: data.criminalRecord || null,
     };
   } catch {
     return {
@@ -164,36 +151,6 @@ export async function saveAnswersOnTurkiyeServer(
       },
       body: JSON.stringify({
         answers: Object.values(answers),
-      }),
-    });
-    return resp.ok;
-  } catch {
-    return false;
-  }
-}
-
-export async function saveCriminalStatusOnTurkiyeServer(
-  sessionToken: string | undefined,
-  analysis: CriminalRecordAnalysis
-): Promise<boolean> {
-  if (!sessionToken) return false;
-  try {
-    // KRİTİK KVKK KURALI: Ham PDF ve T.C. Kimlik No sunucuya ASLA gönderilmez!
-    const resp = await fetch('/api/criminal-status', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${sessionToken}`,
-      },
-      body: JSON.stringify({
-        uploaded: analysis.uploaded,
-        verificationStatus: analysis.status,
-        barcodeMasked: analysis.maskedBarcode || null,
-        documentHashSha256: analysis.verificationHash || null,
-        adliSicilKaydiYoktur: analysis.adliSicilKaydiYoktur,
-        arsivKaydiYoktur: analysis.arsivKaydiYoktur,
-        hasActiveOrArchiveRecord: analysis.hasActiveOrArchiveRecord,
-        profileAutoStamp: analysis.profileAutoStamp,
       }),
     });
     return resp.ok;

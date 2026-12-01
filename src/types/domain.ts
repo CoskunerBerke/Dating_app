@@ -107,52 +107,6 @@ export interface KvkkConsentRecord {
   consentId?: string;
 }
 
-export type CriminalRecordStatus =
-  | 'unverified'
-  | 'not_uploaded'
-  | 'clean'
-  | 'has_record'
-  | 'invalid_document';
-
-export interface CriminalRecordAnalysis {
-  status: CriminalRecordStatus;
-  uploaded: boolean; // Adli sicil belgesi yüklendi mi? (true: Yüklendi, false: Yüklenmedi)
-  fileName?: string;
-  fileSizeKB?: number;
-  documentDate?: string;
-  documentSayi?: string;
-  maskedBarcode?: string;
-  sorguTuru?: string;
-  kullanimAmaci?: string;
-  kimlikTuru?: string;
-  maskedTcNo?: string;
-  tcChecksumValid?: boolean;
-  maskedName?: string;
-  birthPlaceAndYear?: string;
-  institution?: string;
-  liveEdevletStatus?: string;
-  verifiedAt?: string;
-  verificationHash?: string;
-  verificationTimestamp?: string;
-  documentHash?: string;
-  barcodeNumber?: string;
-  officialSorguSayisi?: string;
-  mernisVerified?: boolean;
-  birthPlaceAndDate?: string;
-  calculatedAge?: number;
-  institutionTarget?: string;
-  verificationMethod?: 'live_edevlet_barcode' | 'pdf_upload';
-  adliSicilKaydiYoktur: boolean;
-  arsivKaydiYoktur: boolean;
-  hasActiveOrArchiveRecord: boolean;
-  rawPdfPurged: boolean;
-  summaryTitle: string;
-  summaryDetail: string;
-  profileAutoStamp: string;
-  extractedRecordDetails?: string;
-  detectedClauses: string[];
-}
-
 export interface CandidateProfile {
   id: string;
   poolCode: string;
@@ -180,15 +134,6 @@ export interface CandidateProfile {
   emailAddress: string;
   encryptedContactHandle: string;
   smsVerified?: boolean;
-  criminalRecord: {
-    uploaded: boolean; // true = Yüklendi, false = Yüklenmedi
-    verified: boolean;
-    clean: boolean;
-    verifiedAt?: string;
-    barcodeMasked?: string;
-    profileAutoStamp: string;
-    recordSummary?: string;
-  };
   tags: {
     inanc: string;
     mezhep: string;

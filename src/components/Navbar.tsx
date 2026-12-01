@@ -2,7 +2,7 @@ import React from 'react';
 import { Lock, Check, LogOut } from 'lucide-react';
 import { BuDevirLogo } from './BuDevirLogo';
 
-export type AppSection = 'giris' | 'kayit' | 'sorular' | 'sabika' | 'eslesmeler';
+export type AppSection = 'giris' | 'kayit' | 'sorular' | 'eslesmeler';
 
 interface NavbarProps {
   activeSection: AppSection;
@@ -12,7 +12,6 @@ interface NavbarProps {
   hasAnySessionData: boolean;
   registrationCompleted: boolean;
   questionnaireCompleted: boolean;
-  criminalStepCompleted: boolean;
   completedQuestionsCount: number;
   totalQuestionsCount: number;
 }
@@ -25,12 +24,11 @@ export const Navbar: React.FC<NavbarProps> = ({
   hasAnySessionData,
   registrationCompleted,
   questionnaireCompleted,
-  criminalStepCompleted,
   completedQuestionsCount,
   totalQuestionsCount,
 }) => {
   const navItems: {
-    id: 'kayit' | 'sorular' | 'sabika' | 'eslesmeler';
+    id: 'kayit' | 'sorular' | 'eslesmeler';
     stepNum: string;
     label: string;
     mobileLabel: string;
@@ -49,25 +47,16 @@ export const Navbar: React.FC<NavbarProps> = ({
       id: 'sorular',
       stepNum: '02',
       label: `Sorular (${completedQuestionsCount}/${totalQuestionsCount})`,
-      mobileLabel: `Sorular`,
+      mobileLabel: `Sorular (${completedQuestionsCount}/9)`,
       unlocked: registrationCompleted,
       completed: questionnaireCompleted,
     },
     {
-      id: 'sabika',
-      stepNum: '03',
-      label: 'Adli Sicil',
-      mobileLabel: 'Sicil',
-      unlocked: registrationCompleted && questionnaireCompleted,
-      completed: criminalStepCompleted,
-    },
-    {
       id: 'eslesmeler',
-      stepNum: '04',
+      stepNum: '03',
       label: 'Adaylar',
       mobileLabel: 'Adaylar',
-      unlocked:
-        registrationCompleted && questionnaireCompleted && criminalStepCompleted,
+      unlocked: registrationCompleted && questionnaireCompleted,
       completed: false,
     },
   ];
@@ -78,17 +67,25 @@ export const Navbar: React.FC<NavbarProps> = ({
         {/* Sol: Editoryal budevir. Logosu */}
         <button
           type="button"
-          onClick={() => onNavigate(registrationCompleted ? 'eslesmeler' : 'kayit')}
+          onClick={() =>
+            onNavigate(
+              registrationCompleted && questionnaireCompleted
+                ? 'eslesmeler'
+                : registrationCompleted
+                ? 'sorular'
+                : 'kayit'
+            )
+          }
           className="flex items-center shrink-0"
           aria-label="BuDevir Ana Sayfa"
         >
           <BuDevirLogo size="md" />
         </button>
 
-        {/* Orta: Masaüstü Sıralı Adımlar (Tek satır, net alt çizgili editoryal menü) */}
+        {/* Orta: Masaüstü 3 Adımlı Sıralı Menü */}
         <nav
           aria-label="Uygulama adımları"
-          className="hidden lg:flex items-center gap-7 h-full"
+          className="hidden md:flex items-center gap-8 h-full"
         >
           {navItems.map((item) => {
             const isActive = activeSection === item.id;
@@ -126,7 +123,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           })}
         </nav>
 
-        {/* Sağ: Giriş Yap / KVKK / Oturum & Hesap Silme */}
+        {/* Sağ: Giriş Yap / KVKK / Hesap */}
         <div className="flex items-center gap-2 shrink-0">
           {!registrationCompleted && (
             <button
@@ -160,8 +157,8 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
       </div>
 
-      {/* Mobil / Tablet Sıralı Adım Şeridi */}
-      <div className="flex lg:hidden border-t border-[#E2DDD3] bg-white px-2">
+      {/* Mobil 3 Adımlı Şerit */}
+      <div className="flex md:hidden border-t border-[#E2DDD3] bg-white px-2">
         {navItems.map((item) => {
           const isActive = activeSection === item.id;
           const isDisabled = !item.unlocked;

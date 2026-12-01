@@ -92,19 +92,6 @@ async function ensureSchemaMigrations() {
     `);
 
     await client.query(`
-      DROP POLICY IF EXISTS rls_own_criminal_record_isolation ON adli_sicil_dogrulamalari;
-      CREATE POLICY rls_own_criminal_record_isolation ON adli_sicil_dogrulamalari
-        FOR ALL
-        USING (
-          blind_user_token = current_setting('app.current_blind_user_token', true)
-          OR current_setting('app.server_query_scope', true) = 'match_engine_read'
-        )
-        WITH CHECK (
-          blind_user_token = current_setting('app.current_blind_user_token', true)
-        );
-    `);
-
-    await client.query(`
       DROP POLICY IF EXISTS rls_matches_isolation ON eslesme_ve_iletisim_onaylari;
       CREATE POLICY rls_matches_isolation ON eslesme_ve_iletisim_onaylari
         FOR ALL
@@ -247,16 +234,6 @@ function isValidTrPhone(norm) {
   return /^05[0-9]{9}$/.test(norm);
 }
 
-function verifyTcChecksum(tc) {
-  if (!/^[1-9][0-9]{10}$/.test(tc)) return false;
-  const d = tc.split('').map(Number);
-  const odd = d[0] + d[2] + d[4] + d[6] + d[8];
-  const even = d[1] + d[3] + d[5] + d[7];
-  const d10 = (((odd * 7 - even) % 10) + 10) % 10;
-  const d11 = d.slice(0, 10).reduce((a, b) => a + b, 0) % 10;
-  return d[9] === d10 && d[10] === d11;
-}
-
 function getBearerSession(req) {
   const auth = String(req.headers.authorization || '');
   if (!auth.startsWith('Bearer ')) return null;
@@ -362,13 +339,8 @@ const server = http.createServer(async (req, res) => {
            p.alias_code, p.blind_user_token, p.first_name, p.gender, p.age,
            p.height_cm, p.body_type, p.city, p.hometown, p.character_traits,
            p.interests, p.preferred_contact_platform,
-           p.encrypted_phone_number, p.encrypted_instagram, p.encrypted_email,
-           COALESCE(c.uploaded, FALSE) AS criminal_uploaded,
-           COALESCE(c.adli_sicil_kaydi_yoktur, FALSE) AS criminal_clean,
-           c.barcode_masked,
-           COALESCE(c.profile_auto_stamp, 'Adli Sicil Belgesi: Yüklenmedi') AS criminal_stamp
+           p.encrypted_phone_number, p.encrypted_instagram, p.encrypted_email
          FROM kullanici_profilleri p
-         LEFT JOIN adli_sicil_dogrulamalari c ON c.blind_user_token = p.blind_user_token
          WHERE p.gender = $1 AND p.blind_user_token <> $2
          ORDER BY p.created_at DESC
          LIMIT 50`,
@@ -473,13 +445,6 @@ const server = http.createServer(async (req, res) => {
           encryptedContactHandle: 'Karşılıklı onayda açılır',
           smsVerified: true,
           relationState,
-          criminalRecord: {
-            uploaded: Boolean(row.criminal_uploaded),
-            verified: Boolean(row.criminal_uploaded),
-            clean: Boolean(row.criminal_clean),
-            barcodeMasked: row.barcode_masked || undefined,
-            profileAutoStamp: row.criminal_stamp,
-          },
           tags: {
             inanc: '',
             mezhep: '',
@@ -678,14 +643,6 @@ const server = http.createServer(async (req, res) => {
         [row.blind_user_token]
       );
 
-      const crimRes = await client.query(
-        `SELECT uploaded, verification_status, barcode_masked, document_hash_sha256,
-                adli_sicil_kaydi_yoktur, arsiv_kaydi_yoktur, has_active_or_archive_record,
-                profile_auto_stamp
-         FROM adli_sicil_dogrulamalari WHERE blind_user_token = $1 LIMIT 1`,
-        [row.blind_user_token]
-      );
-
       await writeAuditLog(client, row.blind_user_token, 'USER_LOGGED_IN_SMS', ipHash);
       await client.query('COMMIT');
 
@@ -708,7 +665,6 @@ const server = http.createServer(async (req, res) => {
         };
       }
 
-      const crimRow = crimRes.rows[0];
       const decryptedPhone = decryptFieldAes256Gcm(row.encrypted_phone_number) || normPhone;
       const decryptedEmail = decryptFieldAes256Gcm(row.encrypted_email) || '';
       const decryptedLastName = decryptFieldAes256Gcm(row.encrypted_last_name) || '';
@@ -742,19 +698,6 @@ const server = http.createServer(async (req, res) => {
           registrationCompleted: true,
         },
         answers: answersMap,
-        criminalRecord: crimRow
-          ? {
-              uploaded: Boolean(crimRow.uploaded),
-              status: crimRow.verification_status,
-              maskedBarcode: crimRow.barcode_masked || undefined,
-              verificationHash: crimRow.document_hash_sha256 || undefined,
-              adliSicilKaydiYoktur: Boolean(crimRow.adli_sicil_kaydi_yoktur),
-              arsivKaydiYoktur: Boolean(crimRow.arsiv_kaydi_yoktur),
-              hasActiveOrArchiveRecord: Boolean(crimRow.has_active_or_archive_record),
-              profileAutoStamp: crimRow.profile_auto_stamp,
-              rawPdfPurged: true,
-            }
-          : null,
       });
     } catch {
       await client.query('ROLLBACK');
@@ -765,37 +708,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   // =========================================================================
-  // 5. POST /api/verify-edevlet (Sıfır T.C. Kaydı + Barkod Kontrolü)
-  // =========================================================================
-  if (method === 'POST' && path === '/api/verify-edevlet') {
-    const rawBarcode = String(body.barcode || '').toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 24);
-    let rawTc = String(body.tcKimlikNo || '').replace(/[^0-9]/g, '').slice(0, 11);
-
-    const validBarcode =
-      /^ADB[0-9]{9,14}$/.test(rawBarcode) || /^(ARK|ASK)[A-Z0-9-]{6,22}$/.test(rawBarcode);
-    if (!validBarcode) {
-      rawTc = '';
-      return sendJson(res, 400, { ok: false, error: 'Geçersiz e-Devlet barkod formatı.' });
-    }
-    const mernisValid = rawTc ? verifyTcChecksum(rawTc) : false;
-    if (rawTc && !mernisValid) {
-      rawTc = '';
-      return sendJson(res, 400, { ok: false, error: 'Geçersiz T.C. Kimlik Numarası.' });
-    }
-    rawTc = '';
-
-    return sendJson(res, 200, {
-      ok: true,
-      barcodeVerified: true,
-      mernisChecksumValid: mernisValid,
-      maskedBarcode: `${rawBarcode.slice(0, 8)}****`,
-      edevletGatewayStatus: 'connected',
-      verifiedAt: new Date().toISOString(),
-    });
-  }
-
-  // =========================================================================
-  // 6. POST /api/register (AES-256-GCM Şifreli Kayıt + KVKK Kanıtı)
+  // 5. POST /api/register (AES-256-GCM Şifreli Kayıt + KVKK Kanıtı)
   // =========================================================================
   if (method === 'POST' && path === '/api/register') {
     const smsProof = verifyToken(String(body.smsVerificationProof || ''));
@@ -977,81 +890,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   // =========================================================================
-  // 8. POST /api/criminal-status (Sıfır PDF & Sıfır T.C. Kaydıyla Durum)
-  // =========================================================================
-  if (method === 'POST' && path === '/api/criminal-status') {
-    const session = getBearerSession(req);
-    if (!session) {
-      return sendJson(res, 401, { ok: false, error: 'Yetkisiz istek.' });
-    }
-    if (body.rawPdf || body.tcKimlikNo) {
-      return sendJson(res, 400, {
-        ok: false,
-        error: 'KVKK Sıfır Kayıt Kuralı: Ham PDF veya T.C. Kimlik Numarası sunucuya gönderilemez.',
-      });
-    }
-
-    const allowedStatuses = new Set([
-      'unverified',
-      'not_uploaded',
-      'clean',
-      'has_record',
-      'invalid_document',
-    ]);
-    const statusVal = allowedStatuses.has(String(body.verificationStatus))
-      ? String(body.verificationStatus)
-      : 'not_uploaded';
-
-    const client = await dbPool.connect();
-    try {
-      await client.query('BEGIN');
-      await client.query(`SELECT set_config('app.current_blind_user_token', $1, true)`, [
-        session.blindUserToken,
-      ]);
-
-      await client.query(
-        `INSERT INTO adli_sicil_dogrulamalari (
-          blind_user_token, uploaded, verification_status,
-          barcode_masked, document_hash_sha256,
-          adli_sicil_kaydi_yoktur, arsiv_kaydi_yoktur,
-          has_active_or_archive_record, profile_auto_stamp, raw_pdf_purged
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, TRUE)
-        ON CONFLICT (blind_user_token) DO UPDATE SET
-          uploaded = EXCLUDED.uploaded,
-          verification_status = EXCLUDED.verification_status,
-          barcode_masked = EXCLUDED.barcode_masked,
-          document_hash_sha256 = EXCLUDED.document_hash_sha256,
-          adli_sicil_kaydi_yoktur = EXCLUDED.adli_sicil_kaydi_yoktur,
-          arsiv_kaydi_yoktur = EXCLUDED.arsiv_kaydi_yoktur,
-          has_active_or_archive_record = EXCLUDED.has_active_or_archive_record,
-          profile_auto_stamp = EXCLUDED.profile_auto_stamp,
-          verified_at = NOW()`,
-        [
-          session.blindUserToken,
-          Boolean(body.uploaded),
-          statusVal,
-          body.barcodeMasked ? String(body.barcodeMasked).slice(0, 32) : null,
-          body.documentHashSha256 ? String(body.documentHashSha256).slice(0, 64) : null,
-          Boolean(body.adliSicilKaydiYoktur),
-          Boolean(body.arsivKaydiYoktur),
-          Boolean(body.hasActiveOrArchiveRecord),
-          String(body.profileAutoStamp || 'Adli Sicil Belgesi: Yüklenmedi').slice(0, 220),
-        ]
-      );
-
-      await writeAuditLog(client, session.blindUserToken, 'CRIMINAL_STATUS_RECORDED', ipHash);
-      await client.query('COMMIT');
-      return sendJson(res, 200, { ok: true, uploaded: Boolean(body.uploaded) });
-    } catch {
-      await client.query('ROLLBACK');
-      return sendJson(res, 500, { ok: false, error: 'Adli sicil durumu kaydedilemedi.' });
-    } finally {
-      client.release();
-    }
-  }
-
-  // =========================================================================
-  // 9. POST /api/match-action (Canlı İlgileniyorum / Geç / Engelle & Karşılıklı Kilit Açma)
+  // 7. POST /api/match-action (Canlı İlgileniyorum / Geç / Engelle & Karşılıklı Kilit Açma)
   // =========================================================================
   if (method === 'POST' && path === '/api/match-action') {
     const session = getBearerSession(req);

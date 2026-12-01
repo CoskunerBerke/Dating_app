@@ -5,12 +5,10 @@ import {
   isSingleQuestionValid,
 } from './components/QuestionnaireSection';
 import { LoginSection } from './components/LoginSection';
-import { CriminalRecordSection } from './components/CriminalRecordSection';
 import { MatchesSection } from './components/MatchesSection';
 import { KvkkConsentSection } from './components/KvkkConsentSection';
 import {
   CandidateProfile,
-  CriminalRecordAnalysis,
   KvkkConsentRecord,
   UserAnswer,
   UserSelfProfile,
@@ -24,7 +22,6 @@ import {
   eraseAccountOnTurkiyeServer,
   fetchLiveMatchesFromTurkiyeServer,
   saveAnswersOnTurkiyeServer,
-  saveCriminalStatusOnTurkiyeServer,
   sendMatchActionToTurkiyeServer,
 } from './services/turkiyeApiClient';
 import { X, Trash2, LogOut } from 'lucide-react';
@@ -59,22 +56,6 @@ function createInitialProfile(): UserSelfProfile {
   };
 }
 
-function createInitialCriminalState(): CriminalRecordAnalysis {
-  return {
-    status: 'not_uploaded',
-    uploaded: false,
-    adliSicilKaydiYoktur: false,
-    arsivKaydiYoktur: false,
-    hasActiveOrArchiveRecord: false,
-    rawPdfPurged: true,
-    summaryTitle: 'Adli Sicil Belgesi: Yüklenmedi',
-    summaryDetail:
-      'Henüz e-Devlet Adli Sicil PDF belgesi yüklenmedi. Yüklemediğiniz sürece eşleştiğiniz adaylarda "Adli Sicil Belgesi: Yüklenmedi" yazar.',
-    profileAutoStamp: 'Adli Sicil Belgesi: Yüklenmedi',
-    detectedClauses: [],
-  };
-}
-
 function createInitialKvkkState(): KvkkConsentRecord {
   return {
     generalIlluminationAccepted: false,
@@ -92,14 +73,11 @@ export function App() {
   const [isAccountModalOpen, setIsAccountModalOpen] = useState(false);
   const [confirmPermanentDelete, setConfirmPermanentDelete] = useState(false);
   const [isErasingAccount, setIsErasingAccount] = useState(false);
-  const [criminalStepCompleted, setCriminalStepCompleted] = useState(false);
 
   const [profile, setProfile] = useState<UserSelfProfile>(createInitialProfile);
   const [answers, setAnswers] = useState<Record<string, UserAnswer>>({});
   const [kvkkConsent, setKvkkConsent] =
     useState<KvkkConsentRecord>(createInitialKvkkState);
-  const [criminalAnalysis, setCriminalAnalysis] =
-    useState<CriminalRecordAnalysis>(createInitialCriminalState);
 
   // Canlı Türkiye PostgreSQL Üye Havuzu
   const [liveCandidates, setLiveCandidates] = useState<CandidateProfile[]>([]);
@@ -156,8 +134,6 @@ export function App() {
     enforceZeroBrowserStorageLeak();
     setProfile(createInitialProfile());
     setAnswers({});
-    setCriminalAnalysis(createInitialCriminalState());
-    setCriminalStepCompleted(false);
     setLiveCandidates([]);
     setLiveMatchesError(null);
     setConfirmPermanentDelete(false);
@@ -206,46 +182,20 @@ export function App() {
     setProfile(hydratedProfile);
     setAnswers(hydratedAnswers);
 
-    if (result.criminalRecord) {
-      const cr = result.criminalRecord;
-      setCriminalAnalysis({
-        status: cr.status || (cr.uploaded ? 'clean' : 'not_uploaded'),
-        uploaded: Boolean(cr.uploaded),
-        maskedBarcode: cr.maskedBarcode,
-        verificationHash: cr.verificationHash,
-        adliSicilKaydiYoktur: Boolean(cr.adliSicilKaydiYoktur),
-        arsivKaydiYoktur: Boolean(cr.arsivKaydiYoktur),
-        hasActiveOrArchiveRecord: Boolean(cr.hasActiveOrArchiveRecord),
-        rawPdfPurged: true,
-        summaryTitle: cr.uploaded
-          ? cr.adliSicilKaydiYoktur
-            ? 'Adli Sicil Belgesi Doğrulandı'
-            : 'Adli Sicil Belgesi Kayıt İçeriyor'
-          : 'Adli Sicil Belgesi: Yüklenmedi',
-        summaryDetail: cr.profileAutoStamp,
-        profileAutoStamp: cr.profileAutoStamp,
-        detectedClauses: [],
-      });
-    } else {
-      setCriminalAnalysis(createInitialCriminalState());
-    }
-
     const doneCount = QUESTIONS.filter((q) =>
       isSingleQuestionValid(q, hydratedAnswers[q.id])
     ).length;
 
     if (doneCount === QUESTIONS.length) {
-      setCriminalStepCompleted(true);
       setActiveSection('eslesmeler');
       void loadLiveMatches(result.sessionToken);
     } else {
-      setCriminalStepCompleted(false);
       setActiveSection('sorular');
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Sıralı Adım Kilidi
+  // Sıralı Adım Kilidi (01 Kayıt -> 02 Sorular -> 03 Adaylar)
   const handleSafeNavigate = (target: AppSection) => {
     if (target === 'giris') {
       if (profile.registrationCompleted) return;
@@ -264,18 +214,8 @@ export function App() {
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
-    if (target === 'sabika') {
-      if (!profile.registrationCompleted || !questionnaireCompleted) return;
-      setActiveSection('sabika');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
     if (target === 'eslesmeler') {
-      if (
-        !profile.registrationCompleted ||
-        !questionnaireCompleted ||
-        !criminalStepCompleted
-      ) {
+      if (!profile.registrationCompleted || !questionnaireCompleted) {
         return;
       }
       setActiveSection('eslesmeler');
@@ -339,7 +279,6 @@ export function App() {
         hasAnySessionData={hasAnySessionData}
         registrationCompleted={profile.registrationCompleted}
         questionnaireCompleted={questionnaireCompleted}
-        criminalStepCompleted={criminalStepCompleted}
         completedQuestionsCount={completedQuestionsCount}
         totalQuestionsCount={QUESTIONS.length}
       />
@@ -392,43 +331,15 @@ export function App() {
             onFinishQuestionnaire={() => {
               if (!profile.registrationCompleted || !questionnaireCompleted) return;
               void saveAnswersOnTurkiyeServer(profile.serverSessionToken, answers);
-              setActiveSection('sabika');
+              setActiveSection('eslesmeler');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
           />
         )}
 
-        {activeSection === 'sabika' &&
-          profile.registrationCompleted &&
-          questionnaireCompleted && (
-            <CriminalRecordSection
-              analysis={criminalAnalysis}
-              onUpdateAnalysis={(res) => {
-                setCriminalAnalysis(res);
-                void saveCriminalStatusOnTurkiyeServer(
-                  profile.serverSessionToken,
-                  res
-                );
-                if (res.uploaded) {
-                  setCriminalStepCompleted(true);
-                }
-              }}
-              onContinueToMatches={() => {
-                void saveCriminalStatusOnTurkiyeServer(
-                  profile.serverSessionToken,
-                  criminalAnalysis
-                );
-                setCriminalStepCompleted(true);
-                setActiveSection('eslesmeler');
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-            />
-          )}
-
         {activeSection === 'eslesmeler' &&
           profile.registrationCompleted &&
-          questionnaireCompleted &&
-          criminalStepCompleted && (
+          questionnaireCompleted && (
             <MatchesSection
               profile={profile}
               liveMatches={liveMatches}
@@ -446,8 +357,6 @@ export function App() {
                   score
                 )
               }
-              userCriminalAnalysis={criminalAnalysis}
-              onGoToCriminalCheck={() => setActiveSection('sabika')}
               onGoToQuestionnaire={() => setActiveSection('sorular')}
             />
           )}
@@ -518,7 +427,7 @@ export function App() {
                 Hesabımı ve tüm verilerimi kalıcı sil (TCK m.138)
               </div>
               <p className="text-xs text-[#6E3B3B] leading-relaxed">
-                Profilin, 9 soru yanıtların, adli sicil doğrulama kaydın ve tüm eşleşme geçmişin veritabanından geri döndürülemez biçimde imha edilir.
+                Profilin, 9 soru yanıtların ve tüm eşleşme geçmişin veritabanından geri döndürülemez biçimde imha edilir.
               </p>
 
               <label className="flex items-start gap-2.5 cursor-pointer text-xs text-[#7F1D1D]">

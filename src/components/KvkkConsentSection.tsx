@@ -21,9 +21,7 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
 }) => {
   const [c1, setC1] = useState(consent.generalIlluminationAccepted);
   const [c2, setC2] = useState(consent.specialCategoryExplicitConsent);
-  const [c3, setC3] = useState(
-    consent.zeroRetentionPdfAccepted && consent.trServerTransferAccepted
-  );
+  const [c3, setC3] = useState(consent.trServerTransferAccepted);
   const [showFullLegalText, setShowFullLegalText] = useState(mode === 'modal');
 
   const allChecked = c1 && c2 && c3;
@@ -74,11 +72,6 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
     },
     {
       num: '03',
-      title: 'Adli Sicil PDF’i Kaydedilmez',
-      body: 'İsteğe bağlı yükleyeceğin e-Devlet Adli Sicil PDF belgesi ve T.C. Kimlik Numarası sunucuya gönderilmez; doğrulama işlemi cihazında yapılıp bellekten anında temizlenir.',
-    },
-    {
-      num: '04',
       title: 'Karşılıklı Onay ve Kalıcı Silme (TCK m.138)',
       body: 'Seçtiğin iletişim kanalı (WhatsApp, Instagram veya E-posta) yalnızca iki taraf da onay verdiğinde açılır. Hesabını ve tüm verilerini dilediğin an tek tıkla kalıcı olarak silebilirsin.',
     },
@@ -103,8 +96,8 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
       id: 'kvkk-c3',
       checked: c3,
       onChange: setC3,
-      title: 'Sıfır PDF Kaydı ve Karşılıklı İletişim Onayı',
-      desc: 'İsteğe bağlı e-Devlet Adli Sicil belgemin ham PDF olarak saklanmadan doğrulanmasını ve iletişim bilgilerimin yalnızca karşılıklı onay sonrası açılmasını onaylıyorum.',
+      title: 'Karşılıklı İletişim Gizliliği ve Veri Silme Hakkı Onayı',
+      desc: 'Telefon, e-posta ve Instagram bilgilerimin yalnızca karşılıklı onay sonrası seçtiğim tek kanal üzerinden açılmasını ve hesabımı dilediğim an kalıcı olarak silebileceğimi onaylıyorum.',
     },
   ];
 
@@ -242,11 +235,11 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
               Değerlerinle uyumlu, güvenli tanışma.
             </h1>
             <p className="text-sm sm:text-[15px] text-[#57524A] leading-relaxed max-w-2xl">
-              BuDevir’de telefon doğrulaması, 9 soruda kırmızı çizgi filtresi ve isteğe bağlı e-Devlet adli sicil doğrulamasıyla tanışırsın. Herhangi bir bilgi girmeden önce 6698 sayılı KVKK kapsamındaki kuralları inceleyip onaylaman gerekir.
+              BuDevir’de telefon doğrulaması ve 9 soruluk kırmızı çizgi filtresiyle yalnızca temel değerlerinle uyumlu kişilerle tanışırsın. Başlamadan önce 6698 sayılı KVKK kapsamındaki kuralları inceleyip onaylaman gerekir.
             </p>
           </div>
 
-          {/* 4 Maddelik Net Özet (Mimari Çizgili Liste) */}
+          {/* 3 Maddelik Net Özet */}
           <div className="bg-white border border-[#E2DDD3] rounded-lg overflow-hidden">
             <div className="px-5 py-3.5 border-b border-[#EBE6DD] flex items-center justify-between gap-3">
               <span className="text-xs font-semibold text-[#141413]">
@@ -286,9 +279,9 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-[#EBE6DD]">
                 <div className="p-4 text-xs text-[#4F4A43] leading-relaxed">
                   <strong className="text-[#141413] block mb-0.5">
-                    Türkiye Sunucusu & Sıfır PDF Kaydı
+                    Türkiye Sunucusu & Şifreli Saklama
                   </strong>
-                  Veriler İstanbul’da şifreli tutulur; ham adli sicil PDF’i ve T.C. numarası asla saklanmaz.
+                  Veriler İstanbul’daki sunucularda şifreli tutulur; tarayıcı belleğinde saklanmaz.
                 </div>
                 <div className="p-4 text-xs text-[#4F4A43] leading-relaxed">
                   <strong className="text-[#141413] block mb-0.5">
