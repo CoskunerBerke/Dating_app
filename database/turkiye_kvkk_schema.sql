@@ -1,5 +1,5 @@
 -- =============================================================================
--- MİZAN — TÜRKİYE YURT İÇİ SIFIR SIZINTI VERİTABANI ŞEMASI (POSTGRESQL 16+)
+-- BUDEVİR (budevir.com) — TÜRKİYE YURT İÇİ SIFIR SIZINTI VERİTABANI ŞEMASI (POSTGRESQL 16+)
 -- Fiziksel Konum Şartı: Türkiye Cumhuriyeti Sınırları İçi (İstanbul / Ankara TIER-III Veri Merkezi)
 -- Uyumluluk: 6698 Sayılı KVKK Madde 6 (Özel Nitelikli Veri), Madde 9 (Yurt İçi Veri Yerleşikliği) & TCK 135-138
 -- Güvenlik Mimarisi:

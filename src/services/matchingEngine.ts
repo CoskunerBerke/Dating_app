@@ -98,15 +98,33 @@ export function analyzeCompatibility(
   const userRedExcludedIds = new Set<string>();
 
   for (const ans of Object.values(userAnswers)) {
-    if (ans.selectedOptionId) {
+    if (
+      ans.selectedOptionId &&
+      ans.selectedOptionId !== 'prefer_not_to_say' &&
+      ans.selectedOptionId !== 'other_custom'
+    ) {
       userTraitIds.add(ans.selectedOptionId);
     }
+    if (
+      ans.questionId === 'q_siyasi_gorus' &&
+      ans.selectedOptionId === 'prefer_not_to_say'
+    ) {
+      userTraitIds.add('siy_belirtmeyen');
+    }
     for (const subId of Object.values(ans.followUpSingleAnswers || {})) {
-      if (subId) userTraitIds.add(subId);
+      if (subId && subId !== 'prefer_not_to_say' && subId !== 'other_custom') {
+        userTraitIds.add(subId);
+      }
     }
     for (const redId of ans.excludedRedIds || []) {
       userRedExcludedIds.add(redId);
     }
+  }
+
+  // Adayın siyasi görüşte "Bahsetmek İstemiyorum" seçmiş olması durumunda 'siy_belirtmeyen' kontrolü
+  const effectiveCandTraitIds = new Set(candidate.allTraitIds);
+  if (candidate.preferNotToSayTopics?.includes('q_siyasi_gorus')) {
+    effectiveCandTraitIds.add('siy_belirtmeyen');
   }
 
   // 1. Kırmızı Kutucuk (Kesinlikle Birlikte Olmam) Kontrolü
@@ -114,14 +132,16 @@ export function analyzeCompatibility(
 
   if (
     userRedExcludedIds.has('cem_hepsi') &&
-    candidate.allTraitIds.some((id) => id.startsWith('cem_') && id !== 'cem_bagimsiz')
+    Array.from(effectiveCandTraitIds).some(
+      (id) => id.startsWith('cem_') && id !== 'cem_bagimsiz'
+    )
   ) {
     blockedReasons.push(
       `Topluluk Kırmızı Çizginiz: Aday "${candidate.tags.cemaat || 'seçtiğiniz bir topluluk'}" yapısına yakın.`
     );
   }
 
-  for (const candTrait of candidate.allTraitIds) {
+  for (const candTrait of effectiveCandTraitIds) {
     if (userRedExcludedIds.has(candTrait)) {
       let labelFound = candTrait;
       for (const q of QUESTIONS) {
@@ -134,6 +154,15 @@ export function analyzeCompatibility(
         `Kırmızı Kutucuk Filtreniz: "${labelFound}" seçeneğini kesinlikle istemediğinizi belirttiniz.`
       );
     }
+  }
+
+  if (
+    candidate.excludedTraitIds.includes('cem_hepsi') &&
+    Array.from(userTraitIds).some(
+      (id) => id.startsWith('cem_') && id !== 'cem_bagimsiz'
+    )
+  ) {
+    blockedReasons.push('Karşı tarafın kırmızı çizgi filtresiyle uyuşmazlık tespit edildi.');
   }
 
   for (const candRed of candidate.excludedTraitIds) {

@@ -8,8 +8,8 @@ import { LoginSection } from './components/LoginSection';
 import { MatchesSection } from './components/MatchesSection';
 import { KvkkConsentSection } from './components/KvkkConsentSection';
 import {
-  CandidateProfile,
   KvkkConsentRecord,
+  MatchAnalysisResult,
   UserAnswer,
   UserSelfProfile,
 } from './types/domain';
@@ -77,11 +77,12 @@ export function App() {
 
   const [profile, setProfile] = useState<UserSelfProfile>(createInitialProfile);
   const [answers, setAnswers] = useState<Record<string, UserAnswer>>({});
+  const [answersDirty, setAnswersDirty] = useState(false);
   const [kvkkConsent, setKvkkConsent] =
     useState<KvkkConsentRecord>(createInitialKvkkState);
 
-  // Canlı Türkiye PostgreSQL Üye Havuzu
-  const [liveCandidates, setLiveCandidates] = useState<CandidateProfile[]>([]);
+  // Canlı Türkiye PostgreSQL Üye Havuzu (Sunucuda puanlanmış, ham özel nitelikli veri sızdırmaz)
+  const [liveMatches, setLiveMatches] = useState<MatchAnalysisResult[]>([]);
   const [isLoadingLiveMatches, setIsLoadingLiveMatches] = useState(false);
   const [liveMatchesError, setLiveMatchesError] = useState<string | null>(null);
 
@@ -108,7 +109,7 @@ export function App() {
 
   const loadLiveMatches = useCallback(async (sessionToken?: string) => {
     if (!sessionToken) {
-      setLiveCandidates([]);
+      setLiveMatches([]);
       return;
     }
     setIsLoadingLiveMatches(true);
@@ -116,7 +117,7 @@ export function App() {
     try {
       const resp = await fetchLiveMatchesFromTurkiyeServer(sessionToken);
       if (resp.ok) {
-        setLiveCandidates(resp.candidates);
+        setLiveMatches(resp.matches);
       } else if (resp.errorMessage) {
         setLiveMatchesError(resp.errorMessage);
       }
@@ -125,17 +126,29 @@ export function App() {
     }
   }, []);
 
-  useEffect(() => {
-    if (activeSection === 'eslesmeler' && profile.serverSessionToken) {
-      void loadLiveMatches(profile.serverSessionToken);
+  const syncAnswersAndOpenMatches = useCallback(async () => {
+    if (profile.serverSessionToken && answersDirty) {
+      const saved = await saveAnswersOnTurkiyeServer(
+        profile.serverSessionToken,
+        answers
+      );
+      if (saved) {
+        setAnswersDirty(false);
+      }
     }
-  }, [activeSection, profile.serverSessionToken, loadLiveMatches]);
+    setActiveSection('eslesmeler');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (profile.serverSessionToken) {
+      await loadLiveMatches(profile.serverSessionToken);
+    }
+  }, [profile.serverSessionToken, answersDirty, answers, loadLiveMatches]);
 
   const clearLocalSessionState = (resetKvkkGate: boolean) => {
     enforceZeroBrowserStorageLeak();
     setProfile(createInitialProfile());
     setAnswers({});
-    setLiveCandidates([]);
+    setAnswersDirty(false);
+    setLiveMatches([]);
     setLiveMatchesError(null);
     setConfirmPermanentDelete(false);
     setIsAccountModalOpen(false);
@@ -183,6 +196,7 @@ export function App() {
     const hydratedAnswers = result.answers || {};
     setProfile(hydratedProfile);
     setAnswers(hydratedAnswers);
+    setAnswersDirty(false);
 
     const doneCount = QUESTIONS.filter((q) =>
       isSingleQuestionValid(q, hydratedAnswers[q.id])
@@ -220,8 +234,7 @@ export function App() {
       if (!profile.registrationCompleted || !questionnaireCompleted) {
         return;
       }
-      setActiveSection('eslesmeler');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      void syncAnswersAndOpenMatches();
     }
   };
 
@@ -230,13 +243,8 @@ export function App() {
       ...prev,
       [questionId]: updated,
     }));
+    setAnswersDirty(true);
   };
-
-  const liveMatches = useMemo(() => {
-    return liveCandidates
-      .map((cand) => analyzeCompatibility(answers, cand, profile))
-      .sort((a, b) => b.overallScore - a.overallScore);
-  }, [liveCandidates, answers, profile]);
 
   const previewMatches = useMemo(() => {
     const targetCandidates = CANDIDATE_POOL.filter(
@@ -332,9 +340,7 @@ export function App() {
             onRequestKvkkModal={() => setIsKvkkModalOpen(true)}
             onFinishQuestionnaire={() => {
               if (!profile.registrationCompleted || !questionnaireCompleted) return;
-              void saveAnswersOnTurkiyeServer(profile.serverSessionToken, answers);
-              setActiveSection('eslesmeler');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
+              void syncAnswersAndOpenMatches();
             }}
           />
         )}
@@ -411,7 +417,7 @@ export function App() {
                 Sadece oturumu kapat
               </div>
               <p className="text-xs text-[#5C574F] leading-relaxed">
-                Tarayıcı belleği temizlenir. Hesabın Türkiye sunucusunda şifreli olarak saklanmaya devam eder; telefon numaranla dilediğin zaman yeniden giriş yapabilirsin.
+                Tarayıcı belleği temizlenir ve aktif oturum anahtarın sunucuda iptal edilir. Hesabın Türkiye sunucusunda şifreli olarak saklanmaya devam eder; telefon numaranla dilediğin zaman yeniden giriş yapabilirsin.
               </p>
               <button
                 type="button"
@@ -471,7 +477,7 @@ export function App() {
         <div className="max-w-5xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-[#6B665D]">
           <div className="flex flex-wrap items-center gap-2.5">
             <span className="font-serif font-bold text-sm text-[#141413]">
-              budevir<span className="text-[#1B4D3E]">.</span>
+              BuDevir
             </span>
             <span>·</span>
             <span>budevir.com</span>

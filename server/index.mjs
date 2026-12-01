@@ -12,11 +12,16 @@ import {
   timingSafeEqualStr,
   verifyToken,
 } from './crypto.mjs';
+import {
+  isMutuallyBlockedByRedFilter,
+  scoreLiveCandidateServerSide,
+} from './matching.mjs';
 
 // =============================================================================
 // BUDEVİR (budevir.com) — %100 TÜRKİYE İÇİ SERTLEŞTİRİLMİŞ ÜRETİM API SUNUCUSU
 // - Yalnızca 127.0.0.1 üzerinde dinler (Nginx TLS 1.3 ters vekili arkasında)
 // - PostgreSQL 16 + Row-Level Security (RLS) + AES-256-GCM Sütun Şifreleme
+// - Sıfır Özel Nitelikli Veri Sızıntısı: Uyum ve kırmızı çizgi elemesi %100 sunucu RAM'inde yapılır
 // - Anti-Replay Tek Kullanımlık SMS Kanıtı + Sunucu Taraflı Oturum İptali (jti)
 // - Çok Katmanlı IP/Telefon/Oturum Hız Sınırı + IDOR/Engelli Kullanıcı Koruması
 // - Karşılıklı Eşleşmede "Bahsetmek İstemiyorum" Şeffaflık Bildirimi
@@ -24,6 +29,14 @@ import {
 // =============================================================================
 
 assertCryptoKeysReady();
+
+process.on('unhandledRejection', (err) => {
+  console.error('[BUDEVİR TR-API] İşlenmeyen hata:', err instanceof Error ? err.message : 'unknown');
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('[BUDEVİR TR-API] Kritik istisna:', err instanceof Error ? err.message : 'unknown');
+});
 
 const PORT = Number(process.env.PORT || 4000);
 const BIND_HOST = process.env.BIND_HOST || '127.0.0.1';
@@ -315,7 +328,8 @@ function readJsonBody(req, maxBytes = 16_384) {
 // Sunucu Taraflı Girdi Temizleme ve Katı Doğrulama
 function cleanSafeText(raw, maxLen = 64) {
   return String(raw || '')
-    .replace(/[\u0000-\u001F\u007F<>`]/g, '')
+    .normalize('NFC')
+    .replace(/[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069<>`]/g, '')
     .trim()
     .slice(0, maxLen);
 }
@@ -347,14 +361,24 @@ function isValidTrPhone(norm) {
 }
 
 function isValidEmailAddress(raw) {
-  const s = cleanSafeText(raw, 100);
-  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s);
+  const s = cleanSafeText(raw, 100).toLowerCase();
+  if (s.includes('..')) return false;
+  return /^[a-z0-9._%+-]{2,64}@[a-z0-9.-]{2,63}\.[a-z]{2,12}$/.test(s);
 }
 
+// Takvim doğrulamalı 18+ yaş kontrolü (31 Şubat gibi sahte tarihleri reddeder)
 function calculateVerifiedAdultAge(birthDateIso) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(birthDateIso || ''))) return null;
   const [y, m, d] = String(birthDateIso).split('-').map(Number);
   if (y < 1936 || m < 1 || m > 12 || d < 1 || d > 31) return null;
+  const parsed = new Date(Date.UTC(y, m - 1, d));
+  if (
+    parsed.getUTCFullYear() !== y ||
+    parsed.getUTCMonth() !== m - 1 ||
+    parsed.getUTCDate() !== d
+  ) {
+    return null;
+  }
   const today = new Date();
   let age = today.getFullYear() - y;
   const monthDiff = today.getMonth() + 1 - m;
@@ -459,7 +483,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   // =========================================================================
-  // 2. GET /api/matches (Canlı Türkiye Veritabanı Aday Havuzu)
+  // 2. GET /api/matches (Sıfır Özel Nitelikli Veri Sızıntılı Sunucu İçi Eşleşme)
   // =========================================================================
   if (method === 'GET' && path === '/api/matches') {
     const session = getBearerSession(req);
@@ -485,14 +509,22 @@ const server = http.createServer(async (req, res) => {
       await client.query(`SELECT set_config('app.server_query_scope', 'match_engine_read', true)`);
 
       const selfRes = await client.query(
-        `SELECT alias_code, looking_for FROM kullanici_profilleri WHERE blind_user_token = $1`,
+        `SELECT alias_code, looking_for, city, hometown, interests
+         FROM kullanici_profilleri WHERE blind_user_token = $1 LIMIT 1`,
         [session.blindUserToken]
       );
       if (selfRes.rows.length === 0) {
         await client.query('COMMIT');
         return sendJson(res, 404, { ok: false, error: 'Profil bulunamadı.' });
       }
-      const lookingFor = selfRes.rows[0].looking_for;
+      const selfProfile = selfRes.rows[0];
+
+      const selfAnsRes = await client.query(
+        `SELECT question_id, selected_option_id, follow_up_answers, excluded_red_ids
+         FROM kullanici_cevaplari WHERE blind_user_token = $1`,
+        [session.blindUserToken]
+      );
+      const selfAnswers = selfAnsRes.rows;
 
       const candRes = await client.query(
         `SELECT
@@ -504,7 +536,7 @@ const server = http.createServer(async (req, res) => {
          WHERE p.gender = $1 AND p.blind_user_token <> $2
          ORDER BY p.created_at DESC
          LIMIT 50`,
-        [lookingFor, session.blindUserToken]
+        [selfProfile.looking_for, session.blindUserToken]
       );
 
       const candTokens = candRes.rows.map((r) => r.blind_user_token);
@@ -541,7 +573,7 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
-      const candidates = [];
+      const matches = [];
       for (const row of candRes.rows) {
         const outgoing = outgoingMap.get(row.alias_code);
         if (outgoing && (outgoing.action_status === 'passed' || outgoing.action_status === 'blocked')) {
@@ -549,6 +581,20 @@ const server = http.createServer(async (req, res) => {
         }
         const incoming = incomingMap.get(row.alias_code);
         if (incoming && incoming.action_status === 'blocked') {
+          continue;
+        }
+
+        const candAnswers = answersByToken.get(row.blind_user_token) || [];
+        const analysis = scoreLiveCandidateServerSide(
+          selfProfile,
+          selfAnswers,
+          row,
+          candAnswers
+        );
+
+        // KRİTİK KVKK & GİZLİLİK KURALI:
+        // Kırmızı çizgisi uyuşmayan adaylar sunucuda tamamen elenir; tarayıcıya ASLA gönderilmez!
+        if (analysis.isBlockedByRedFilter) {
           continue;
         }
 
@@ -562,26 +608,11 @@ const server = http.createServer(async (req, res) => {
           : 'none';
 
         const unlockedContact = isMutual ? decryptChosenContact(row) : null;
-        const candAnswers = answersByToken.get(row.blind_user_token) || [];
         const preferNotToSayTopics = isMutual
           ? extractPreferNotToSayTopics(candAnswers)
           : undefined;
 
-        const allTraitIds = [];
-        const excludedTraitIds = [];
-        for (const a of candAnswers) {
-          if (a.selected_option_id) allTraitIds.push(a.selected_option_id);
-          if (a.follow_up_answers && typeof a.follow_up_answers === 'object') {
-            for (const val of Object.values(a.follow_up_answers)) {
-              if (typeof val === 'string' && val) allTraitIds.push(val);
-            }
-          }
-          if (Array.isArray(a.excluded_red_ids)) {
-            for (const rid of a.excluded_red_ids) excludedTraitIds.push(rid);
-          }
-        }
-
-        candidates.push({
+        const candidate = {
           id: row.alias_code,
           poolCode: row.alias_code,
           isRealUser: true,
@@ -619,13 +650,21 @@ const server = http.createServer(async (req, res) => {
             alkol: '',
             giyim: '',
           },
-          allTraitIds,
-          excludedTraitIds,
+          // SIFIR SIZINTI: Diğer kullanıcıların ham özel nitelikli yanıt ID'leri asla tarayıcıya iletilmez
+          allTraitIds: [],
+          excludedTraitIds: [],
+        };
+
+        matches.push({
+          candidate,
+          ...analysis,
         });
       }
 
+      matches.sort((a, b) => b.overallScore - a.overallScore);
+
       await client.query('COMMIT');
-      return sendJson(res, 200, { ok: true, candidates });
+      return sendJson(res, 200, { ok: true, matches });
     } catch {
       await client.query('ROLLBACK');
       return sendJson(res, 500, { ok: false, error: 'Aday listesi yüklenemedi.' });
@@ -675,7 +714,6 @@ const server = http.createServer(async (req, res) => {
     const phoneHash = hmacSha256Hex('PHONE-BLIND-V2', normPhone);
 
     if (action === 'send') {
-      // Çift kilit: Hem IP bazlı (5/15dk) hem telefon bazlı (3/10dk) SMS Bombing engeli
       if (!allowRate(ipSmsSendRateMap, ipHash, 5, 15 * 60_000)) {
         return sendJson(res, 429, {
           ok: false,
@@ -712,7 +750,18 @@ const server = http.createServer(async (req, res) => {
             msgheader: String(process.env.NETGSM_MSGHEADER),
             dil: 'TR',
           });
-          await fetch(`https://api.netgsm.com.tr/sms/send/get?${params.toString()}`);
+          const netgsmResp = await fetch(
+            `https://api.netgsm.com.tr/sms/send/get?${params.toString()}`,
+            { signal: AbortSignal.timeout(8_000) }
+          );
+          const netgsmBody = (await netgsmResp.text()).trim();
+          if (!netgsmResp.ok || !netgsmBody.startsWith('00')) {
+            console.error('[BUDEVİR TR-API] Netgsm gönderim reddedildi, kod:', netgsmBody.slice(0, 12));
+            return sendJson(res, 502, {
+              ok: false,
+              error: 'SMS doğrulama kodu operatör üzerinden iletilemedi. Lütfen tekrar deneyin.',
+            });
+          }
         } catch {
           return sendJson(res, 502, { ok: false, error: 'Türkiye SMS operatörüne ulaşılamadı.' });
         }
@@ -845,7 +894,6 @@ const server = http.createServer(async (req, res) => {
       await writeAuditLog(client, row.blind_user_token, 'USER_LOGGED_IN_SMS', ipHash);
       await client.query('COMMIT');
 
-      // Anti-Replay: Başarılı girişte SMS kanıtını tüket
       markProofConsumed(smsProof.cid, smsProof.exp);
 
       const sessionToken = signToken({
@@ -942,10 +990,9 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 400, { ok: false, error: 'KVKK aydınlatma ve açık rıza onayı zorunludur.' });
     }
 
-    // Sunucu tarafında katı alan ve 18+ yaş doğrulaması (İstemci atlatılamaz)
     const firstName = cleanSafeText(body.firstName, 35);
     const lastName = cleanSafeText(body.lastName, 40);
-    const email = cleanSafeText(body.email, 100);
+    const email = cleanSafeText(body.email, 100).toLowerCase();
     const birthDate = cleanSafeText(body.birthDate, 10);
     const verifiedAge = calculateVerifiedAdultAge(birthDate);
     const hometown = cleanSafeText(body.hometown, 40);
@@ -1025,8 +1072,17 @@ const server = http.createServer(async (req, res) => {
         )
         ON CONFLICT (blind_user_token) DO UPDATE SET
           phone_blind_hash = EXCLUDED.phone_blind_hash,
+          first_name = EXCLUDED.first_name,
+          encrypted_last_name = EXCLUDED.encrypted_last_name,
+          encrypted_email = EXCLUDED.encrypted_email,
+          encrypted_instagram = EXCLUDED.encrypted_instagram,
           city = EXCLUDED.city,
           hometown = EXCLUDED.hometown,
+          gender = EXCLUDED.gender,
+          looking_for = EXCLUDED.looking_for,
+          age = EXCLUDED.age,
+          height_cm = EXCLUDED.height_cm,
+          body_type = EXCLUDED.body_type,
           character_traits = EXCLUDED.character_traits,
           interests = EXCLUDED.interests,
           preferred_contact_platform = EXCLUDED.preferred_contact_platform,
@@ -1060,7 +1116,6 @@ const server = http.createServer(async (req, res) => {
       await writeAuditLog(client, blindUserToken, 'USER_REGISTERED_AES256', ipHash);
       await client.query('COMMIT');
 
-      // Anti-Replay: Başarılı kayıtta SMS kanıtını tüket
       markProofConsumed(smsProof.cid, smsProof.exp);
 
       const sessionToken = signToken({
@@ -1087,7 +1142,102 @@ const server = http.createServer(async (req, res) => {
   }
 
   // =========================================================================
-  // 7. POST /api/answers (9 Özel Nitelikli Soru — Beyaz Liste & İzole Tablo)
+  // 7. POST /api/profile (Oturumlu Üye Profil Güncelleme — Yeni SMS Gerektirmez)
+  // =========================================================================
+  if (method === 'POST' && path === '/api/profile') {
+    const session = getBearerSession(req);
+    if (!session) {
+      return sendJson(res, 401, { ok: false, error: 'Profil güncellemek için aktif oturum gereklidir.' });
+    }
+
+    const firstName = cleanSafeText(body.firstName, 35);
+    const lastName = cleanSafeText(body.lastName, 40);
+    const email = cleanSafeText(body.email, 100).toLowerCase();
+    const birthDate = cleanSafeText(body.birthDate, 10);
+    const verifiedAge = calculateVerifiedAdultAge(birthDate);
+    const hometown = cleanSafeText(body.hometown, 40);
+    const city = cleanSafeText(body.city, 40);
+    const instagramHandle = cleanSafeText(body.instagramHandle, 35).replace(/^@+/, '');
+
+    if (firstName.length < 2 || lastName.length < 2) {
+      return sendJson(res, 400, { ok: false, error: 'Geçerli ad ve soyad zorunludur.' });
+    }
+    if (!isValidEmailAddress(email)) {
+      return sendJson(res, 400, { ok: false, error: 'Geçerli e-posta adresi zorunludur.' });
+    }
+    if (verifiedAge === null) {
+      return sendJson(res, 400, { ok: false, error: 'Geçerli doğum tarihi (18 yaş ve üzeri) zorunludur.' });
+    }
+    if (city.length < 2 || hometown.length < 2) {
+      return sendJson(res, 400, { ok: false, error: 'Şehir ve memleket bilgisi zorunludur.' });
+    }
+
+    const preferredContact = ['whatsapp', 'instagram', 'email'].includes(body.preferredContactPlatform)
+      ? body.preferredContactPlatform
+      : 'whatsapp';
+    if (preferredContact === 'instagram' && !/^[a-zA-Z0-9._]{2,30}$/.test(instagramHandle)) {
+      return sendJson(res, 400, { ok: false, error: 'Geçerli Instagram kullanıcı adı zorunludur.' });
+    }
+
+    const client = await dbPool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(`SELECT set_config('app.current_blind_user_token', $1, true)`, [
+        session.blindUserToken,
+      ]);
+
+      await client.query(
+        `UPDATE kullanici_profilleri SET
+           first_name = $2,
+           encrypted_last_name = $3,
+           encrypted_email = $4,
+           encrypted_birth_date = $5,
+           encrypted_instagram = $6,
+           hometown = $7,
+           city = $8,
+           gender = $9,
+           looking_for = $10,
+           age = $11,
+           height_cm = $12,
+           body_type = $13,
+           character_traits = $14,
+           interests = $15,
+           preferred_contact_platform = $16,
+           updated_at = NOW()
+         WHERE blind_user_token = $1`,
+        [
+          session.blindUserToken,
+          firstName,
+          encryptFieldAes256Gcm(lastName),
+          encryptFieldAes256Gcm(email),
+          encryptFieldAes256Gcm(birthDate),
+          instagramHandle ? encryptFieldAes256Gcm(instagramHandle) : null,
+          hometown,
+          city,
+          body.gender === 'kadin' ? 'kadin' : 'erkek',
+          body.gender === 'kadin' ? 'erkek' : 'kadin',
+          verifiedAge,
+          Math.max(145, Math.min(220, Number(body.heightCm) || 175)),
+          cleanSafeText(body.bodyType || 'Orta yapılı', 40),
+          cleanStringArray(body.characterTraits, 15, 40),
+          cleanStringArray(body.interests, 15, 40),
+          preferredContact,
+        ]
+      );
+
+      await writeAuditLog(client, session.blindUserToken, 'USER_PROFILE_UPDATED', ipHash);
+      await client.query('COMMIT');
+      return sendJson(res, 200, { ok: true, updated: true });
+    } catch {
+      await client.query('ROLLBACK');
+      return sendJson(res, 500, { ok: false, error: 'Profil güncellenemedi.' });
+    } finally {
+      client.release();
+    }
+  }
+
+  // =========================================================================
+  // 8. POST /api/answers (9 Özel Nitelikli Soru — Beyaz Liste & İzole Tablo)
   // =========================================================================
   if (method === 'POST' && path === '/api/answers') {
     const session = getBearerSession(req);
@@ -1159,7 +1309,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   // =========================================================================
-  // 8. POST /api/match-action (IDOR/Engel Korumalı Karşılıklı Onay & Şeffaflık)
+  // 9. POST /api/match-action (IDOR, Engel & Kırmızı Çizgi Korumalı Karşılıklı Onay)
   // =========================================================================
   if (method === 'POST' && path === '/api/match-action') {
     const session = getBearerSession(req);
@@ -1196,7 +1346,6 @@ const server = http.createServer(async (req, res) => {
       ]);
       await client.query(`SELECT set_config('app.server_query_scope', 'match_engine_read', true)`);
 
-      // IDOR & Hedef Doğrulama: Hedef üye var mı ve beklenen cinsiyet eşleşmesinde mi?
       const selfRes = await client.query(
         `SELECT looking_for FROM kullanici_profilleri WHERE blind_user_token = $1 LIMIT 1`,
         [session.blindUserToken]
@@ -1216,7 +1365,6 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 404, { ok: false, error: 'Hedef profil bulunamadı.' });
       }
 
-      // Engelli Kullanıcı Koruması: Karşı taraf bizi engellediyse hiçbir işlem ve kilit açma yapılamaz
       const blockedCheck = await client.query(
         `SELECT id FROM eslesme_ve_iletisim_onaylari
          WHERE sender_alias = $1 AND receiver_alias = $2 AND action_status = 'blocked'
@@ -1226,6 +1374,28 @@ const server = http.createServer(async (req, res) => {
       if (blockedCheck.rows.length > 0 && actionStatus === 'interested') {
         await client.query('ROLLBACK');
         return sendJson(res, 403, { ok: false, error: 'Bu işlem gerçekleştirilemiyor.' });
+      }
+
+      // Sunucu içi çift yönlü kırmızı çizgi kontrolü (Sahte alias ile atlatılamaz)
+      const [selfAnsRes, targetAnsRes] = await Promise.all([
+        client.query(
+          `SELECT question_id, selected_option_id, follow_up_answers, excluded_red_ids
+           FROM kullanici_cevaplari WHERE blind_user_token = $1`,
+          [session.blindUserToken]
+        ),
+        client.query(
+          `SELECT question_id, selected_option_id, follow_up_answers, excluded_red_ids
+           FROM kullanici_cevaplari WHERE blind_user_token = $1`,
+          [targetProfileRes.rows[0].blind_user_token]
+        ),
+      ]);
+
+      if (
+        actionStatus === 'interested' &&
+        isMutuallyBlockedByRedFilter(selfAnsRes.rows, targetAnsRes.rows)
+      ) {
+        await client.query('ROLLBACK');
+        return sendJson(res, 403, { ok: false, error: 'Kırmızı çizgi filtresi nedeniyle işlem reddedildi.' });
       }
 
       await client.query(
@@ -1260,14 +1430,7 @@ const server = http.createServer(async (req, res) => {
           );
 
           unlockedContact = decryptChosenContact(targetProfileRes.rows[0]);
-
-          // Şeffaflık Bildirimi: Karşı tarafın "Bahsetmek İstemiyorum" seçtiği başlıkları döndür
-          const targetAnswersRes = await client.query(
-            `SELECT question_id, selected_option_id, follow_up_answers
-             FROM kullanici_cevaplari WHERE blind_user_token = $1`,
-            [targetProfileRes.rows[0].blind_user_token]
-          );
-          preferNotToSayTopics = extractPreferNotToSayTopics(targetAnswersRes.rows);
+          preferNotToSayTopics = extractPreferNotToSayTopics(targetAnsRes.rows);
 
           resultStatus = 'mutual_unlocked';
           await writeAuditLog(client, session.blindUserToken, 'MUTUAL_MATCH_UNLOCKED', ipHash);
@@ -1290,7 +1453,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   // =========================================================================
-  // 9. DELETE /api/account (TCK m.138 — Kalıcı Veri İmhası + Oturum İptali)
+  // 10. DELETE /api/account (TCK m.138 — Kalıcı Veri İmhası + RLS Cascade + Oturum İptali)
   // =========================================================================
   if (method === 'DELETE' && path === '/api/account') {
     const session = getBearerSession(req);
@@ -1303,6 +1466,9 @@ const server = http.createServer(async (req, res) => {
       await client.query('BEGIN');
       await client.query(`SELECT set_config('app.current_blind_user_token', $1, true)`, [
         session.blindUserToken,
+      ]);
+      await client.query(`SELECT set_config('app.current_alias_code', $1, true)`, [
+        session.aliasCode,
       ]);
 
       await client.query(
@@ -1335,7 +1501,6 @@ const server = http.createServer(async (req, res) => {
   return sendJson(res, 404, { ok: false, error: 'Uç nokta bulunamadı.' });
 });
 
-// Slowloris ve başlık taşması saldırılarına karşı Node HTTP sunucu zaman aşımları
 server.requestTimeout = 10_000;
 server.headersTimeout = 5_000;
 server.keepAliveTimeout = 5_000;

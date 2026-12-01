@@ -1,6 +1,6 @@
 import {
-  CandidateProfile,
   ContactPlatformChoice,
+  MatchAnalysisResult,
   UserAnswer,
   UserSelfProfile,
 } from '../types/domain';
@@ -84,6 +84,50 @@ export async function registerUserOnTurkiyeServer(
     };
   } catch {
     return { synced: false };
+  }
+}
+
+export async function updateProfileOnTurkiyeServer(
+  sessionToken: string | undefined,
+  profile: UserSelfProfile
+): Promise<{ ok: boolean; errorMessage?: string }> {
+  if (!sessionToken) return { ok: true };
+  try {
+    const resp = await fetch('/api/profile', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${sessionToken}`,
+        ...CLIENT_SECURITY_HEADERS,
+      },
+      body: JSON.stringify({
+        firstName: profile.firstName,
+        lastName: profile.lastName,
+        email: profile.email,
+        birthDate: profile.birthDate,
+        hometown: profile.hometown,
+        city: profile.city,
+        gender: profile.gender,
+        heightCm: profile.heightCm,
+        bodyType: profile.bodyType,
+        instagramHandle: profile.instagramHandle,
+        characterTraits: profile.characterTraits,
+        interests: profile.interests,
+        preferredContactPlatform: profile.preferredContactPlatform,
+      }),
+    });
+
+    const contentType = resp.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      return { ok: false, errorMessage: 'Profil güncellemesi doğrulanamadı.' };
+    }
+    const data = await resp.json();
+    if (!resp.ok || !data.ok) {
+      return { ok: false, errorMessage: data?.error || 'Profil güncellenemedi.' };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, errorMessage: 'Sunucuya bağlanılamadı.' };
   }
 }
 
@@ -193,11 +237,11 @@ export async function fetchLiveMatchesFromTurkiyeServer(
   sessionToken: string | undefined
 ): Promise<{
   ok: boolean;
-  candidates: CandidateProfile[];
+  matches: MatchAnalysisResult[];
   errorMessage?: string;
 }> {
   if (!sessionToken) {
-    return { ok: false, candidates: [] };
+    return { ok: false, matches: [] };
   }
   try {
     const resp = await fetch('/api/matches', {
@@ -210,26 +254,26 @@ export async function fetchLiveMatchesFromTurkiyeServer(
 
     const contentType = resp.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
-      return { ok: false, candidates: [] };
+      return { ok: false, matches: [] };
     }
 
     const data = await resp.json();
     if (!resp.ok || !data.ok) {
       return {
         ok: false,
-        candidates: [],
+        matches: [],
         errorMessage: data?.error || 'Aday listesi alınamadı.',
       };
     }
 
     return {
       ok: true,
-      candidates: Array.isArray(data.candidates) ? data.candidates : [],
+      matches: Array.isArray(data.matches) ? data.matches : [],
     };
   } catch {
     return {
       ok: false,
-      candidates: [],
+      matches: [],
       errorMessage: 'Sunucuya bağlanılamadı.',
     };
   }

@@ -4,7 +4,7 @@ WORKDIR /app
 COPY server/package.json ./
 RUN npm install --omit=dev --no-audit --no-fund
 
-COPY server/crypto.mjs server/index.mjs ./
+COPY server/crypto.mjs server/matching.mjs server/index.mjs ./
 
 RUN chown -R node:node /app
 USER node

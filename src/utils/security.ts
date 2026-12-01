@@ -108,19 +108,6 @@ export function sanitizePersonName(input: string, maxLength = 35): string {
     .replace(/\s{2,}/g, ' ');
 }
 
-export function sanitizeBarcode(input: string): string {
-  if (!input || typeof input !== 'string') return '';
-  return input
-    .toUpperCase()
-    .replace(/[^A-Z0-9-]/g, '')
-    .slice(0, 24);
-}
-
-export function sanitizeTcKimlik(input: string): string {
-  if (!input || typeof input !== 'string') return '';
-  return input.replace(/[^0-9]/g, '').slice(0, 11);
-}
-
 export function formatTurkishMobileInput(input: string): string {
   let digits = input.replace(/[^0-9]/g, '');
   if (digits.startsWith('905')) {

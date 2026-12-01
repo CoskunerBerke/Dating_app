@@ -45,7 +45,10 @@ import {
   issueSecureSmsOtpChallenge,
   verifySmsOtpCode,
 } from '../utils/verificationSecurity';
-import { registerUserOnTurkiyeServer } from '../services/turkiyeApiClient';
+import {
+  registerUserOnTurkiyeServer,
+  updateProfileOnTurkiyeServer,
+} from '../services/turkiyeApiClient';
 
 interface QuestionnaireSectionProps {
   stepMode: 'kayit' | 'sorular';
@@ -361,6 +364,22 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
         encryptedEnvelope: envelope,
       };
 
+      if (profile.serverSessionToken) {
+        // Oturumu zaten açık üye profilini güncelliyor (yeni SMS gerekmez)
+        const updResp = await updateProfileOnTurkiyeServer(
+          profile.serverSessionToken,
+          nextProfile
+        );
+        if (!updResp.ok) {
+          setValidationError(updResp.errorMessage || 'Profil güncellenemedi.');
+          return;
+        }
+        onUpdateProfile(nextProfile);
+        onChangeStepMode('sorular');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+
       const serverResp = await registerUserOnTurkiyeServer(nextProfile, kvkkApproved);
       if (serverResp.errorMessage) {
         setValidationError(serverResp.errorMessage);
@@ -420,9 +439,36 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
 
   const handleSelectMainOption = (optionId: string) => {
     setValidationError(null);
+    // Hayalet alt-soru cevabı önleme: yeni seçime ait olmayan eski alt cevapları temizle
+    const validFollowUpIds = new Set(
+      currentQuestion.followUps
+        .filter((f) => {
+          if (optionId === 'prefer_not_to_say') {
+            return f.mode === 'red_exclusion_multi';
+          }
+          return (
+            f.triggerOptionIds.includes('*') ||
+            f.triggerOptionIds.includes(optionId)
+          );
+        })
+        .map((f) => f.id)
+    );
+
+    const prunedFollowUpSingle: Record<string, string> = {};
+    for (const [k, v] of Object.entries(currentAnswer.followUpSingleAnswers)) {
+      if (validFollowUpIds.has(k)) prunedFollowUpSingle[k] = v;
+    }
+    const prunedFollowUpCustom: Record<string, string> = {};
+    for (const [k, v] of Object.entries(currentAnswer.followUpCustomTexts)) {
+      if (validFollowUpIds.has(k)) prunedFollowUpCustom[k] = v;
+    }
+
     onUpdateAnswer(currentQuestion.id, {
       ...currentAnswer,
       selectedOptionId: optionId,
+      customOtherText: optionId === 'other_custom' ? currentAnswer.customOtherText : '',
+      followUpSingleAnswers: prunedFollowUpSingle,
+      followUpCustomTexts: prunedFollowUpCustom,
     });
   };
 
@@ -694,8 +740,10 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     inputMode="tel"
                     maxLength={16}
                     autoComplete="tel"
+                    disabled={Boolean(profile.serverSessionToken)}
                     value={profile.phoneNumber}
                     onChange={(e) => {
+                      if (profile.serverSessionToken) return;
                       setValidationError(null);
                       setSmsError(null);
                       setAlreadyRegisteredConflict(false);
@@ -711,7 +759,11 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                       });
                     }}
                     placeholder="0532 123 45 67"
-                    className="flex-1 px-3.5 py-2.5 text-sm rounded-md border border-[#D4CEC3] bg-white font-mono font-medium text-[#141413] focus:outline-none focus:border-[#141413]"
+                    className={`flex-1 px-3.5 py-2.5 text-sm rounded-md border border-[#D4CEC3] font-mono font-medium text-[#141413] focus:outline-none focus:border-[#141413] ${
+                      profile.serverSessionToken
+                        ? 'bg-[#F0ECE4] text-[#5C574F] cursor-not-allowed'
+                        : 'bg-white'
+                    }`}
                   />
 
                   {!profile.smsVerified && (
@@ -1180,7 +1232,11 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                 >
                   <span>
                     {isSealingVault
-                      ? 'Hesabın Oluşturuluyor...'
+                      ? profile.serverSessionToken
+                        ? 'Profilin Güncelleniyor...'
+                        : 'Hesabın Oluşturuluyor...'
+                      : profile.serverSessionToken
+                      ? 'Değişiklikleri Kaydet ve Sorulara Geç'
                       : 'Kaydı Tamamla ve 9 Soruya Başla'}
                   </span>
                   <ArrowRight className="w-4 h-4 shrink-0" />

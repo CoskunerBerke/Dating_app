@@ -2,9 +2,9 @@
 set -euo pipefail
 
 # =============================================================================
-# MİZAN — TÜRKİYE SUNUCUSU AES-256 ŞİFRELİ OTOMATİK VERİTABANI YEDEKLEME
+# BUDEVİR (budevir.com) — TÜRKİYE SUNUCUSU AES-256 ŞİFRELİ OTOMATİK YEDEKLEME
 # - Her gece 03:00'te cron ile çalışır
-# - Yedekler düz SQL olarak ASLA saklanmaz; AES-256-CBC + PBKDF2 (200.000 tur) ile şifrelenir
+# - Şifreleme parolası komut satırına (ps aux) ASLA yazılmaz (env:OPENSSL_BACKUP_KEY)
 # - TCK m.138 uyumu: 14 günden eski şifreli yedekler otomatik imha edilir
 # =============================================================================
 
@@ -24,9 +24,11 @@ source "$ENV_FILE"
 mkdir -p "$BACKUP_DIR"
 chmod 700 "$BACKUP_DIR"
 
+export OPENSSL_BACKUP_KEY="${BACKUP_PASSPHRASE}"
 docker exec mizan_postgres_tr pg_dump -U mizan_app -d mizan_tr_vault \
   | gzip -9 \
-  | openssl enc -aes-256-cbc -salt -pbkdf2 -iter 200000 -pass "pass:${BACKUP_PASSPHRASE}" -out "$OUT_FILE"
+  | openssl enc -aes-256-cbc -salt -pbkdf2 -iter 200000 -pass env:OPENSSL_BACKUP_KEY -out "$OUT_FILE"
+unset OPENSSL_BACKUP_KEY
 
 chmod 600 "$OUT_FILE"
 
