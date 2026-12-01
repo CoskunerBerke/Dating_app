@@ -100,7 +100,10 @@ function checkOriginCsrf(req) {
   const origin = req.headers.origin;
   if (!origin) return true;
   if (ALLOWED_ORIGIN) {
-    return origin.toLowerCase() === ALLOWED_ORIGIN.toLowerCase();
+    const allowedList = ALLOWED_ORIGIN.split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    return allowedList.includes(origin.toLowerCase());
   }
   const host = req.headers.host;
   if (!host) return false;
