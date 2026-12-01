@@ -100,6 +100,14 @@ async function ensureSchemaMigrations() {
         WHERE email_blind_hash IS NOT NULL;
     `);
     await client.query(`
+      ALTER TABLE kullanici_profilleri
+        ADD COLUMN IF NOT EXISTS bio VARCHAR(260) NOT NULL DEFAULT '';
+    `);
+    await client.query(`
+      ALTER TABLE kullanici_cevaplari
+        ADD COLUMN IF NOT EXISTS encrypted_payload BYTEA;
+    `);
+    await client.query(`
       ALTER TABLE eslesme_ve_iletisim_onaylari
         ADD COLUMN IF NOT EXISTS action_status VARCHAR(16) NOT NULL DEFAULT 'interested';
     `);
@@ -186,6 +194,42 @@ async function ensureSchemaMigrations() {
           );
         } catch {
           // Çakışan eski test satırı varsa başlangıcı engelleme
+        }
+      }
+      // Eski düz metin 9 soru cevapları varsa otomatik AES-256-GCM şifreleyip düz metin sütunları temizle
+      await client.query(`SELECT set_config('app.server_query_scope', 'match_engine_read', true)`);
+      const plainAnswersRes = await client.query(
+        `SELECT id, blind_user_token, question_id, selected_option_id,
+                custom_text, follow_up_answers, excluded_red_ids
+         FROM kullanici_cevaplari
+         WHERE encrypted_payload IS NULL`
+      );
+      for (const aRow of plainAnswersRes.rows) {
+        try {
+          const cipherBuf = encryptFieldAes256Gcm(
+            JSON.stringify({
+              selectedOptionId: aRow.selected_option_id || '',
+              customOtherText: aRow.custom_text || '',
+              followUpSingleAnswers: aRow.follow_up_answers || {},
+              followUpCustomTexts: {},
+              excludedRedIds: Array.isArray(aRow.excluded_red_ids) ? aRow.excluded_red_ids : [],
+            })
+          );
+          await client.query(`SELECT set_config('app.current_blind_user_token', $1, true)`, [
+            aRow.blind_user_token,
+          ]);
+          await client.query(
+            `UPDATE kullanici_cevaplari
+             SET encrypted_payload = $1,
+                 selected_option_id = 'ENC_AES256_GCM',
+                 custom_text = NULL,
+                 follow_up_answers = '{}'::jsonb,
+                 excluded_red_ids = '{}'
+             WHERE id = $2`,
+            [cipherBuf, aRow.id]
+          );
+        } catch {
+          // Bireysel satır uyarısını yut, sunucu açılışını durdurma
         }
       }
       await client.query('COMMIT');
@@ -581,6 +625,49 @@ function decryptChosenContact(profileRow) {
   return { platform: 'whatsapp', value: val || '' };
 }
 
+function decodeStoredAnswerRow(row) {
+  if (row && row.encrypted_payload) {
+    try {
+      const plainJson = decryptFieldAes256Gcm(row.encrypted_payload);
+      if (plainJson) {
+        const parsed = JSON.parse(plainJson);
+        return {
+          question_id: row.question_id,
+          selected_option_id: String(parsed.selectedOptionId || ''),
+          custom_text: String(parsed.customOtherText || ''),
+          follow_up_answers:
+            parsed.followUpSingleAnswers && typeof parsed.followUpSingleAnswers === 'object'
+              ? parsed.followUpSingleAnswers
+              : {},
+          follow_up_custom_texts:
+            parsed.followUpCustomTexts && typeof parsed.followUpCustomTexts === 'object'
+              ? parsed.followUpCustomTexts
+              : {},
+          excluded_red_ids: Array.isArray(parsed.excludedRedIds) ? parsed.excludedRedIds : [],
+        };
+      }
+    } catch {
+      // Çözülemeyen bozuk satırda güvenli boş nesneye düş
+    }
+    return {
+      question_id: row.question_id,
+      selected_option_id: '',
+      custom_text: '',
+      follow_up_answers: {},
+      follow_up_custom_texts: {},
+      excluded_red_ids: [],
+    };
+  }
+  return {
+    question_id: row.question_id,
+    selected_option_id: row.selected_option_id === 'ENC_AES256_GCM' ? '' : row.selected_option_id || '',
+    custom_text: row.custom_text || '',
+    follow_up_answers: row.follow_up_answers || {},
+    follow_up_custom_texts: {},
+    excluded_red_ids: Array.isArray(row.excluded_red_ids) ? row.excluded_red_ids : [],
+  };
+}
+
 function extractPreferNotToSayTopics(answerRows) {
   const topics = new Set();
   for (const a of answerRows || []) {
@@ -673,11 +760,11 @@ const server = http.createServer(async (req, res) => {
       const selfProfile = selfRes.rows[0];
 
       const selfAnsRes = await client.query(
-        `SELECT question_id, selected_option_id, follow_up_answers, excluded_red_ids
+        `SELECT question_id, selected_option_id, follow_up_answers, excluded_red_ids, encrypted_payload
          FROM kullanici_cevaplari WHERE blind_user_token = $1`,
         [session.blindUserToken]
       );
-      const selfAnswers = selfAnsRes.rows;
+      const selfAnswers = selfAnsRes.rows.map(decodeStoredAnswerRow);
 
       // SUNUCU İÇİ 9 SORU KAPISI: 9 soruyu tamamlamadan üye havuzu kazınamaz!
       if (selfAnswers.length < 9) {
@@ -692,7 +779,7 @@ const server = http.createServer(async (req, res) => {
         `SELECT
            p.alias_code, p.blind_user_token, p.first_name, p.gender, p.age,
            p.height_cm, p.body_type, p.city, p.hometown, p.character_traits,
-           p.interests, p.preferred_contact_platform,
+           p.interests, p.bio, p.preferred_contact_platform,
            p.encrypted_phone_number, p.encrypted_instagram, p.encrypted_email
          FROM kullanici_profilleri p
          WHERE p.gender = $1 AND p.blind_user_token <> $2
@@ -705,7 +792,7 @@ const server = http.createServer(async (req, res) => {
       const answersByToken = new Map();
       if (candTokens.length > 0) {
         const ansRes = await client.query(
-          `SELECT blind_user_token, question_id, selected_option_id, follow_up_answers, excluded_red_ids
+          `SELECT blind_user_token, question_id, selected_option_id, follow_up_answers, excluded_red_ids, encrypted_payload
            FROM kullanici_cevaplari
            WHERE blind_user_token = ANY($1::varchar[])`,
           [candTokens]
@@ -714,7 +801,7 @@ const server = http.createServer(async (req, res) => {
           if (!answersByToken.has(row.blind_user_token)) {
             answersByToken.set(row.blind_user_token, []);
           }
-          answersByToken.get(row.blind_user_token).push(row);
+          answersByToken.get(row.blind_user_token).push(decodeStoredAnswerRow(row));
         }
       }
 
@@ -795,7 +882,7 @@ const server = http.createServer(async (req, res) => {
           profession: 'Üye',
           personaTitle: `${row.city}`,
           relationshipDynamic: 'Ciddi Tanışma',
-          shortIntro: '',
+          shortIntro: row.bio || '',
           characterTraits: row.character_traits || [],
           interests: row.interests || [],
           favoriteVibe: '',
@@ -1227,7 +1314,7 @@ const server = http.createServer(async (req, res) => {
       ]);
 
       const ansRes = await client.query(
-        `SELECT question_id, selected_option_id, custom_text, follow_up_answers, excluded_red_ids
+        `SELECT question_id, selected_option_id, custom_text, follow_up_answers, excluded_red_ids, encrypted_payload
          FROM kullanici_cevaplari WHERE blind_user_token = $1`,
         [row.blind_user_token]
       );
@@ -1246,13 +1333,14 @@ const server = http.createServer(async (req, res) => {
       });
 
       const answersMap = {};
-      for (const a of ansRes.rows) {
+      for (const rawAns of ansRes.rows) {
+        const a = decodeStoredAnswerRow(rawAns);
         answersMap[a.question_id] = {
           questionId: a.question_id,
           selectedOptionId: a.selected_option_id,
           customOtherText: a.custom_text || '',
           followUpSingleAnswers: a.follow_up_answers || {},
-          followUpCustomTexts: {},
+          followUpCustomTexts: a.follow_up_custom_texts || {},
           excludedRedIds: a.excluded_red_ids || [],
         };
       }
@@ -1285,6 +1373,7 @@ const server = http.createServer(async (req, res) => {
           instagramHandle: decryptedInstagram,
           characterTraits: row.character_traits || [],
           interests: row.interests || [],
+          bio: row.bio || '',
           preferredContactPlatform: row.preferred_contact_platform || 'email',
           emailVerified: true,
           emailVerificationId: emailProof.cid,
@@ -1435,12 +1524,12 @@ const server = http.createServer(async (req, res) => {
           encrypted_last_name, encrypted_phone_number, encrypted_email,
           encrypted_birth_date, encrypted_instagram,
           hometown, city, gender, looking_for, age, height_cm, body_type,
-          character_traits, interests, preferred_contact_platform,
+          character_traits, interests, bio, preferred_contact_platform,
           sms_verified, sms_verification_id
         ) VALUES (
           $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
           $11, $12, $13, $14, $15, $16, $17,
-          $18, $19, $20, TRUE, $21
+          $18, $19, $20, $21, TRUE, $22
         )`,
         [
           aliasCode,
@@ -1462,6 +1551,7 @@ const server = http.createServer(async (req, res) => {
           cleanSafeText(body.bodyType || 'Orta yapılı', 40),
           cleanStringArray(body.characterTraits, 15, 40),
           cleanStringArray(body.interests, 15, 40),
+          cleanSafeText(body.bio || '', 240),
           preferredContact,
           String(emailProof.cid),
         ]
@@ -1591,7 +1681,8 @@ const server = http.createServer(async (req, res) => {
            body_type = $14,
            character_traits = $15,
            interests = $16,
-           preferred_contact_platform = $17,
+           bio = $17,
+           preferred_contact_platform = $18,
            updated_at = NOW()
          WHERE blind_user_token = $1`,
         [
@@ -1611,6 +1702,7 @@ const server = http.createServer(async (req, res) => {
           cleanSafeText(body.bodyType || 'Orta yapılı', 40),
           cleanStringArray(body.characterTraits, 15, 40),
           cleanStringArray(body.interests, 15, 40),
+          cleanSafeText(body.bio || '', 240),
           preferredContact,
         ]
       );
@@ -1658,11 +1750,21 @@ const server = http.createServer(async (req, res) => {
 
         const safeFollowUps = {};
         if (item.followUpSingleAnswers && typeof item.followUpSingleAnswers === 'object') {
-          for (const [k, v] of Object.entries(item.followUpSingleAnswers).slice(0, 8)) {
+          for (const [k, v] of Object.entries(item.followUpSingleAnswers).slice(0, 10)) {
             const allowedFu = VALID_FOLLOWUP_OPTIONS.get(String(k));
             const fv = String(v || '').trim();
             if (allowedFu && allowedFu.has(fv)) {
               safeFollowUps[String(k)] = fv;
+            }
+          }
+        }
+
+        const safeFollowUpCustomTexts = {};
+        if (item.followUpCustomTexts && typeof item.followUpCustomTexts === 'object') {
+          for (const [k, v] of Object.entries(item.followUpCustomTexts).slice(0, 8)) {
+            if (VALID_FOLLOWUP_OPTIONS.has(String(k))) {
+              const cleaned = cleanSafeText(v, 140);
+              if (cleaned) safeFollowUpCustomTexts[String(k)] = cleaned;
             }
           }
         }
@@ -1678,25 +1780,32 @@ const server = http.createServer(async (req, res) => {
             )
           : [];
 
+        const safeCustomText = item.customOtherText ? cleanSafeText(item.customOtherText, 140) : '';
+
+        // KVKK Madde 6: Tüm özel nitelikli 9 soru + alt soru + kırmızı çizgi verisi diskte AES-256-GCM şifreli tutulur
+        const encryptedAnswerBuf = encryptFieldAes256Gcm(
+          JSON.stringify({
+            selectedOptionId: optId,
+            customOtherText: safeCustomText,
+            followUpSingleAnswers: safeFollowUps,
+            followUpCustomTexts: safeFollowUpCustomTexts,
+            excludedRedIds: safeRedIds,
+          })
+        );
+
         await client.query(
           `INSERT INTO kullanici_cevaplari (
             blind_user_token, question_id, selected_option_id,
-            custom_text, follow_up_answers, excluded_red_ids
-          ) VALUES ($1, $2, $3, $4, $5::jsonb, $6)
+            custom_text, follow_up_answers, excluded_red_ids, encrypted_payload
+          ) VALUES ($1, $2, 'ENC_AES256_GCM', NULL, '{}'::jsonb, '{}', $3)
           ON CONFLICT (blind_user_token, question_id) DO UPDATE SET
-            selected_option_id = EXCLUDED.selected_option_id,
-            custom_text = EXCLUDED.custom_text,
-            follow_up_answers = EXCLUDED.follow_up_answers,
-            excluded_red_ids = EXCLUDED.excluded_red_ids,
+            selected_option_id = 'ENC_AES256_GCM',
+            custom_text = NULL,
+            follow_up_answers = '{}'::jsonb,
+            excluded_red_ids = '{}',
+            encrypted_payload = EXCLUDED.encrypted_payload,
             updated_at = NOW()`,
-          [
-            session.blindUserToken,
-            qId,
-            optId,
-            item.customOtherText ? cleanSafeText(item.customOtherText, 140) : null,
-            JSON.stringify(safeFollowUps),
-            safeRedIds,
-          ]
+          [session.blindUserToken, qId, encryptedAnswerBuf]
         );
         savedCount += 1;
       }
@@ -1783,18 +1892,21 @@ const server = http.createServer(async (req, res) => {
 
       const [selfAnsRes, targetAnsRes] = await Promise.all([
         client.query(
-          `SELECT question_id, selected_option_id, follow_up_answers, excluded_red_ids
+          `SELECT question_id, selected_option_id, follow_up_answers, excluded_red_ids, encrypted_payload
            FROM kullanici_cevaplari WHERE blind_user_token = $1`,
           [session.blindUserToken]
         ),
         client.query(
-          `SELECT question_id, selected_option_id, follow_up_answers, excluded_red_ids
+          `SELECT question_id, selected_option_id, follow_up_answers, excluded_red_ids, encrypted_payload
            FROM kullanici_cevaplari WHERE blind_user_token = $1`,
           [targetProfileRes.rows[0].blind_user_token]
         ),
       ]);
 
-      if (selfAnsRes.rows.length < 9 || targetAnsRes.rows.length < 9) {
+      const decodedSelfAnswers = selfAnsRes.rows.map(decodeStoredAnswerRow);
+      const decodedTargetAnswers = targetAnsRes.rows.map(decodeStoredAnswerRow);
+
+      if (decodedSelfAnswers.length < 9 || decodedTargetAnswers.length < 9) {
         await client.query('ROLLBACK');
         return sendJson(res, 403, {
           ok: false,
@@ -1804,7 +1916,7 @@ const server = http.createServer(async (req, res) => {
 
       if (
         actionStatus === 'interested' &&
-        isMutuallyBlockedByRedFilter(selfAnsRes.rows, targetAnsRes.rows)
+        isMutuallyBlockedByRedFilter(decodedSelfAnswers, decodedTargetAnswers)
       ) {
         await client.query('ROLLBACK');
         return sendJson(res, 403, { ok: false, error: 'Kırmızı çizgi filtresi nedeniyle işlem reddedildi.' });
@@ -1813,9 +1925,9 @@ const server = http.createServer(async (req, res) => {
       // Gerçek uyum puanını istemciye güvenmeden sunucuda hesapla
       const serverScore = scoreLiveCandidateServerSide(
         selfRes.rows[0],
-        selfAnsRes.rows,
+        decodedSelfAnswers,
         targetProfileRes.rows[0],
-        targetAnsRes.rows
+        decodedTargetAnswers
       ).overallScore;
 
       await client.query(
@@ -1866,7 +1978,7 @@ const server = http.createServer(async (req, res) => {
           );
 
           unlockedContact = decryptChosenContact(targetProfileRes.rows[0]);
-          preferNotToSayTopics = extractPreferNotToSayTopics(targetAnsRes.rows);
+          preferNotToSayTopics = extractPreferNotToSayTopics(decodedTargetAnswers);
 
           resultStatus = 'mutual_unlocked';
           await writeAuditLog(client, session.blindUserToken, 'MUTUAL_MATCH_UNLOCKED', ipHash);

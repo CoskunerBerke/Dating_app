@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS kullanici_profilleri (
     body_type VARCHAR(40) NOT NULL DEFAULT 'Orta yapılı',
     character_traits TEXT[] NOT NULL DEFAULT '{}',
     interests TEXT[] NOT NULL DEFAULT '{}',
+    bio VARCHAR(260) NOT NULL DEFAULT '',
     preferred_contact_platform VARCHAR(16) NOT NULL CHECK (
         preferred_contact_platform IN ('whatsapp', 'instagram', 'email', 'both')
     ),
@@ -78,6 +79,7 @@ CREATE TABLE IF NOT EXISTS kullanici_cevaplari (
     custom_text VARCHAR(160),
     follow_up_answers JSONB NOT NULL DEFAULT '{}'::jsonb,
     excluded_red_ids TEXT[] NOT NULL DEFAULT '{}',
+    encrypted_payload BYTEA,                            -- AES-256-GCM şifreli tüm 9 soru/alt-soru/kırmızı-çizgi paketi
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (blind_user_token, question_id)
 );

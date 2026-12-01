@@ -509,6 +509,13 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                     </div>
                   )}
 
+                  {/* Kişisel Kısa Tanıtım (İsteğe Bağlı Bio) */}
+                  {candidate.shortIntro && candidate.shortIntro.trim().length > 0 && (
+                    <p className="mt-4 text-xs sm:text-[13px] text-[#3F3B36] leading-relaxed bg-[#FAF8F4] border-l-2 border-[#D4CEC3] pl-3 py-2 rounded-r">
+                      {candidate.shortIntro}
+                    </p>
+                  )}
+
                   {/* Kişisel Özellikler */}
                   {candidate.characterTraits.length > 0 && (
                     <div className="flex flex-wrap gap-1.5 mt-4">

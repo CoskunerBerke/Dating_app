@@ -111,8 +111,14 @@ export function analyzeCompatibility(
     ) {
       userTraitIds.add('siy_belirtmeyen');
     }
-    for (const subId of Object.values(ans.followUpSingleAnswers || {})) {
-      if (subId && subId !== 'prefer_not_to_say' && subId !== 'other_custom') {
+    for (const [fKey, subId] of Object.entries(ans.followUpSingleAnswers || {})) {
+      if (
+        !fKey.startsWith('red_') &&
+        subId &&
+        subId !== 'prefer_not_to_say' &&
+        subId !== 'other_custom' &&
+        subId !== 'no_restriction'
+      ) {
         userTraitIds.add(subId);
       }
     }
@@ -253,8 +259,14 @@ export function analyzeCompatibility(
 
     // Alt soru (Follow-Up) puanlaması (Mezhep, Cemaat, Maddi Yaklaşım, Giyim Beklentisi, Hafta Sonu)
     const followUpEntries = Object.entries(ans.followUpSingleAnswers || {});
-    for (const [, subSelectedId] of followUpEntries) {
-      if (!subSelectedId || subSelectedId === 'prefer_not_to_say' || subSelectedId === 'other_custom') {
+    for (const [fKey, subSelectedId] of followUpEntries) {
+      if (
+        fKey.startsWith('red_') ||
+        !subSelectedId ||
+        subSelectedId === 'prefer_not_to_say' ||
+        subSelectedId === 'other_custom' ||
+        subSelectedId === 'no_restriction'
+      ) {
         continue;
       }
       catBucket.maxPoints += 35;

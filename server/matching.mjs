@@ -310,6 +310,11 @@ export const VALID_FOLLOWUP_OPTIONS = new Map([
       'prefer_not_to_say',
     ]),
   ],
+  ['red_cemaatler', new Set(['no_restriction', 'prefer_not_to_say'])],
+  ['red_mezhepler', new Set(['no_restriction', 'prefer_not_to_say'])],
+  ['red_siyasi_gorusler', new Set(['no_restriction', 'prefer_not_to_say'])],
+  ['red_aliskanliklar', new Set(['no_restriction', 'prefer_not_to_say'])],
+  ['red_iliski_davranislari', new Set(['no_restriction', 'prefer_not_to_say'])],
 ]);
 
 export const VALID_RED_EXCLUSION_IDS = new Set([
@@ -330,8 +335,12 @@ export const VALID_RED_EXCLUSION_IDS = new Set([
   'mezhep_hanbeli',
   'mezhep_alevi',
   'mezhep_caferi',
+  'inanc_islam_kuranci',
   'inanc_ateist',
   'inanc_deist',
+  'inanc_hristiyan',
+  'inanc_musevi',
+  'inanc_tengrici',
   'siy_muhafazakar',
   'siy_milliyetci',
   'siy_ataturkcu',
@@ -389,8 +398,15 @@ function buildTraitBundle(answerRows) {
       traitIds.add('siy_belirtmeyen');
     }
     if (row.follow_up_answers && typeof row.follow_up_answers === 'object') {
-      for (const val of Object.values(row.follow_up_answers)) {
-        if (typeof val === 'string' && val && val !== 'prefer_not_to_say' && val !== 'other_custom') {
+      for (const [fKey, val] of Object.entries(row.follow_up_answers)) {
+        if (
+          !String(fKey).startsWith('red_') &&
+          typeof val === 'string' &&
+          val &&
+          val !== 'prefer_not_to_say' &&
+          val !== 'other_custom' &&
+          val !== 'no_restriction'
+        ) {
           traitIds.add(val);
         }
       }
@@ -514,7 +530,13 @@ export function scoreLiveCandidateServerSide(
     const uFollow = uAns?.follow_up_answers || {};
     const cFollow = cAns?.follow_up_answers || {};
     for (const [fKey, uSubVal] of Object.entries(uFollow)) {
-      if (!uSubVal || uSubVal === 'prefer_not_to_say' || uSubVal === 'other_custom') {
+      if (
+        String(fKey).startsWith('red_') ||
+        !uSubVal ||
+        uSubVal === 'prefer_not_to_say' ||
+        uSubVal === 'other_custom' ||
+        uSubVal === 'no_restriction'
+      ) {
         continue;
       }
       bucket.maxPoints += 35;

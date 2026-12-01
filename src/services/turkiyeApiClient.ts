@@ -54,6 +54,7 @@ export async function registerUserOnTurkiyeServer(
         instagramHandle: profile.instagramHandle,
         characterTraits: profile.characterTraits,
         interests: profile.interests,
+        bio: profile.bio,
         preferredContactPlatform: profile.preferredContactPlatform,
       }),
     });
@@ -113,6 +114,7 @@ export async function updateProfileOnTurkiyeServer(
         instagramHandle: profile.instagramHandle,
         characterTraits: profile.characterTraits,
         interests: profile.interests,
+        bio: profile.bio,
         preferredContactPlatform: profile.preferredContactPlatform,
       }),
     });
