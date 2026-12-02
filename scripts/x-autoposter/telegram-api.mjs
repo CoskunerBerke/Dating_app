@@ -1,0 +1,96 @@
+// =============================================================================
+// BUDEVİR — SAF NODE.JS TELEGRAM BOT API İSTEMCİSİ (SIFIR BAĞIMLILIK)
+// =============================================================================
+
+async function callTelegram(token, method, payload = {}, timeoutMs = 15_000) {
+  const url = `https://api.telegram.org/bot${token}/${method}`;
+  const resp = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  const data = await resp.json().catch(() => null);
+  if (!resp.ok || !data?.ok) {
+    throw new Error(
+      `Telegram API hatası (${method} · HTTP ${resp.status}): ${data?.description || 'Bilinmeyen hata'}`
+    );
+  }
+  return data.result;
+}
+
+export function getTelegramConfig({ requireChatId = true } = {}) {
+  const token = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
+  const adminChatId = (process.env.TELEGRAM_ADMIN_CHAT_ID || '').trim();
+  if (!token) {
+    throw new Error('TELEGRAM_BOT_TOKEN tanımlı değil (/etc/budevir-x.env).');
+  }
+  if (requireChatId && !adminChatId) {
+    throw new Error(
+      'TELEGRAM_ADMIN_CHAT_ID tanımlı değil. Öğrenmek için bota /start yazıp --whoami çalıştırın.'
+    );
+  }
+  return { token, adminChatId };
+}
+
+export async function tgSendMessage(
+  token,
+  chatId,
+  text,
+  { replyMarkup = null, disableNotification = false, disableWebPagePreview = true } = {}
+) {
+  return callTelegram(token, 'sendMessage', {
+    chat_id: chatId,
+    text,
+    disable_notification: disableNotification,
+    disable_web_page_preview: disableWebPagePreview,
+    ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+  });
+}
+
+export async function tgEditMessageText(
+  token,
+  chatId,
+  messageId,
+  text,
+  { replyMarkup = null, disableWebPagePreview = true } = {}
+) {
+  return callTelegram(token, 'editMessageText', {
+    chat_id: chatId,
+    message_id: messageId,
+    text,
+    disable_web_page_preview: disableWebPagePreview,
+    ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+  });
+}
+
+export async function tgAnswerCallbackQuery(token, callbackQueryId, text = '') {
+  return callTelegram(token, 'answerCallbackQuery', {
+    callback_query_id: callbackQueryId,
+    ...(text ? { text } : {}),
+  });
+}
+
+export async function tgGetUpdates(token, offset = 0, pollTimeoutSec = 25) {
+  return callTelegram(
+    token,
+    'getUpdates',
+    {
+      offset,
+      timeout: pollTimeoutSec,
+      allowed_updates: ['message', 'callback_query'],
+    },
+    (pollTimeoutSec + 10) * 1000
+  );
+}
+
+export async function notifyTelegramSilent(text) {
+  const token = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
+  const chatId = (process.env.TELEGRAM_ADMIN_CHAT_ID || '').trim();
+  if (!token || !chatId) return;
+  try {
+    await tgSendMessage(token, chatId, text, { disableNotification: true });
+  } catch {
+    // Bildirim gitmese bile X paylaşımı başarılı sayılır
+  }
+}

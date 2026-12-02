@@ -1,11 +1,15 @@
 #!/usr/bin/env node
 // =============================================================================
-// BUDEVİR — RESMİ X (TWITTER) KUYRUK PAYLAŞIM MOTORU
+// BUDEVİR — HİBRİT X (TWITTER) PAYLAŞIM MOTORU (TELEGRAM ONAYLI + YEDEK KUYRUK)
+// Öncelik sırası:
+//   1) Telegram'dan onayladığın postlar (state.approvedQueue)
+//   2) Onaylı post yoksa ve X_FALLBACK_TO_QUEUE=true ise 60'lık yedek queue.json
+//
 // Kullanım:
-//   node scripts/x-autoposter/publish-next.mjs --status   (kuyruk ve günlük durum)
-//   node scripts/x-autoposter/publish-next.mjs --dry-run  (X'e atmadan sıradaki postu test et)
-//   node scripts/x-autoposter/publish-next.mjs --now      (bekleme olmadan sıradaki 1 postu at)
-//   node scripts/x-autoposter/publish-next.mjs            (cron modu: insansı rastgele dakika bekleyip atar)
+//   node scripts/x-autoposter/publish-next.mjs --status   (kuyruk & onay durumu)
+//   node scripts/x-autoposter/publish-next.mjs --dry-run  (X'e atmadan test et)
+//   node scripts/x-autoposter/publish-next.mjs --now      (bekleme olmadan sıradakini at)
+//   node scripts/x-autoposter/publish-next.mjs            (cron modu: 4-47 dk insansı bekleme)
 // =============================================================================
 
 import crypto from 'node:crypto';
@@ -13,44 +17,23 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { postTweetV2 } from './oauth1.mjs';
+import {
+  getIstanbulDateKey,
+  getStatePath,
+  getXCredentials,
+  loadEnvFileIfPresent,
+  mutateStateLocked,
+  readFallbackQueue,
+  readState,
+  validatePostItem,
+} from './state-store.mjs';
+import { notifyTelegramSilent } from './telegram-api.mjs';
+
+loadEnvFileIfPresent();
+
+export { validatePostItem };
 
 const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-const DEFAULT_QUEUE_PATH = path.join(__dirname, 'queue.json');
-const DEFAULT_ENV_FILE = '/etc/budevir-x.env';
-
-function loadEnvFileIfPresent(filePath) {
-  if (!filePath || !fs.existsSync(filePath)) return;
-  const content = fs.readFileSync(filePath, 'utf8');
-  for (const rawLine of content.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith('#')) continue;
-    const eqIdx = line.indexOf('=');
-    if (eqIdx <= 0) continue;
-    const key = line.slice(0, eqIdx).trim();
-    let val = line.slice(eqIdx + 1).trim();
-    if (
-      (val.startsWith('"') && val.endsWith('"')) ||
-      (val.startsWith("'") && val.endsWith("'"))
-    ) {
-      val = val.slice(1, -1);
-    }
-    if (!(key in process.env) || !process.env[key]) {
-      process.env[key] = val;
-    }
-  }
-}
-
-loadEnvFileIfPresent(process.env.X_ENV_FILE || DEFAULT_ENV_FILE);
-
-const QUEUE_PATH = process.env.X_QUEUE_PATH || DEFAULT_QUEUE_PATH;
-const STATE_PATH =
-  process.env.X_STATE_PATH ||
-  (fs.existsSync('/var/lib/budevir-x')
-    ? '/var/lib/budevir-x/state.json'
-    : path.join(__dirname, '.x-state.json'));
-const LOCK_PATH = `${STATE_PATH}.lock`;
 
 const MAX_PER_DAY = Math.max(1, Math.min(5, Number(process.env.X_MAX_PER_DAY || 3)));
 const MIN_GAP_MINUTES = Math.max(60, Number(process.env.X_MIN_GAP_MINUTES || 210)); // 3.5 saat
@@ -60,125 +43,33 @@ const JITTER_MAX_MINUTES = Math.max(
   JITTER_MIN_MINUTES,
   Number(process.env.X_JITTER_MAX_MINUTES ?? 47)
 );
+const ALLOW_FALLBACK_QUEUE = process.env.X_FALLBACK_TO_QUEUE !== 'false';
 
-function getIstanbulDateKey(date = new Date()) {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Europe/Istanbul',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(date);
-  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
-  return `${map.year}-${map.month}-${map.day}`;
+function getPublishLockPath() {
+  return `${getStatePath()}.publish.lock`;
 }
 
-export function validatePostItem(item) {
-  const errors = [];
-  if (!item || typeof item !== 'object') return ['Geçersiz post nesnesi'];
-  const id = String(item.id || '').trim();
-  const text = String(item.text || '').trim();
-  if (!id) errors.push('Post id eksik');
-  if (text.length < 15) errors.push(`${id}: Metin çok kısa (${text.length})`);
-  if (text.length > 280) errors.push(`${id}: Metin 280 karakteri aşıyor (${text.length})`);
-  if (/#[a-zA-Z0-9_ğüşıöçĞÜŞİÖÇ]+/.test(text)) {
-    errors.push(`${id}: Bot kokan hashtag (#) tespit edildi`);
-  }
-  if (/!!+/.test(text)) {
-    errors.push(`${id}: Aşırı ünlem (!!) tespit edildi`);
-  }
-  if (item.replyText) {
-    const rText = String(item.replyText).trim();
-    if (rText.length > 280) {
-      errors.push(`${id}: Yanıt metni 280 karakteri aşıyor (${rText.length})`);
-    }
-  }
-  return errors;
-}
-
-function readQueue() {
-  if (!fs.existsSync(QUEUE_PATH)) {
-    throw new Error(`Kuyruk dosyası bulunamadı: ${QUEUE_PATH}`);
-  }
-  const parsed = JSON.parse(fs.readFileSync(QUEUE_PATH, 'utf8'));
-  if (!Array.isArray(parsed)) {
-    throw new Error('queue.json bir dizi (array) olmalıdır.');
-  }
-  const seenIds = new Set();
-  for (const item of parsed) {
-    const errs = validatePostItem(item);
-    if (errs.length > 0) {
-      throw new Error(`Kuyruk doğrulama hatası: ${errs.join('; ')}`);
-    }
-    if (seenIds.has(item.id)) {
-      throw new Error(`Tekrarlayan post ID: ${item.id}`);
-    }
-    seenIds.add(item.id);
-  }
-  return parsed;
-}
-
-function readState() {
-  if (!fs.existsSync(STATE_PATH)) {
-    return {
-      postedIds: [],
-      dailyCounts: {},
-      lastPostedAt: null,
-      history: [],
-    };
-  }
-  try {
-    const parsed = JSON.parse(fs.readFileSync(STATE_PATH, 'utf8'));
-    return {
-      postedIds: Array.isArray(parsed.postedIds) ? parsed.postedIds : [],
-      dailyCounts:
-        parsed.dailyCounts && typeof parsed.dailyCounts === 'object' ? parsed.dailyCounts : {},
-      lastPostedAt: parsed.lastPostedAt || null,
-      history: Array.isArray(parsed.history) ? parsed.history : [],
-    };
-  } catch {
-    return {
-      postedIds: [],
-      dailyCounts: {},
-      lastPostedAt: null,
-      history: [],
-    };
-  }
-}
-
-function saveStateAtomic(state) {
-  const dir = path.dirname(STATE_PATH);
+function acquirePublishLock() {
+  const lockPath = getPublishLockPath();
+  const dir = path.dirname(lockPath);
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   }
-  const tmpPath = `${STATE_PATH}.tmp.${process.pid}`;
-  fs.writeFileSync(tmpPath, `${JSON.stringify(state, null, 2)}\n`, {
-    encoding: 'utf8',
-    mode: 0o600,
-  });
-  fs.renameSync(tmpPath, STATE_PATH);
-}
-
-function acquireLock() {
-  const dir = path.dirname(LOCK_PATH);
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  }
-  if (fs.existsSync(LOCK_PATH)) {
-    const stat = fs.statSync(LOCK_PATH);
-    const ageMs = Date.now() - stat.mtimeMs;
-    // 90 dakikadan eski takılı kalmış kilit dosyasını temizle
-    if (ageMs > 90 * 60_000) {
-      fs.unlinkSync(LOCK_PATH);
+  if (fs.existsSync(lockPath)) {
+    const stat = fs.statSync(lockPath);
+    if (Date.now() - stat.mtimeMs > 90 * 60_000) {
+      fs.unlinkSync(lockPath);
     }
   }
-  const fd = fs.openSync(LOCK_PATH, 'wx', 0o600);
+  const fd = fs.openSync(lockPath, 'wx', 0o600);
   fs.writeFileSync(fd, `${process.pid}\n${new Date().toISOString()}\n`);
   fs.closeSync(fd);
 }
 
-function releaseLock() {
+function releasePublishLock() {
   try {
-    if (fs.existsSync(LOCK_PATH)) fs.unlinkSync(LOCK_PATH);
+    const lockPath = getPublishLockPath();
+    if (fs.existsSync(lockPath)) fs.unlinkSync(lockPath);
   } catch {
     // Sessiz geç
   }
@@ -188,25 +79,19 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function getCredentials() {
-  const apiKey = (process.env.X_API_KEY || '').trim();
-  const apiSecret = (process.env.X_API_SECRET || '').trim();
-  const accessToken = (process.env.X_ACCESS_TOKEN || '').trim();
-  const accessTokenSecret = (process.env.X_ACCESS_TOKEN_SECRET || '').trim();
-
-  const missing = [];
-  if (!apiKey) missing.push('X_API_KEY');
-  if (!apiSecret) missing.push('X_API_SECRET');
-  if (!accessToken) missing.push('X_ACCESS_TOKEN');
-  if (!accessTokenSecret) missing.push('X_ACCESS_TOKEN_SECRET');
-
-  if (missing.length > 0) {
-    throw new Error(
-      `Eksik X API anahtarları: ${missing.join(', ')}. Önce /etc/budevir-x.env dosyasına ekleyin.`
-    );
+function peekNextCandidate(state, fallbackQueue) {
+  if (Array.isArray(state.approvedQueue) && state.approvedQueue.length > 0) {
+    return { post: state.approvedQueue[0], origin: 'telegram_approved' };
   }
-
-  return { apiKey, apiSecret, accessToken, accessTokenSecret };
+  if (!ALLOW_FALLBACK_QUEUE) {
+    return { post: null, origin: 'none' };
+  }
+  const postedSet = new Set(state.postedIds || []);
+  const nextFallback = fallbackQueue.find((item) => !postedSet.has(item.id));
+  if (!nextFallback) {
+    return { post: null, origin: 'none' };
+  }
+  return { post: nextFallback, origin: 'fallback_queue' };
 }
 
 async function main() {
@@ -215,40 +100,50 @@ async function main() {
   const isDryRun = args.has('--dry-run');
   const isImmediate = args.has('--now');
 
-  const queue = readQueue();
+  const fallbackQueue = readFallbackQueue();
   const state = readState();
-  const postedSet = new Set(state.postedIds);
-  const pending = queue.filter((item) => !postedSet.has(item.id));
+  const postedSet = new Set(state.postedIds || []);
+  const fallbackRemaining = fallbackQueue.filter((item) => !postedSet.has(item.id));
   const todayKey = getIstanbulDateKey();
-  const todayCount = Number(state.dailyCounts[todayKey] || 0);
+  const todayCount = Number(state.dailyCounts?.[todayKey] || 0);
+  const { post: nextPost, origin } = peekNextCandidate(state, fallbackQueue);
 
   if (isStatus) {
-    console.log(`[BUDEVİR X] Toplam kuyruk: ${queue.length} | Paylaşılan: ${postedSet.size} | Kalan: ${pending.length}`);
-    console.log(`[BUDEVİR X] Bugün (${todayKey}, İstanbul): ${todayCount} / ${MAX_PER_DAY} post`);
+    console.log(
+      `[BUDEVİR X] Onaylı kuyruk: ${(state.approvedQueue || []).length} | Yedek kuyruk kalan: ${fallbackRemaining.length}/${fallbackQueue.length} | Toplam paylaşılan: ${postedSet.size}`
+    );
+    console.log(
+      `[BUDEVİR X] Bugün (${todayKey}, İstanbul): ${todayCount} / ${MAX_PER_DAY} post | Yedek mod: ${
+        ALLOW_FALLBACK_QUEUE ? 'Açık' : 'Kapalı'
+      }`
+    );
     if (state.lastPostedAt) {
       console.log(`[BUDEVİR X] Son paylaşım: ${state.lastPostedAt}`);
     }
-    if (pending[0]) {
-      console.log(`[BUDEVİR X] Sıradaki post (${pending[0].id} · ${pending[0].category}):`);
-      console.log(`  "${pending[0].text}"`);
-      if (pending[0].replyText) {
-        console.log(`  ↳ Alt yanıt: "${pending[0].replyText}"`);
+    if (nextPost) {
+      const originLabel =
+        origin === 'telegram_approved' ? 'Telegram Onaylı' : 'Yedek Kuyruk';
+      console.log(
+        `[BUDEVİR X] Sıradaki post (${nextPost.id} · ${nextPost.category} · ${originLabel}):`
+      );
+      console.log(`  "${nextPost.text}"`);
+      if (nextPost.replyText) {
+        console.log(`  ↳ Alt yanıt: "${nextPost.replyText}"`);
       }
     } else {
-      console.log('[BUDEVİR X] Kuyruk bitti! scripts/x-autoposter/queue.json içine yeni postlar ekleyin.');
+      console.log('[BUDEVİR X] Paylaşılmayı bekleyen post yok.');
     }
     return;
   }
 
-  if (pending.length === 0) {
-    console.log('[BUDEVİR X] Kuyrukta bekleyen yeni post yok. Yeni post eklenene kadar beklemede.');
+  if (!nextPost) {
+    console.log('[BUDEVİR X] Onaylı veya yedek kuyrukta bekleyen post yok, atlandı.');
     return;
   }
 
-  const nextPost = pending[0];
-
   if (isDryRun) {
-    console.log('[BUDEVİR X · DRY-RUN] Kuyruk doğrulaması başarılı (X API çağrılmadı).');
+    console.log('[BUDEVİR X · DRY-RUN] Hibrit kuyruk doğrulaması başarılı (X API çağrılmadı).');
+    console.log(`  Kaynak   : ${origin === 'telegram_approved' ? 'Telegram Onaylı' : 'Yedek Kuyruk'}`);
     console.log(`  ID       : ${nextPost.id} (${nextPost.category})`);
     console.log(`  Karakter : ${nextPost.text.length} / 280`);
     console.log(`  Post     : ${nextPost.text}`);
@@ -258,11 +153,10 @@ async function main() {
     return;
   }
 
-  // Aynı anda iki cron tetiklenmesini engelle
   try {
-    acquireLock();
+    acquirePublishLock();
   } catch {
-    console.log('[BUDEVİR X] Başka bir paylaşım işlemi zaten çalışıyor, bu tur atlandı.');
+    console.log('[BUDEVİR X] Başka bir paylaşım süreci zaten çalışıyor, bu tur atlandı.');
     return;
   }
 
@@ -283,41 +177,64 @@ async function main() {
         }
       }
 
-      // Günde bazen 2, bazen 3 post atarak doğal insan ritmi yakala
-      if (todayCount >= 2 && SKIP_THIRD_PROB > 0) {
+      // Onaylı kuyrukta birikmiş post yoksa 3. slotta %35 doğal mola (günde 2-3 ritmi)
+      if (
+        todayCount >= 2 &&
+        (state.approvedQueue || []).length === 0 &&
+        SKIP_THIRD_PROB > 0
+      ) {
         const roll = crypto.randomInt(0, 1000) / 1000;
         if (roll < SKIP_THIRD_PROB) {
-          console.log('[BUDEVİR X] Doğal ritim (2-3 post/gün): Bugün 2 post yeterli, 3. slot atlandı.');
+          console.log(
+            '[BUDEVİR X] Doğal ritim (2-3 post/gün): Bugün 2 post yeterli, 3. slot atlandı.'
+          );
           return;
         }
       }
 
-      // Saat başı robot gibi atmamak için 4-47 dk arası rastgele insansı bekleme
+      // Saat başı robot gibi atmamak için 4-47 dk arası rastgele bekleme
+      // Not: Bu bekleme sırasında state.lock tutulmaz; Telegram butonları anlık çalışmaya devam eder!
       if (JITTER_MAX_MINUTES > 0) {
         const jitterMin = crypto.randomInt(JITTER_MIN_MINUTES, JITTER_MAX_MINUTES + 1);
         const jitterSec = crypto.randomInt(0, 60);
         console.log(
-          `[BUDEVİR X] İnsansı zamanlama: ${nextPost.id} paylaşımı için ${jitterMin} dk ${jitterSec} sn bekleniyor...`
+          `[BUDEVİR X] İnsansı zamanlama: ${jitterMin} dk ${jitterSec} sn bekleniyor...`
         );
         await sleep((jitterMin * 60 + jitterSec) * 1000);
       }
     }
 
-    const creds = getCredentials();
+    // Bekleme bittikten sonra taze durumu oku (bu sırada Telegram'dan yeni onay gelmiş olabilir!)
+    const freshState = readState();
+    const freshTodayKey = getIstanbulDateKey();
+    if (!isImmediate && Number(freshState.dailyCounts?.[freshTodayKey] || 0) >= MAX_PER_DAY) {
+      console.log('[BUDEVİR X] Bekleme sırasında günlük sınır dolmuş, atlandı.');
+      return;
+    }
+
+    const picked = peekNextCandidate(freshState, fallbackQueue);
+    if (!picked.post) {
+      console.log('[BUDEVİR X] Bekleme sonrası paylaşılacak post kalmadı.');
+      return;
+    }
+
+    const creds = getXCredentials();
     const published = await postTweetV2({
-      text: nextPost.text,
+      text: picked.post.text,
       ...creds,
     });
-    console.log(`[BUDEVİR X] Paylaşıldı (${nextPost.id}) -> Tweet ID: ${published.id}`);
+    console.log(
+      `[BUDEVİR X] Paylaşıldı (${picked.post.id} · ${picked.origin}) -> Tweet ID: ${published.id}`
+    );
 
     let replyTweetId = null;
-    if (nextPost.replyText) {
+    if (picked.post.replyText) {
       const waitReplySec = isImmediate ? 6 : crypto.randomInt(45, 86);
       console.log(`[BUDEVİR X] Alt yanıt için ${waitReplySec} sn bekleniyor...`);
       await sleep(waitReplySec * 1000);
       try {
         const replyRes = await postTweetV2({
-          text: nextPost.replyText,
+          text: picked.post.replyText,
           replyToTweetId: published.id,
           ...creds,
         });
@@ -328,31 +245,40 @@ async function main() {
       }
     }
 
-    // Durumu atomik olarak kaydet (aynı post bir daha asla atılmaz)
-    const freshTodayKey = getIstanbulDateKey();
-    state.postedIds.push(nextPost.id);
-    state.dailyCounts[freshTodayKey] = Number(state.dailyCounts[freshTodayKey] || 0) + 1;
-    state.lastPostedAt = new Date().toISOString();
-    state.history.push({
-      id: nextPost.id,
-      tweetId: published.id,
-      replyTweetId,
-      postedAt: state.lastPostedAt,
+    mutateStateLocked((s) => {
+      if (picked.origin === 'telegram_approved') {
+        s.approvedQueue = (s.approvedQueue || []).filter((x) => x.id !== picked.post.id);
+      }
+      const trackId = picked.post.sourceId || picked.post.id;
+      if (!s.postedIds.includes(trackId)) s.postedIds.push(trackId);
+      const dayKey = getIstanbulDateKey();
+      s.dailyCounts[dayKey] = Number(s.dailyCounts[dayKey] || 0) + 1;
+      s.lastPostedAt = new Date().toISOString();
+      s.history.push({
+        id: trackId,
+        origin: picked.origin,
+        text: picked.post.text,
+        tweetId: published.id,
+        replyTweetId,
+        postedAt: s.lastPostedAt,
+      });
+      const dateKeys = Object.keys(s.dailyCounts).sort();
+      while (dateKeys.length > 14) {
+        const oldest = dateKeys.shift();
+        if (oldest) delete s.dailyCounts[oldest];
+      }
+      if (s.history.length > 200) {
+        s.history = s.history.slice(-200);
+      }
     });
-    // Eski gün sayaçlarını 14 günle sınırlı tut
-    const dateKeys = Object.keys(state.dailyCounts).sort();
-    while (dateKeys.length > 14) {
-      const oldest = dateKeys.shift();
-      if (oldest) delete state.dailyCounts[oldest];
-    }
-    if (state.history.length > 200) {
-      state.history = state.history.slice(-200);
-    }
 
-    saveStateAtomic(state);
-    console.log(`[BUDEVİR X] Kalan kuyruk: ${pending.length - 1} post.`);
+    const originNote =
+      picked.origin === 'telegram_approved' ? 'Onayladığın post' : 'Yedek kuyruktan post';
+    await notifyTelegramSilent(
+      `${originNote} X'te yayında:\nhttps://x.com/i/status/${published.id}\n\n${picked.post.text}`
+    );
   } finally {
-    releaseLock();
+    releasePublishLock();
   }
 }
 
