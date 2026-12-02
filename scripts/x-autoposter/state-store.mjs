@@ -75,8 +75,9 @@ export function validatePostItem(item) {
   if (!id) errors.push('Post id eksik');
   if (text.length < 15) errors.push(`${id}: Metin çok kısa (${text.length})`);
   if (text.length > 280) errors.push(`${id}: Metin 280 karakteri aşıyor (${text.length})`);
-  if (/#[a-zA-Z0-9_ğüşıöçĞÜŞİÖÇ]+/.test(text)) {
-    errors.push(`${id}: Bot kokan hashtag (#) tespit edildi`);
+  const hashtags = text.match(/#[a-zA-Z0-9_ğüşıöçĞÜŞİÖÇ]+/g) || [];
+  if (hashtags.length > 3) {
+    errors.push(`${id}: Çok fazla hashtag (${hashtags.length}) bot gibi durur`);
   }
   if (/!!+/.test(text)) {
     errors.push(`${id}: Aşırı ünlem (!!) tespit edildi`);

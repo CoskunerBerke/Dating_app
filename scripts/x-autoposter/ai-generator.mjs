@@ -1,6 +1,7 @@
 // =============================================================================
-// BUDEVİR — BERKE ÜSLUPLU AI POST ÜRETİCİ (GEMINI REST API + KUYRUK YEDEĞİ)
-// Sıfır harici npm bağımlılığı: yalnızca Node.js yerleşik fetch + crypto kullanır.
+// BUDEVİR — BERKE ÜSLUPLU AI POST ÜRETİCİ (GEMINI 2.5 FLASH + RASTGELE YEDEK)
+// - Sıfır AI kokusu, sıfır emoji, doğal 1-2 sade küçük harf hashtag
+// - Sıfır harici npm bağımlılığı (saf Node.js fetch + crypto)
 // =============================================================================
 
 import crypto from 'node:crypto';
@@ -14,13 +15,38 @@ const CATEGORIES = ['gozlem', 'soru', 'kirmizi_cizgi', 'budevir_hikaye'];
 
 const CATEGORY_HINTS = {
   gozlem:
-    'Günlük modern tanışma, flört ve ilişkiler üzerine gerçekçi, samimi ve kısa bir gözlem yaz. Asla site reklamı veya link verme.',
+    'Günlük modern tanışma, flört ve ilişkiler üzerine gerçekçi, samimi ve kısa bir gözlem yaz. Reklam veya site adı geçirme.',
   soru:
-    'X kullanıcılarının cevap yazmak isteyeceği, ilişkiler veya tanışma ritmi hakkında doğal ve tartışma başlatan kısa bir soru sor. Asla site reklamı veya link verme.',
+    'X kullanıcılarının cevap yazmak isteyeceği, ilişkiler, ilk buluşma veya tanışma ritmi hakkında doğal ve sohbet açan kısa bir soru sor. Reklam yapma.',
   kirmizi_cizgi:
-    'İlişkide kırmızı çizgiler (sigara, eski sevgili, şeffaflık, kıskançlık sınırı, iletişim tarzı, hafta sonu enerjisi vb.) üzerine dürüst, net ve sakin bir yorum yaz. Asla site reklamı verme.',
+    'İlişkide kırmızı çizgiler (sigara, eski sevgili, şeffaflık, kıskançlık sınırı, iletişim tarzı, hafta sonu enerjisi, geç cevap verme vb.) üzerine dürüst, net ve sakin bir yorum yaz.',
   budevir_hikaye:
-    'Kendi tanışma platformunu (BuDevir) sıfırdan kuran genç bir kurucunun reklam kokmayan, içten ve sade bir notunu yaz (ör. fotoğraf kaydırmaca yerine 9 net soru ve kırmızı çizgi mantığı, sıfır reklam/takip, karşılıklı onay). Metnin içine URL yazma; linki biz alt yanıt olarak ayrı ekleyeceğiz.',
+    'Kendi sade tanışma sitesini (BuDevir) sıfırdan kuran genç bir kurucunun reklam kokmayan, içten ve sade bir notunu yaz (ör. fotoğraf kaydırmaca yerine 9 net soru ve kırmızı çizgi mantığı, sıfır reklam/çerez, karşılıklı onay). Metnin içine URL yazma; linki alt yanıt olarak ayrı vereceğiz.',
+};
+
+const HASHTAG_POOLS = {
+  gozlem: [
+    ['#ilişkiler', '#budevir'],
+    ['#flört', '#ilişkiler'],
+    ['#hayat', '#budevir'],
+    ['#gecesohbeti', '#ilişkiler'],
+  ],
+  soru: [
+    ['#ilişkiler', '#soru'],
+    ['#tanışma', '#ilişkiler'],
+    ['#ilkbuluşma', '#budevir'],
+    ['#ilişkiler', '#budevir'],
+  ],
+  kirmizi_cizgi: [
+    ['#kırmızıçizgi', '#ilişkiler'],
+    ['#ilişkiler', '#budevir'],
+    ['#tanışma', '#kırmızıçizgi'],
+  ],
+  budevir_hikaye: [
+    ['#budevir', '#tanışma'],
+    ['#budevir', '#ilişkiler'],
+  ],
+  ozel: [['#ilişkiler', '#budevir']],
 };
 
 const REPLY_VARIANTS = [
@@ -30,19 +56,71 @@ const REPLY_VARIANTS = [
   'https://budevir.com',
 ];
 
-function cleanAiText(raw) {
+const AI_BANNED_PHRASES = [
+  'harika bir deneyim',
+  'yeni nesil deneyim',
+  'hemen keşfet',
+  'hemen tıkla',
+  'hayatının aşkı',
+  'sizi bekliyor',
+  'devrim niteliğinde',
+  'mükemmel eşleşme',
+];
+
+function appendNaturalHashtagsIfMissing(text, category) {
+  const existing = text.match(/#[a-zA-Z0-9_ğüşıöçĞÜŞİÖÇ]+/g) || [];
+  if (existing.length > 0) return text;
+  const pool = HASHTAG_POOLS[category] || HASHTAG_POOLS.gozlem;
+  const tags = pool[crypto.randomInt(0, pool.length)].join(' ');
+  const combined = `${text}\n\n${tags}`;
+  if (combined.length <= 280) return combined;
+  const singleTag = pool[0][0];
+  return `${text}\n\n${singleTag}`.length <= 280 ? `${text}\n\n${singleTag}` : text;
+}
+
+function cleanAiText(raw, category) {
   let s = String(raw || '').trim();
-  // Başta/sonda tırnak veya markdown kod bloğu varsa temizle
+  // Markdown kod bloğu veya dış tırnakları temizle
   s = s.replace(/^```[\s\S]*?\n/, '').replace(/```$/, '').trim();
   s = s.replace(/^["'«“]+|["'»”]+$/g, '').trim();
-  // Tek satıra/sade boşluklara indirge
-  s = s.replace(/\s+/g, ' ').trim();
-  // Yasaklı AI kalıntılarını temizle (hashtag, emoji, çoklu ünlem)
-  s = s.replace(/#[a-zA-Z0-9_ğüşıöçĞÜŞİÖÇ]+/g, '').trim();
-  s = s.replace(/\p{Extended_Pictographic}/gu, '').trim();
-  s = s.replace(/!!+/g, '.').trim();
-  s = s.replace(/\s+/g, ' ').trim();
-  return s;
+  // Emojileri ve aşırı ünlemleri sil
+  s = s.replace(/\p{Extended_Pictographic}/gu, '');
+  s = s.replace(/!!+/g, '.');
+
+  // Satır yapısını koruyarak temizle (son satırda hashtag olabilir)
+  const lines = s
+    .split(/\r?\n/)
+    .map((l) => l.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+
+  // Tüm hashtagleri topla, en fazla 2 sade küçük harf hashtag bırak
+  const foundTags = [];
+  const bodyLines = [];
+  for (const line of lines) {
+    const tagsInLine = line.match(/#[a-zA-Z0-9_ğüşıöçĞÜŞİÖÇ]+/g) || [];
+    for (const t of tagsInLine) {
+      const low = t.toLocaleLowerCase('tr-TR');
+      if (!foundTags.includes(low) && foundTags.length < 2) {
+        foundTags.push(low);
+      }
+    }
+    const withoutTags = line
+      .replace(/#[a-zA-Z0-9_ğüşıöçĞÜŞİÖÇ]+/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (withoutTags) bodyLines.push(withoutTags);
+  }
+
+  const body = bodyLines.join(' ').trim();
+  if (!body) return '';
+
+  if (foundTags.length > 0) {
+    const tagLine = foundTags.join(' ');
+    const full = `${body}\n\n${tagLine}`;
+    return full.length <= 280 ? full : body;
+  }
+
+  return appendNaturalHashtagsIfMissing(body, category);
 }
 
 function pickCategory(preferredCategory) {
@@ -57,7 +135,10 @@ function pickCategory(preferredCategory) {
   return 'budevir_hikaye';
 }
 
-export function pickNextFallbackDraft(state, excludeIds = new Set()) {
+export function pickRandomFallbackDraft(
+  state,
+  { preferredCategory = null, excludeIds = new Set() } = {}
+) {
   const queue = readFallbackQueue();
   const used = new Set([
     ...(state.postedIds || []),
@@ -65,30 +146,49 @@ export function pickNextFallbackDraft(state, excludeIds = new Set()) {
     ...Object.values(state.pendingDrafts || {}).map((x) => x.sourceId || x.id),
     ...excludeIds,
   ]);
-  const next = queue.find((item) => !used.has(item.id));
-  if (!next) return null;
+
+  let candidates = queue.filter((item) => !used.has(item.id));
+  if (candidates.length === 0) {
+    // 60'ı da tüketildiyse sadece son 15 paylaşılanı hariç tutarak rastgele taze seç
+    const recentIds = new Set((state.history || []).slice(-15).map((h) => h.id));
+    candidates = queue.filter((item) => !recentIds.has(item.id) && !excludeIds.has(item.id));
+  }
+  if (candidates.length === 0) candidates = queue;
+
+  if (preferredCategory) {
+    const catFiltered = candidates.filter((item) => item.category === preferredCategory);
+    if (catFiltered.length > 0) candidates = catFiltered;
+  }
+
+  const chosen = candidates[crypto.randomInt(0, candidates.length)];
+  if (!chosen) return null;
+
   return {
     id: `dr-${crypto.randomBytes(4).toString('hex')}`,
-    sourceId: next.id,
+    sourceId: chosen.id,
     source: 'kuyruk',
-    category: next.category,
-    text: next.text,
-    ...(next.replyText ? { replyText: next.replyText } : {}),
+    category: chosen.category,
+    text: appendNaturalHashtagsIfMissing(chosen.text, chosen.category),
+    ...(chosen.replyText ? { replyText: chosen.replyText } : {}),
     createdAt: new Date().toISOString(),
   };
 }
 
+// Geriye dönük export uyumluluğu
+export const pickNextFallbackDraft = (state, excludeIds = new Set()) =>
+  pickRandomFallbackDraft(state, { excludeIds });
+
 export async function generateDraftWithAiOrFallback(
   state,
-  { preferredCategory = null, excludeIds = new Set() } = {}
+  { preferredCategory = null, customTopic = null, excludeIds = new Set() } = {}
 ) {
   const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
-  const category = pickCategory(preferredCategory);
+  const category = customTopic ? 'ozel' : pickCategory(preferredCategory);
 
   if (!geminiKey) {
-    const fb = pickNextFallbackDraft(state, excludeIds);
+    const fb = pickRandomFallbackDraft(state, { preferredCategory, excludeIds });
     if (!fb) {
-      throw new Error('GEMINI_API_KEY tanımlı değil ve yedek kuyrukta bekleyen post kalmadı.');
+      throw new Error('GEMINI_API_KEY tanımlı değil ve yedek kuyruk boş.');
     }
     return fb;
   }
@@ -96,11 +196,14 @@ export async function generateDraftWithAiOrFallback(
   const model = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
   const hour = getIstanbulHour();
   const timeVibe =
-    hour < 12 ? 'sabah kahvesi havası' : hour < 19 ? 'gün içi sohbet havası' : 'gece sakin düşünce havası';
+    hour < 12
+      ? 'sabah kahvesi havası'
+      : hour < 19
+      ? 'gün içi sohbet havası'
+      : 'gece sakin düşünce havası';
 
   const recentTexts = [
     ...(state.history || []).slice(-12).map((h) => h.text).filter(Boolean),
-    ...(state.approvedQueue || []).slice(-6).map((a) => a.text).filter(Boolean),
     ...Object.values(state.pendingDrafts || {})
       .slice(-6)
       .map((d) => d.text)
@@ -108,31 +211,35 @@ export async function generateDraftWithAiOrFallback(
   ];
 
   const systemPrompt = [
-    'Sen 24 yaşında, İstanbul/İzmir çevresinde yaşayan, kendi sade tanışma sitesini (BuDevir) kurmuş gerçek bir Türk girişimcisin.',
-    'X (Twitter) için TEK BİR doğal Türkçe post yazacaksın.',
+    'Sen 24 yaşında, Türkiye’de yaşayan, kendi sade tanışma sitesini (BuDevir) kurmuş gerçek bir gençsin.',
+    'X (Twitter) için TEK BİR doğal Türkçe post yazacaksın. Okuyan kişi asla yapay zeka yazdığını anlamamalı; gerçekten telefondan tek nefeste yazılmış gibi durmalı.',
     '',
     'KESİN ÜSLUP KURALLARI:',
-    '- Doğrudan, süssüz, samimi, gerçekçi ve hafif gözlemci yaz (arkadaş grubunda dertleşir gibi).',
-    '- Cümleler çoğunlukla küçük harfle başlayabilir veya sade noktalama kullanabilir; kasıntı kurumsal dil YASAK.',
-    '- SIFIR emoji. SIFIR hashtag (#). SIFIR çift ünlem (!!). SIFIR URL/link.',
-    '- "Harika", "Muhteşem", "Keşfet", "Hemen tıkla", "Yeni nesil deneyim" gibi yapay zeka/pazarlama klişeleri KESİNLİKLE YASAK.',
-    '- Uzunluk 75 ile 235 karakter arasında olsun (asla 260 karakteri geçme).',
-    '- Yalnızca postun ham metnini döndür; açıklama, tırnak, madde işareti yazma.',
+    '- Doğrudan, süssüz, samimi, gerçekçi ve hafif gözlemci yaz (arkadaşla kahve içerken konuşur gibi).',
+    '- Cümleler küçük harfle başlayabilir; kasıntı edebi veya kurumsal dil YASAK.',
+    '- SIFIR emoji. SIFIR çift ünlem (!!). SIFIR URL/link.',
+    '- "Harika", "Muhteşem", "Keşfet", "Hemen tıkla", "Yeni nesil deneyim", "Hayatının aşkı" gibi AI/reklam klişeleri KESİNLİKLE YASAK.',
+    '- En sonda bir boş satır bırakıp tam olarak 2 tane sade, küçük harfli, konuyla alakalı Türkçe hashtag ekle (ör: #ilişkiler #budevir veya #kırmızıçizgi #tanışma).',
+    '- Toplam uzunluk (hashtagler dahil) 90 ile 245 karakter arasında olsun (asla 270 karakteri geçme).',
+    '- Yalnızca postun ham metnini döndür; açıklama, tırnak veya madde işareti yazma.',
     '',
-    'TON ÖRNEKLERİ (bunları kopyalama, sadece ruhunu yakala):',
-    '1) haftalarca konuşup buluşunca en temel konuda alakasız çıktığını fark etmek kadar yorucu bi şey yok gerçekten. baştan net olmak varken niye herkes birbirinin vaktini yiyor anlamıyorum.',
-    '2) eski sevgilisiyle hâlâ yakın arkadaş olan biriyle devam edilir mi sizce yoksa direkt kırmızı çizgi mi? ben baştan elerim şahsen.',
-    '3) yaş biraz ilerleyince heyecandan çok huzur aramaya başlıyorsun. yanında telefonu kapatıp rahatça susabildiğin biri varsa olay bitmiştir.',
+    'GERÇEK TON ÖRNEKLERİ (kopyalama, sadece doğallığını yakala):',
+    '1) haftalarca konuşup buluşunca en temel konuda alakasız çıktığını fark etmek kadar yorucu bi şey yok gerçekten. baştan net olmak varken niye herkes birbirinin vaktini yiyor anlamıyorum.\n\n#ilişkiler #budevir',
+    '2) eski sevgilisiyle hâlâ yakın arkadaş olan biriyle devam edilir mi sizce yoksa direkt kırmızı çizgi mi? ben baştan elerim şahsen.\n\n#kırmızıçizgi #ilişkiler',
+    '3) yaş biraz ilerleyince heyecandan çok huzur aramaya başlıyorsun. yanında telefonu kapatıp rahatça susabildiğin biri varsa olay bitmiştir.\n\n#hayat #budevir',
   ].join('\n');
 
+  const directive = customTopic
+    ? `Kullanıcının istediği özel konu: "${customTopic}". Bu konu üzerine tamamen doğal, insan ağzıyla kısa bir X postu yaz.`
+    : `Kategori: ${category}\nYönerge: ${CATEGORY_HINTS[category]}`;
+
   const userPrompt = [
-    `Kategori: ${category}`,
-    `Yönerge: ${CATEGORY_HINTS[category]}`,
+    directive,
     `Saat atmosferi: ${timeVibe}`,
     recentTexts.length > 0
-      ? `Son yazılanlara benzemesin (farklı açı seç):\n- ${recentTexts.join('\n- ')}`
+      ? `Son yazılanlara benzemesin (farklı açı ve cümle yapısı seç):\n- ${recentTexts.join('\n- ')}`
       : '',
-    'Şimdi tek bir doğal X postu yaz:',
+    'Şimdi tek bir doğal X postu yaz (en altta 2 sade küçük harf hashtag ile):',
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -140,6 +247,12 @@ export async function generateDraftWithAiOrFallback(
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     model
   )}:generateContent?key=${encodeURIComponent(geminiKey)}`;
+
+  const generationConfig = {
+    temperature: 0.95,
+    maxOutputTokens: 800,
+    ...(model.includes('2.5') ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+  };
 
   let lastError = null;
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -150,23 +263,26 @@ export async function generateDraftWithAiOrFallback(
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: systemPrompt }] },
           contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-          generationConfig: {
-            temperature: 0.92,
-            maxOutputTokens: 220,
-          },
+          generationConfig,
         }),
         signal: AbortSignal.timeout(20_000),
       });
 
-      const data = await resp.json();
+      const data = await resp.json().catch(() => null);
       if (!resp.ok) {
         throw new Error(data?.error?.message || `Gemini HTTP ${resp.status}`);
       }
 
       const rawText = data?.candidates?.[0]?.content?.parts
         ?.map((p) => p.text || '')
-        .join(' ');
-      const cleaned = cleanAiText(rawText);
+        .join('\n');
+      const cleaned = cleanAiText(rawText, category);
+      const lower = cleaned.toLocaleLowerCase('tr-TR');
+      if (AI_BANNED_PHRASES.some((p) => lower.includes(p))) {
+        lastError = new Error('AI klişe ifadesi filtrelendi');
+        continue;
+      }
+
       const draftId = `ai-${crypto.randomBytes(4).toString('hex')}`;
       const candidate = {
         id: draftId,
@@ -189,8 +305,8 @@ export async function generateDraftWithAiOrFallback(
     }
   }
 
-  // Gemini başarısız olursa sessizce yedek 60'lık kuyruktan kaliteli bir taslak ver
-  const fallback = pickNextFallbackDraft(state, excludeIds);
+  console.error('[BUDEVİR AI] Gemini üretimi başarısız, yedek kuyruğa geçildi:', lastError?.message);
+  const fallback = pickRandomFallbackDraft(state, { preferredCategory, excludeIds });
   if (fallback) {
     return fallback;
   }

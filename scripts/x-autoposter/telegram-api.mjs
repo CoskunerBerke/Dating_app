@@ -2,6 +2,13 @@
 // BUDEVİR — SAF NODE.JS TELEGRAM BOT API İSTEMCİSİ (SIFIR BAĞIMLILIK)
 // =============================================================================
 
+export function escapeTelegramHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
 async function callTelegram(token, method, payload = {}, timeoutMs = 15_000) {
   const url = `https://api.telegram.org/bot${token}/${method}`;
   const resp = await fetch(url, {
@@ -37,13 +44,19 @@ export async function tgSendMessage(
   token,
   chatId,
   text,
-  { replyMarkup = null, disableNotification = false, disableWebPagePreview = true } = {}
+  {
+    replyMarkup = null,
+    disableNotification = false,
+    disableWebPagePreview = true,
+    parseMode = null,
+  } = {}
 ) {
   return callTelegram(token, 'sendMessage', {
     chat_id: chatId,
     text,
     disable_notification: disableNotification,
     disable_web_page_preview: disableWebPagePreview,
+    ...(parseMode ? { parse_mode: parseMode } : {}),
     ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
   });
 }
@@ -53,13 +66,14 @@ export async function tgEditMessageText(
   chatId,
   messageId,
   text,
-  { replyMarkup = null, disableWebPagePreview = true } = {}
+  { replyMarkup = null, disableWebPagePreview = true, parseMode = null } = {}
 ) {
   return callTelegram(token, 'editMessageText', {
     chat_id: chatId,
     message_id: messageId,
     text,
     disable_web_page_preview: disableWebPagePreview,
+    ...(parseMode ? { parse_mode: parseMode } : {}),
     ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
   });
 }
@@ -91,6 +105,6 @@ export async function notifyTelegramSilent(text) {
   try {
     await tgSendMessage(token, chatId, text, { disableNotification: true });
   } catch {
-    // Bildirim gitmese bile X paylaşımı başarılı sayılır
+    // Bildirim gitmese bile devam et
   }
 }
