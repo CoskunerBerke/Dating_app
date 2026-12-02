@@ -34,7 +34,11 @@ async function fetchWithTimeout(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    return await fetch(url, {
+      credentials: 'same-origin',
+      ...init,
+      signal: controller.signal,
+    });
   } finally {
     clearTimeout(timer);
   }
@@ -280,6 +284,40 @@ export async function loginOnTurkiyeServer(
         'Sunucuya bağlanılamadı. İnternet bağlantınızı kontrol edin.'
       ),
     };
+  }
+}
+
+export async function restoreSessionFromTurkiyeServer(): Promise<LiveLoginResult> {
+  if (isBrowserOffline()) {
+    return { ok: false, offlineFallback: true };
+  }
+  try {
+    const resp = await fetchWithTimeout(
+      '/api/me',
+      {
+        method: 'GET',
+        headers: {
+          ...CLIENT_SECURITY_HEADERS,
+        },
+      },
+      8_000
+    );
+    const contentType = resp.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      return { ok: false };
+    }
+    const data = await resp.json();
+    if (!resp.ok || !data.ok || !data.authenticated) {
+      return { ok: false };
+    }
+    return {
+      ok: true,
+      sessionToken: data.sessionToken,
+      profile: data.profile,
+      answers: data.answers || {},
+    };
+  } catch {
+    return { ok: false };
   }
 }
 

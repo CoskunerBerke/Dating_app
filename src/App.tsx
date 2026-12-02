@@ -24,6 +24,7 @@ import {
   eraseAccountOnTurkiyeServer,
   fetchLiveMatchesFromTurkiyeServer,
   logoutOnTurkiyeServer,
+  restoreSessionFromTurkiyeServer,
   saveAnswersOnTurkiyeServer,
   sendMatchActionToTurkiyeServer,
 } from './services/turkiyeApiClient';
@@ -99,6 +100,8 @@ export function App() {
   const [sessionExpiredNotice, setSessionExpiredNotice] = useState(false);
   const [isSavingAnswers, setIsSavingAnswers] = useState(false);
   const [saveAnswersError, setSaveAnswersError] = useState<string | null>(null);
+  const [loginPrefillEmail, setLoginPrefillEmail] = useState<string>('');
+  const [isRestoringSession, setIsRestoringSession] = useState<boolean>(true);
 
   const [profile, setProfile] = useState<UserSelfProfile>(createInitialProfile);
   const [answers, setAnswers] = useState<Record<string, UserAnswer>>({});
@@ -151,9 +154,12 @@ export function App() {
     Boolean(profile.serverSessionToken) ||
     Object.keys(answers).length > 0;
 
-  // Yanlışlıkla F5 / yenileme / sekme kapatmaya karşı koruma (RAM-only oturum güvenliği)
+  const hasUnsavedWork =
+    answersDirty || (!profile.serverSessionToken && hasAnySessionData);
+
+  // Yalnızca kaydedilmemiş veri varken yenileme/sekme kapatma uyarısı göster
   useEffect(() => {
-    if (!hasAnySessionData) return;
+    if (!hasUnsavedWork) return;
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
       if (skipUnloadGuardRef.current) return;
       e.preventDefault();
@@ -161,7 +167,7 @@ export function App() {
     };
     window.addEventListener('beforeunload', handleBeforeUnload);
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-  }, [hasAnySessionData]);
+  }, [hasUnsavedWork]);
 
   // Tarayıcı Geri / İleri tuşlarıyla uygulama içi güvenli gezinme (URL'de sıfır veri)
   const pushAppHistory = useCallback((view: EntryView, section?: AppSection) => {
@@ -205,8 +211,11 @@ export function App() {
   );
 
   const openLoginFlow = useCallback(
-    (pushHistory = true) => {
+    (pushHistory = true, prefillEmail?: string) => {
       if (profile.registrationCompleted) return;
+      if (typeof prefillEmail === 'string' && prefillEmail.trim()) {
+        setLoginPrefillEmail(prefillEmail.trim());
+      }
       navigateToSection('giris', pushHistory);
     },
     [profile.registrationCompleted, navigateToSection]
@@ -417,43 +426,65 @@ export function App() {
     }
   };
 
-  // Kayıtlı Üye E-posta + 6 Haneli Kod Giriş Başarılı (KVKK onayı kayıt anında zaten verilmiştir)
-  const handleLoginSuccess = (result: LiveLoginResult) => {
-    const base = createInitialProfile();
-    const serverProfile = result.profile || {};
-    const formattedPhone = serverProfile.phoneNumber
-      ? formatTurkishMobileInput(serverProfile.phoneNumber)
-      : '';
-    const hydratedProfile: UserSelfProfile = {
-      ...base,
-      ...serverProfile,
-      phoneNumber: formattedPhone,
-      whatsappNumber: formattedPhone,
-      serverSessionToken: result.sessionToken,
-      emailVerified: true,
-      smsVerified: true,
-      registrationCompleted: true,
+  // Kayıtlı Üye E-posta + 6 Haneli Kod veya HttpOnly Çerezle Giriş Başarılı
+  const handleLoginSuccess = useCallback(
+    (result: LiveLoginResult) => {
+      const base = createInitialProfile();
+      const serverProfile = result.profile || {};
+      const formattedPhone = serverProfile.phoneNumber
+        ? formatTurkishMobileInput(serverProfile.phoneNumber)
+        : '';
+      const hydratedProfile: UserSelfProfile = {
+        ...base,
+        ...serverProfile,
+        phoneNumber: formattedPhone,
+        whatsappNumber: formattedPhone,
+        serverSessionToken: result.sessionToken,
+        emailVerified: true,
+        smsVerified: true,
+        registrationCompleted: true,
+      };
+
+      const hydratedAnswers = result.answers || {};
+      setKvkkConsent(createApprovedKvkkState());
+      setProfile(hydratedProfile);
+      setAnswers(hydratedAnswers);
+      setAnswersDirty(false);
+      setSaveAnswersError(null);
+      setSessionExpiredNotice(false);
+      setLoginPrefillEmail('');
+
+      const doneCount = QUESTIONS.filter((q) =>
+        isSingleQuestionValid(q, hydratedAnswers[q.id])
+      ).length;
+
+      if (doneCount === QUESTIONS.length) {
+        navigateToSection('eslesmeler', false);
+        void loadLiveMatches(result.sessionToken);
+      } else {
+        navigateToSection('sorular', false);
+      }
+    },
+    [loadLiveMatches, navigateToSection]
+  );
+
+  // Sayfa yenilendiğinde veya mobilde tekrar açıldığında aktif HttpOnly oturumu otomatik geri yükle
+  useEffect(() => {
+    let active = true;
+    void restoreSessionFromTurkiyeServer()
+      .then((res) => {
+        if (!active) return;
+        if (res.ok && res.sessionToken) {
+          handleLoginSuccess(res);
+        }
+      })
+      .finally(() => {
+        if (active) setIsRestoringSession(false);
+      });
+    return () => {
+      active = false;
     };
-
-    const hydratedAnswers = result.answers || {};
-    setKvkkConsent(createApprovedKvkkState());
-    setProfile(hydratedProfile);
-    setAnswers(hydratedAnswers);
-    setAnswersDirty(false);
-    setSaveAnswersError(null);
-    setSessionExpiredNotice(false);
-
-    const doneCount = QUESTIONS.filter((q) =>
-      isSingleQuestionValid(q, hydratedAnswers[q.id])
-    ).length;
-
-    if (doneCount === QUESTIONS.length) {
-      navigateToSection('eslesmeler');
-      void loadLiveMatches(result.sessionToken);
-    } else {
-      navigateToSection('sorular');
-    }
-  };
+  }, [handleLoginSuccess]);
 
   // Sıralı Adım Kilidi (01 Kayıt -> 02 Sorular -> 03 Adaylar)
   const handleSafeNavigate = (target: AppSection) => {
@@ -501,7 +532,21 @@ export function App() {
     [liveMatches]
   );
 
-  // 0. BAŞLANGIÇ EKRANI (Yeni Üyelik Oluştur vs Doğrudan Giriş Yap)
+  // 0A. Sayfa ilk açıldığında aktif oturumu sessizce kontrol et (~100ms)
+  if (isRestoringSession) {
+    return (
+      <div className="min-h-screen bg-white flex items-center justify-center">
+        <div className="text-center space-y-2">
+          <div className="font-display font-extrabold text-2xl tracking-tight text-[#111113]">
+            BuDevir<span className="text-[#B91C3C]">.</span>
+          </div>
+          <p className="text-xs text-neutral-400">Yükleniyor...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // 0B. BAŞLANGIÇ EKRANI (Yeni Üyelik Oluştur vs Doğrudan Giriş Yap)
   if (entryView === 'welcome') {
     return (
       <>
@@ -598,6 +643,7 @@ export function App() {
       <main className="flex-1 w-full">
         {activeSection === 'giris' && !profile.registrationCompleted && (
           <LoginSection
+            initialEmail={loginPrefillEmail}
             onLoginSuccess={handleLoginSuccess}
             onSwitchToRegister={(prefill) => {
               if (prefill?.email) {
@@ -626,7 +672,8 @@ export function App() {
               if (mode === 'sorular' && !profile.registrationCompleted) return;
               navigateToSection(mode);
             }}
-            onGoToLogin={() => openLoginFlow()}
+            onGoToLogin={(prefillEmail) => openLoginFlow(true, prefillEmail)}
+            onAutoLoginExisting={handleLoginSuccess}
             profile={profile}
             onUpdateProfile={setProfile}
             answers={answers}

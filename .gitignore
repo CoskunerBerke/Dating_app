@@ -15,3 +15,7 @@ budevir_rsa2048_*
 .x-state.json
 .x-state.json.*
 budevir-x.env
+X.txt
+X.png
+*ClientSecret*
+*sunucu_bilgiler*

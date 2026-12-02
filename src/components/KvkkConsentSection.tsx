@@ -83,7 +83,7 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
     {
       num: '04',
       title: 'Yurt İçi Alıcı Grupları, Yurt Dışına Aktarım ve Çerez Beyanı (KVKK m.9)',
-      body: 'Verileriniz yurt dışına aktarılmaz; fiziksel olarak Türkiye sınırları içinde (İstanbul veri merkezi) RSA-2048 hibrit (RSA-2048-OAEP + AES-256-GCM) şifreleme ile barındırılır. Tek kullanımlık 6 haneli doğrulama kodları yalnızca Türkiye merkezli budevir.com kurumsal e-posta sunucusu (İsimtescil TR) üzerinden şifreli TLS bağlantısıyla gönderilir; yasal zorunluluk halinde yetkili adli makamlara aktarım yapılabilir. Platformda reklam/takip çerezi, üçüncü taraf analitik aracı, tarayıcı depolaması (localStorage) veya yurt dışı yazı tipi (Google Fonts vb.) bağlantısı kullanılmaz.',
+      body: 'Verileriniz yurt dışına aktarılmaz; fiziksel olarak Türkiye sınırları içinde (İstanbul veri merkezi) RSA-2048 hibrit (RSA-2048-OAEP + AES-256-GCM) şifreleme ile barındırılır. Tek kullanımlık 6 haneli doğrulama kodları yalnızca Türkiye merkezli budevir.com kurumsal e-posta sunucusu (İsimtescil TR) üzerinden şifreli TLS bağlantısıyla gönderilir; yasal zorunluluk halinde yetkili adli makamlara aktarım yapılabilir. Platformda yalnızca oturum güvenliği için zorunlu, tarayıcı kodunun erişemediği HttpOnly oturum çerezi kullanılır; reklam/takip çerezi, üçüncü taraf analitik aracı, tarayıcı depolaması (localStorage) veya yurt dışı yazı tipi (Google Fonts vb.) bağlantısı kullanılmaz.',
     },
     {
       num: '05',

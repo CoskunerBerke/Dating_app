@@ -12,6 +12,7 @@ import {
 } from '../services/turkiyeApiClient';
 
 interface LoginSectionProps {
+  initialEmail?: string;
   onLoginSuccess: (result: LiveLoginResult) => void;
   onSwitchToRegister: (prefill?: {
     email: string;
@@ -21,10 +22,11 @@ interface LoginSectionProps {
 }
 
 export const LoginSection: React.FC<LoginSectionProps> = ({
+  initialEmail,
   onLoginSuccess,
   onSwitchToRegister,
 }) => {
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(() => sanitizeEmail(initialEmail || ''));
   const [emailChallenge, setEmailChallenge] = useState<EmailOtpChallenge | null>(null);
   const [otpInput, setOtpInput] = useState('');
   const [sandboxPreviewCode, setSandboxPreviewCode] = useState<string | null>(null);
@@ -33,11 +35,20 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
   const [isDispatchingOtp, setIsDispatchingOtp] = useState(false);
   const [isVerifyingAndLoggingIn, setIsVerifyingAndLoggingIn] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [notRegisteredOnSend, setNotRegisteredOnSend] = useState(false);
   const [unregisteredVerified, setUnregisteredVerified] = useState<{
     email: string;
     emailVerificationId?: string;
     emailVerificationProof?: string;
   } | null>(null);
+
+  useEffect(() => {
+    if (initialEmail) {
+      setEmail(sanitizeEmail(initialEmail));
+      setErrorMessage(null);
+      setNotRegisteredOnSend(false);
+    }
+  }, [initialEmail]);
 
   useEffect(() => {
     if (otpCooldownSec <= 0 && otpExpirySec <= 0) return;
@@ -51,6 +62,7 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
   const handleSendOtp = async (e?: React.FormEvent) => {
     e?.preventDefault();
     setErrorMessage(null);
+    setNotRegisteredOnSend(false);
     setUnregisteredVerified(null);
 
     const cleanEmail = sanitizeEmail(email);
@@ -63,8 +75,11 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
 
     setIsDispatchingOtp(true);
     try {
-      const resp = await issueSecureEmailOtpChallenge(cleanEmail);
+      const resp = await issueSecureEmailOtpChallenge(cleanEmail, 'login');
       if (!resp.ok || !resp.challenge) {
+        if (resp.notRegistered) {
+          setNotRegisteredOnSend(true);
+        }
         setErrorMessage(resp.errorMessage || 'Doğrulama kodu gönderilemedi.');
         return;
       }
@@ -213,6 +228,7 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
                   onChange={(e) => {
                     const nextEmail = sanitizeEmail(e.target.value);
                     setErrorMessage(null);
+                    setNotRegisteredOnSend(false);
                     setEmail(nextEmail);
                     if (emailChallenge && nextEmail !== emailChallenge.normalizedEmail) {
                       setEmailChallenge(null);
@@ -332,9 +348,20 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
             )}
 
             {errorMessage && (
-              <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{errorMessage}</span>
+              <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 space-y-2.5">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{errorMessage}</span>
+                </div>
+                {notRegisteredOnSend && (
+                  <button
+                    type="button"
+                    onClick={() => onSwitchToRegister({ email: sanitizeEmail(email) })}
+                    className="px-3.5 py-2 rounded-lg bg-[#B91C3C] hover:bg-[#9F1239] text-white text-xs font-semibold transition-colors"
+                  >
+                    Bu E-posta ile Yeni Üyelik Oluştur →
+                  </button>
+                )}
               </div>
             )}
           </div>

@@ -46,6 +46,8 @@ import {
   verifyEmailOtpCode,
 } from '../utils/verificationSecurity';
 import {
+  LiveLoginResult,
+  loginOnTurkiyeServer,
   registerUserOnTurkiyeServer,
   updateProfileOnTurkiyeServer,
 } from '../services/turkiyeApiClient';
@@ -53,7 +55,8 @@ import {
 interface QuestionnaireSectionProps {
   stepMode: 'kayit' | 'sorular';
   onChangeStepMode: (mode: 'kayit' | 'sorular') => void;
-  onGoToLogin: () => void;
+  onGoToLogin: (prefillEmail?: string) => void;
+  onAutoLoginExisting?: (result: LiveLoginResult) => void;
   profile: UserSelfProfile;
   onUpdateProfile: (updated: UserSelfProfile) => void;
   answers: Record<string, UserAnswer>;
@@ -113,6 +116,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
   stepMode,
   onChangeStepMode,
   onGoToLogin,
+  onAutoLoginExisting,
   profile,
   onUpdateProfile,
   answers,
@@ -225,8 +229,11 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
 
     setIsDispatchingOtp(true);
     try {
-      const resp = await issueSecureEmailOtpChallenge(cleanEmail);
+      const resp = await issueSecureEmailOtpChallenge(cleanEmail, 'register');
       if (!resp.ok || !resp.challenge) {
+        if (resp.alreadyRegistered) {
+          setAlreadyRegisteredConflict(true);
+        }
         setOtpError(resp.errorMessage || 'Doğrulama kodu gönderilemedi.');
         return;
       }
@@ -258,6 +265,26 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
 
       if (!result.verified) {
         setOtpError(result.errorMessage || 'Doğrulama kodu hatalı.');
+        return;
+      }
+
+      // Güvenlik ağı: Doğrulama sırasında bu e-postanın zaten kayıtlı olduğu anlaşılırsa
+      // tekrar kayıt formunu açmak yerine doğrudan mevcut hesaba giriş yap
+      if (result.alreadyRegistered) {
+        if (result.verificationProof && onAutoLoginExisting) {
+          const loginResp = await loginOnTurkiyeServer(
+            profile.email,
+            result.verificationProof
+          );
+          if (loginResp.ok) {
+            onAutoLoginExisting(loginResp);
+            return;
+          }
+        }
+        setAlreadyRegisteredConflict(true);
+        setOtpError(
+          'Bu e-posta adresiyle zaten kayıtlı bir hesabın var. Lütfen "Giriş Yap" ekranından devam et.'
+        );
         return;
       }
 
@@ -685,7 +712,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                 {!profile.registrationCompleted && (
                   <button
                     type="button"
-                    onClick={onGoToLogin}
+                    onClick={() => onGoToLogin(profile.email)}
                     className="text-xs font-semibold text-[#B91C3C] hover:underline whitespace-nowrap"
                   >
                     Zaten üyeyim →
@@ -958,8 +985,17 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     )}
 
                     {otpError && (
-                      <div className="p-3 rounded-md bg-[#FDF2F2] border border-[#F2CACA] text-xs text-[#991B1B]">
-                        {otpError}
+                      <div className="p-3 rounded-md bg-[#FDF2F2] border border-[#F2CACA] text-xs text-[#991B1B] space-y-2.5">
+                        <p>{otpError}</p>
+                        {alreadyRegisteredConflict && (
+                          <button
+                            type="button"
+                            onClick={() => onGoToLogin(profile.email)}
+                            className="px-3.5 py-2 rounded-md bg-[#111113] hover:bg-[#27272A] text-white text-xs font-semibold transition-colors"
+                          >
+                            Bu E-posta ile Giriş Yap →
+                          </button>
+                        )}
                       </div>
                     )}
                   </>
@@ -1376,7 +1412,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                   {alreadyRegisteredConflict && (
                     <button
                       type="button"
-                      onClick={onGoToLogin}
+                      onClick={() => onGoToLogin(profile.email)}
                       className="px-3.5 py-2 rounded-md bg-[#111113] text-white text-xs font-semibold"
                     >
                       Giriş Yap Ekranına Geç →

@@ -182,10 +182,14 @@ async function ensureSchemaMigrations() {
          WHERE email_blind_hash IS NULL`
       );
       for (const row of missingRes.rows) {
+        await client.query('SAVEPOINT sp_email_bf');
         try {
           const decEmail = decryptFieldAes256Gcm(row.encrypted_email);
           const clean = normalizeEmailInput(decEmail);
-          if (!isValidStrictEmail(clean)) continue;
+          if (!isValidStrictEmail(clean)) {
+            await client.query('RELEASE SAVEPOINT sp_email_bf');
+            continue;
+          }
           const eHash = hmacSha256Hex('EMAIL-BLIND-V1', canonicalizeEmailForBlindHash(clean));
           await client.query(`SELECT set_config('app.current_blind_user_token', $1, true)`, [
             row.blind_user_token,
@@ -194,8 +198,11 @@ async function ensureSchemaMigrations() {
             `UPDATE kullanici_profilleri SET email_blind_hash = $1 WHERE id = $2`,
             [eHash, row.id]
           );
+          await client.query('RELEASE SAVEPOINT sp_email_bf');
         } catch {
-          // Çakışan eski test satırı varsa başlangıcı engelleme
+          // Çakışan eski test satırı varsa yalnızca o satırı geri al, işlemi bozma
+          await client.query('ROLLBACK TO SAVEPOINT sp_email_bf');
+          await client.query('RELEASE SAVEPOINT sp_email_bf');
         }
       }
       // Eski düz metin 9 soru cevapları varsa otomatik AES-256-GCM şifreleyip düz metin sütunları temizle
@@ -481,7 +488,60 @@ const cleanupInterval = setInterval(() => {
 }, 15 * 60_000);
 cleanupInterval.unref();
 
-function sendJson(res, statusCode, payload) {
+const SESSION_COOKIE_NAME = 'budevir_session';
+const SESSION_TTL_SEC = 7 * 24 * 60 * 60; // 7 gün
+const SESSION_TTL_MS = SESSION_TTL_SEC * 1000;
+
+function isSecureRequest(req) {
+  const xfProto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
+  if (xfProto === 'https') return true;
+  if (ALLOWED_ORIGIN.toLowerCase().startsWith('https://')) return true;
+  return process.env.NODE_ENV === 'production';
+}
+
+function buildSessionCookieHeader(req, sessionToken) {
+  const attrs = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(sessionToken)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Strict',
+    `Max-Age=${SESSION_TTL_SEC}`,
+  ];
+  if (isSecureRequest(req)) attrs.push('Secure');
+  return attrs.join('; ');
+}
+
+function buildClearSessionCookieHeader(req) {
+  const attrs = [
+    `${SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Strict',
+    'Max-Age=0',
+  ];
+  if (isSecureRequest(req)) attrs.push('Secure');
+  return attrs.join('; ');
+}
+
+function parseCookieValue(req, name) {
+  const raw = String(req.headers.cookie || '');
+  if (!raw) return '';
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim();
+    if (k === name) {
+      try {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      } catch {
+        return '';
+      }
+    }
+  }
+  return '';
+}
+
+function sendJson(res, statusCode, payload, extraHeaders = {}) {
   const body = JSON.stringify(payload);
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
@@ -491,6 +551,7 @@ function sendJson(res, statusCode, payload) {
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'no-referrer',
     'Cross-Origin-Resource-Policy': 'same-origin',
+    ...extraHeaders,
   });
   res.end(body);
 }
@@ -666,8 +727,12 @@ function calculateVerifiedAdultAge(birthDateIso) {
 
 async function getVerifiedBearerSession(req) {
   const auth = String(req.headers.authorization || '');
-  if (!auth.startsWith('Bearer ')) return null;
-  const payload = verifyToken(auth.slice(7).trim());
+  let rawToken = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+  if (!rawToken) {
+    rawToken = parseCookieValue(req, SESSION_COOKIE_NAME);
+  }
+  if (!rawToken) return null;
+  const payload = verifyToken(rawToken);
   if (
     !payload ||
     payload.typ !== 'session' ||
@@ -680,7 +745,26 @@ async function getVerifiedBearerSession(req) {
   if (await isTokenBlacklisted(`jti:${payload.jti}`)) {
     return null;
   }
-  return payload;
+  return { ...payload, rawToken };
+}
+
+async function isEmailRegisteredInDb(emailBlindHash) {
+  const client = await dbPool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(`SELECT set_config('app.server_query_scope', 'login_lookup', true)`);
+    const res = await client.query(
+      `SELECT 1 FROM kullanici_profilleri WHERE email_blind_hash = $1 LIMIT 1`,
+      [emailBlindHash]
+    );
+    await client.query('COMMIT');
+    return res.rows.length > 0;
+  } catch {
+    await client.query('ROLLBACK').catch(() => {});
+    return null;
+  } finally {
+    client.release();
+  }
 }
 
 async function writeAuditLog(client, blindUserToken, actionType, ipHash) {
@@ -807,6 +891,109 @@ const server = http.createServer(async (req, res) => {
 
   if (!checkOriginAndClientCsrf(req, method)) {
     return sendJson(res, 403, { ok: false, error: 'Geçersiz kaynak veya istemci isteği.' });
+  }
+
+  // =========================================================================
+  // 1B. GET /api/me (HttpOnly Oturum Çereziyle Sayfa Yenilemede Oturumu Sürdür)
+  // =========================================================================
+  if (method === 'GET' && path === '/api/me') {
+    const session = await getVerifiedBearerSession(req);
+    if (!session) {
+      const hadCookie = Boolean(parseCookieValue(req, SESSION_COOKIE_NAME));
+      return sendJson(
+        res,
+        401,
+        { ok: false, authenticated: false },
+        hadCookie ? { 'Set-Cookie': buildClearSessionCookieHeader(req) } : {}
+      );
+    }
+
+    const client = await dbPool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(`SELECT set_config('app.current_blind_user_token', $1, true)`, [
+        session.blindUserToken,
+      ]);
+
+      const userRes = await client.query(
+        `SELECT * FROM kullanici_profilleri WHERE blind_user_token = $1 LIMIT 1`,
+        [session.blindUserToken]
+      );
+      if (userRes.rows.length === 0) {
+        await client.query('COMMIT');
+        return sendJson(
+          res,
+          401,
+          { ok: false, authenticated: false },
+          { 'Set-Cookie': buildClearSessionCookieHeader(req) }
+        );
+      }
+
+      const row = userRes.rows[0];
+      const ansRes = await client.query(
+        `SELECT question_id, selected_option_id, custom_text, follow_up_answers, excluded_red_ids, encrypted_payload
+         FROM kullanici_cevaplari WHERE blind_user_token = $1`,
+        [row.blind_user_token]
+      );
+      await client.query('COMMIT');
+
+      const answersMap = {};
+      for (const rawAns of ansRes.rows) {
+        const a = decodeStoredAnswerRow(rawAns);
+        if (!isActiveValidAnswer(a)) continue;
+        answersMap[a.question_id] = {
+          questionId: a.question_id,
+          selectedOptionId: a.selected_option_id,
+          customOtherText: a.custom_text || '',
+          followUpSingleAnswers: a.follow_up_answers || {},
+          followUpCustomTexts: a.follow_up_custom_texts || {},
+          excludedRedIds: a.excluded_red_ids || [],
+        };
+      }
+
+      const decryptedPhoneRaw = decryptFieldAes256Gcm(row.encrypted_phone_number) || '';
+      const decryptedPhone = decryptedPhoneRaw === 'BELIRTILMEDI' ? '' : decryptedPhoneRaw;
+      const decryptedEmail = decryptFieldAes256Gcm(row.encrypted_email) || '';
+      const decryptedLastName = decryptFieldAes256Gcm(row.encrypted_last_name) || '';
+      const decryptedBirthDate = decryptFieldAes256Gcm(row.encrypted_birth_date) || '';
+      const decryptedInstagram = decryptFieldAes256Gcm(row.encrypted_instagram) || '';
+
+      return sendJson(res, 200, {
+        ok: true,
+        authenticated: true,
+        sessionToken: session.rawToken,
+        profile: {
+          aliasCode: row.alias_code,
+          firstName: row.first_name,
+          lastName: decryptedLastName,
+          phoneNumber: decryptedPhone,
+          whatsappNumber: decryptedPhone,
+          email: decryptedEmail,
+          birthDate: decryptedBirthDate,
+          hometown: row.hometown,
+          city: row.city,
+          gender: row.gender,
+          lookingFor: row.looking_for,
+          age: row.age,
+          heightCm: row.height_cm,
+          bodyType: row.body_type,
+          instagramHandle: decryptedInstagram,
+          characterTraits: row.character_traits || [],
+          interests: row.interests || [],
+          bio: row.bio || '',
+          preferredContactPlatform: row.preferred_contact_platform || 'email',
+          emailVerified: true,
+          smsVerified: true,
+          registrationCompleted: true,
+        },
+        answers: answersMap,
+      });
+    } catch {
+      await client.query('ROLLBACK').catch(() => {});
+      return sendJson(res, 500, { ok: false, error: 'Oturum bilgisi okunamadı.' });
+    } finally {
+      client.release();
+    }
   }
 
   // =========================================================================
@@ -1036,21 +1223,27 @@ const server = http.createServer(async (req, res) => {
   }
 
   // =========================================================================
-  // 3. POST /api/logout (Kalıcı PostgreSQL Oturum İptali)
+  // 3. POST /api/logout (Kalıcı PostgreSQL Oturum İptali + HttpOnly Çerez Silme)
   // =========================================================================
   if (method === 'POST' && path === '/api/logout') {
     const session = await getVerifiedBearerSession(req);
     if (session) {
       await blacklistToken(`jti:${session.jti}`, 'session_logout', session.exp);
     }
-    return sendJson(res, 200, { ok: true, loggedOut: true });
+    return sendJson(
+      res,
+      200,
+      { ok: true, loggedOut: true },
+      { 'Set-Cookie': buildClearSessionCookieHeader(req) }
+    );
   }
 
   // =========================================================================
-  // 4A. POST /api/verify-email-otp (Türkiye İçi SMTP TLS + Anti-Bombing)
+  // 4A. POST /api/verify-email-otp (Türkiye İçi SMTP TLS + Çift Kayıt Koruması)
   // =========================================================================
   if (method === 'POST' && path === '/api/verify-email-otp') {
     const action = String(body.action || '');
+    const purpose = body.purpose === 'register' || body.purpose === 'login' ? body.purpose : '';
     const email = normalizeEmailInput(body.email);
     if (!isValidStrictEmail(email)) {
       return sendJson(res, 400, { ok: false, error: 'Geçerli bir e-posta adresi giriniz.' });
@@ -1071,6 +1264,30 @@ const server = http.createServer(async (req, res) => {
           error: 'Bu bağlantıdan çok fazla doğrulama kodu istendi. Lütfen 15 dakika sonra tekrar deneyin.',
         });
       }
+
+      // Kayıt / Giriş ayrımı: Zaten kayıtlı e-posta ile tekrar kayıt koduna izin verme!
+      if (purpose === 'register') {
+        const exists = await isEmailRegisteredInDb(emailBlindHash);
+        if (exists === true) {
+          return sendJson(res, 409, {
+            ok: false,
+            alreadyRegistered: true,
+            error:
+              'Bu e-posta adresiyle zaten kayıtlı bir hesabın var. Tekrar kayıt olamazsın — lütfen "Giriş Yap" ekranından devam et.',
+          });
+        }
+      } else if (purpose === 'login') {
+        const exists = await isEmailRegisteredInDb(emailBlindHash);
+        if (exists === false) {
+          return sendJson(res, 404, {
+            ok: false,
+            notRegistered: true,
+            error:
+              'Bu e-posta adresiyle kayıtlı bir hesap bulunamadı. "Yeni Üyelik Oluştur" ekranından hemen kayıt olabilirsin.',
+          });
+        }
+      }
+
       if (!allowRate(emailOtpRate, emailBlindHash, 3, 10 * 60_000)) {
         return sendJson(res, 429, {
           ok: false,
@@ -1192,9 +1409,12 @@ const server = http.createServer(async (req, res) => {
         exp: Date.now() + 30 * 60_000,
       });
 
+      const alreadyRegistered = (await isEmailRegisteredInDb(emailBlindHash)) === true;
+
       return sendJson(res, 200, {
         ok: true,
         verified: true,
+        alreadyRegistered,
         verificationId: decoded.cid,
         verificationProof,
       });
@@ -1420,7 +1640,7 @@ const server = http.createServer(async (req, res) => {
         jti: generateSecureHex(12),
         blindUserToken: row.blind_user_token,
         aliasCode: row.alias_code,
-        exp: Date.now() + 24 * 60 * 60_000,
+        exp: Date.now() + SESSION_TTL_MS,
       });
 
       const answersMap = {};
@@ -1444,37 +1664,42 @@ const server = http.createServer(async (req, res) => {
       const decryptedBirthDate = decryptFieldAes256Gcm(row.encrypted_birth_date) || '';
       const decryptedInstagram = decryptFieldAes256Gcm(row.encrypted_instagram) || '';
 
-      return sendJson(res, 200, {
-        ok: true,
-        sessionToken,
-        profile: {
-          aliasCode: row.alias_code,
-          firstName: row.first_name,
-          lastName: decryptedLastName,
-          phoneNumber: decryptedPhone,
-          whatsappNumber: decryptedPhone,
-          email: decryptedEmail,
-          birthDate: decryptedBirthDate,
-          hometown: row.hometown,
-          city: row.city,
-          gender: row.gender,
-          lookingFor: row.looking_for,
-          age: row.age,
-          heightCm: row.height_cm,
-          bodyType: row.body_type,
-          instagramHandle: decryptedInstagram,
-          characterTraits: row.character_traits || [],
-          interests: row.interests || [],
-          bio: row.bio || '',
-          preferredContactPlatform: row.preferred_contact_platform || 'email',
-          emailVerified: true,
-          emailVerificationId: emailProof.cid,
-          smsVerified: true,
-          smsVerificationId: emailProof.cid,
-          registrationCompleted: true,
+      return sendJson(
+        res,
+        200,
+        {
+          ok: true,
+          sessionToken,
+          profile: {
+            aliasCode: row.alias_code,
+            firstName: row.first_name,
+            lastName: decryptedLastName,
+            phoneNumber: decryptedPhone,
+            whatsappNumber: decryptedPhone,
+            email: decryptedEmail,
+            birthDate: decryptedBirthDate,
+            hometown: row.hometown,
+            city: row.city,
+            gender: row.gender,
+            lookingFor: row.looking_for,
+            age: row.age,
+            heightCm: row.height_cm,
+            bodyType: row.body_type,
+            instagramHandle: decryptedInstagram,
+            characterTraits: row.character_traits || [],
+            interests: row.interests || [],
+            bio: row.bio || '',
+            preferredContactPlatform: row.preferred_contact_platform || 'email',
+            emailVerified: true,
+            emailVerificationId: emailProof.cid,
+            smsVerified: true,
+            smsVerificationId: emailProof.cid,
+            registrationCompleted: true,
+          },
+          answers: answersMap,
         },
-        answers: answersMap,
-      });
+        { 'Set-Cookie': buildSessionCookieHeader(req, sessionToken) }
+      );
     } catch {
       await client.query('ROLLBACK');
       return sendJson(res, 500, { ok: false, error: 'Giriş işlemi sırasında hata oluştu.' });
@@ -1659,16 +1884,21 @@ const server = http.createServer(async (req, res) => {
         jti: generateSecureHex(12),
         blindUserToken,
         aliasCode,
-        exp: Date.now() + 24 * 60 * 60_000,
+        exp: Date.now() + SESSION_TTL_MS,
       });
 
-      return sendJson(res, 201, {
-        ok: true,
-        aliasCode,
-        consentCode,
-        sessionToken,
-        serverRegion: SERVER_REGION,
-      });
+      return sendJson(
+        res,
+        201,
+        {
+          ok: true,
+          aliasCode,
+          consentCode,
+          sessionToken,
+          serverRegion: SERVER_REGION,
+        },
+        { 'Set-Cookie': buildSessionCookieHeader(req, sessionToken) }
+      );
     } catch {
       await client.query('ROLLBACK');
       return sendJson(res, 500, { ok: false, error: 'Kayıt işlemi Türkiye sunucusunda tamamlanamadı.' });
@@ -2138,11 +2368,16 @@ const server = http.createServer(async (req, res) => {
       await client.query('COMMIT');
       await blacklistToken(`jti:${session.jti}`, 'account_erased', session.exp);
 
-      return sendJson(res, 200, {
-        ok: true,
-        erased: true,
-        erasedAt: new Date().toISOString(),
-      });
+      return sendJson(
+        res,
+        200,
+        {
+          ok: true,
+          erased: true,
+          erasedAt: new Date().toISOString(),
+        },
+        { 'Set-Cookie': buildClearSessionCookieHeader(req) }
+      );
     } catch {
       await client.query('ROLLBACK');
       return sendJson(res, 500, { ok: false, error: 'Hesap imha işlemi başarısız oldu.' });

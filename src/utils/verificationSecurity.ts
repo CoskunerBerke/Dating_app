@@ -80,17 +80,26 @@ async function fetchWithTimeout(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    return await fetch(url, {
+      credentials: 'same-origin',
+      ...init,
+      signal: controller.signal,
+    });
   } finally {
     clearTimeout(timer);
   }
 }
 
-export async function issueSecureEmailOtpChallenge(emailAddress: string): Promise<{
+export async function issueSecureEmailOtpChallenge(
+  emailAddress: string,
+  purpose?: 'register' | 'login'
+): Promise<{
   ok: boolean;
   challenge?: EmailOtpChallenge;
   sandboxPreviewCode?: string;
   gatewayMode?: 'live_tr_smtp' | 'sandbox_preview' | 'local_dev';
+  alreadyRegistered?: boolean;
+  notRegistered?: boolean;
   errorMessage?: string;
 }> {
   const normalizedEmail = sanitizeEmail(emailAddress);
@@ -114,6 +123,7 @@ export async function issueSecureEmailOtpChallenge(emailAddress: string): Promis
         body: JSON.stringify({
           action: 'send',
           email: normalizedEmail,
+          ...(purpose ? { purpose } : {}),
         }),
       },
       18_000
@@ -125,6 +135,8 @@ export async function issueSecureEmailOtpChallenge(emailAddress: string): Promis
       if (!resp.ok || !data.ok) {
         return {
           ok: false,
+          alreadyRegistered: Boolean(data?.alreadyRegistered),
+          notRegistered: Boolean(data?.notRegistered),
           errorMessage: data?.error || 'Doğrulama kodu gönderilemedi. Lütfen tekrar deneyin.',
         };
       }
@@ -204,6 +216,7 @@ export async function verifyEmailOtpCode(
   currentEmailInput: string
 ): Promise<{
   verified: boolean;
+  alreadyRegistered?: boolean;
   verificationId?: string;
   verificationProof?: string;
   updatedChallenge: EmailOtpChallenge;
@@ -284,6 +297,7 @@ export async function verifyEmailOtpCode(
       if (resp.ok && data.ok && data.verified) {
         return {
           verified: true,
+          alreadyRegistered: Boolean(data.alreadyRegistered),
           verificationId: String(data.verificationId || challenge.challengeId),
           verificationProof:
             typeof data.verificationProof === 'string'
