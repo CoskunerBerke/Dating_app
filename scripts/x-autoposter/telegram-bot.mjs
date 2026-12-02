@@ -10,11 +10,10 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { postTweetV2 } from './oauth1.mjs';
+import { getActiveXAuthMode, publishTweetUnified } from './x-client.mjs';
 import { generateDraftWithAiOrFallback } from './ai-generator.mjs';
 import {
   getIstanbulDateKey,
-  getXCredentials,
   loadEnvFileIfPresent,
   mutateStateLocked,
   readFallbackQueue,
@@ -140,6 +139,7 @@ async function handleStatusCommand(token, chatId) {
     `Yedek 60'lık kuyrukta kalan: ${fallbackRemaining} post`,
     `Yedek kuyruk modu: ${fallbackOn ? 'Açık (onaylamazsan yedekten atar)' : 'Kapalı (yalnızca onaylılar)'}`,
     `Gemini AI üretimi: ${aiActive ? 'Aktif' : 'Kapalı (yedek kuyruktan taslak verir)'}`,
+    `X Bağlantısı: ${getActiveXAuthMode()}`,
     state.lastPostedAt ? `Son paylaşım: ${state.lastPostedAt}` : 'Henüz paylaşım yapılmadı.',
   ];
   await tgSendMessage(token, chatId, lines.join('\n'));
@@ -280,17 +280,15 @@ async function handleCallbackQuery(token, adminChatId, cq) {
     }
     await tgAnswerCallbackQuery(token, cq.id, "X'te paylaşılıyor...");
     try {
-      const creds = getXCredentials();
-      const published = await postTweetV2({ text: draft.text, ...creds });
+      const published = await publishTweetUnified({ text: draft.text });
 
       let replyTweetId = null;
       if (draft.replyText) {
         await sleep(5_000);
         try {
-          const replyRes = await postTweetV2({
+          const replyRes = await publishTweetUnified({
             text: draft.replyText,
             replyToTweetId: published.id,
-            ...creds,
           });
           replyTweetId = replyRes.id;
         } catch {

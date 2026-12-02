@@ -16,11 +16,10 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { postTweetV2 } from './oauth1.mjs';
+import { getActiveXAuthMode, publishTweetUnified } from './x-client.mjs';
 import {
   getIstanbulDateKey,
   getStatePath,
-  getXCredentials,
   loadEnvFileIfPresent,
   mutateStateLocked,
   readFallbackQueue,
@@ -115,7 +114,7 @@ async function main() {
     console.log(
       `[BUDEVİR X] Bugün (${todayKey}, İstanbul): ${todayCount} / ${MAX_PER_DAY} post | Yedek mod: ${
         ALLOW_FALLBACK_QUEUE ? 'Açık' : 'Kapalı'
-      }`
+      } | X Auth: ${getActiveXAuthMode()}`
     );
     if (state.lastPostedAt) {
       console.log(`[BUDEVİR X] Son paylaşım: ${state.lastPostedAt}`);
@@ -218,10 +217,8 @@ async function main() {
       return;
     }
 
-    const creds = getXCredentials();
-    const published = await postTweetV2({
+    const published = await publishTweetUnified({
       text: picked.post.text,
-      ...creds,
     });
     console.log(
       `[BUDEVİR X] Paylaşıldı (${picked.post.id} · ${picked.origin}) -> Tweet ID: ${published.id}`
@@ -233,10 +230,9 @@ async function main() {
       console.log(`[BUDEVİR X] Alt yanıt için ${waitReplySec} sn bekleniyor...`);
       await sleep(waitReplySec * 1000);
       try {
-        const replyRes = await postTweetV2({
+        const replyRes = await publishTweetUnified({
           text: picked.post.replyText,
           replyToTweetId: published.id,
-          ...creds,
         });
         replyTweetId = replyRes.id;
         console.log(`[BUDEVİR X] Alt yanıt paylaşıldı -> Tweet ID: ${replyTweetId}`);

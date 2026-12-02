@@ -36,11 +36,10 @@ if [ ! -f "$ENV_FILE" ]; then
 TELEGRAM_BOT_TOKEN=
 TELEGRAM_ADMIN_CHAT_ID=
 
-# 2. Resmi X API v2 (developer.x.com -> Read and Write izinli 4 anahtar)
-X_API_KEY=
-X_API_SECRET=
-X_ACCESS_TOKEN=
-X_ACCESS_TOKEN_SECRET=
+# 2. Resmi X API v2 OAuth 2.0 (console.x.com -> User authentication settings -> Client ID & Secret)
+X_OAUTH2_CLIENT_ID=
+X_OAUTH2_CLIENT_SECRET=
+X_OAUTH2_REDIRECT_URI=https://budevir.com
 
 # 3. Gemini AI (İsteğe bağlı - aistudio.google.com ücretsiz anahtar; boşsa 60'lık kuyruktan taslak verir)
 GEMINI_API_KEY=
@@ -110,8 +109,17 @@ else
   echo "NOT: TELEGRAM_BOT_TOKEN veya TELEGRAM_ADMIN_CHAT_ID eksik; Telegram bot servisi henüz başlatılmadı."
 fi
 
-# 2. X API anahtarları tamamsa 09:30 Telegram taslakları + 11:xx / 17:xx / 22:xx X paylaşım cron'u
+# 2. X API anahtarları (OAuth 2.0 veya OAuth 1.0a) tamamsa cron'u kur
+HAS_X_OAUTH2=false
+if [ -n "${X_OAUTH2_CLIENT_ID:-}" ] && [ -n "${X_OAUTH2_CLIENT_SECRET:-}" ]; then
+  HAS_X_OAUTH2=true
+fi
+HAS_X_OAUTH1=false
 if [ -n "${X_API_KEY:-}" ] && [ -n "${X_API_SECRET:-}" ] && [ -n "${X_ACCESS_TOKEN:-}" ] && [ -n "${X_ACCESS_TOKEN_SECRET:-}" ]; then
+  HAS_X_OAUTH1=true
+fi
+
+if [ "$HAS_X_OAUTH2" = true ] || [ "$HAS_X_OAUTH1" = true ]; then
   cat << EOF > "$CRON_FILE"
 SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -124,9 +132,14 @@ CRON_TZ=Europe/Istanbul
 EOF
   chmod 644 "$CRON_FILE"
   echo "OK: Günlük 09:30 Telegram taslakları + 11:xx / 17:xx / 22:xx X paylaşım cron'u aktif ($CRON_FILE)."
+  if [ "$HAS_X_OAUTH2" = true ] && ! grep -q '"accessToken"' "$STATE_DIR/state.json" 2>/dev/null; then
+    echo ""
+    echo "SON ADIM (TEK SEFERLİK X OAUTH 2.0 ONAYI):"
+    echo "  sudo $NODE_BIN $APP_DIR/scripts/x-autoposter/x-oauth2-auth.mjs --start"
+  fi
 else
-  echo "UYARI: X API anahtarları (X_API_KEY vb.) henüz eksik; X otomatik paylaşım cron'u yazılmadı."
-  echo "X anahtarlarını /etc/budevir-x.env içine ekledikten sonra bu komutu tekrar çalıştırın."
+  echo "UYARI: X OAuth 2.0 (X_OAUTH2_CLIENT_ID & X_OAUTH2_CLIENT_SECRET) henüz eksik; X otomatik paylaşım cron'u yazılmadı."
+  echo "Client ID ve Secret'ı /etc/budevir-x.env içine ekledikten sonra bu komutu tekrar çalıştırın."
 fi
 
 echo ""

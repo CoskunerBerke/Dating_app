@@ -125,6 +125,8 @@ function emptyState() {
     lastPostedAt: null,
     lastBriefDate: null,
     telegramUpdateOffset: 0,
+    oauth2Tokens: null,
+    oauth2Pending: null,
     history: [],
   };
 }
@@ -148,6 +150,14 @@ export function readState() {
       lastPostedAt: parsed.lastPostedAt || null,
       lastBriefDate: parsed.lastBriefDate || null,
       telegramUpdateOffset: Number(parsed.telegramUpdateOffset || 0),
+      oauth2Tokens:
+        parsed.oauth2Tokens && typeof parsed.oauth2Tokens === 'object'
+          ? parsed.oauth2Tokens
+          : null,
+      oauth2Pending:
+        parsed.oauth2Pending && typeof parsed.oauth2Pending === 'object'
+          ? parsed.oauth2Pending
+          : null,
       history: Array.isArray(parsed.history) ? parsed.history : [],
     };
   } catch {
