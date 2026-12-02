@@ -12,3 +12,6 @@ Bilgiler.txt
 *.key
 keys/
 budevir_rsa2048_*
+.x-state.json
+.x-state.json.*
+budevir-x.env
