@@ -673,7 +673,6 @@ export function App() {
               navigateToSection(mode);
             }}
             onGoToLogin={(prefillEmail) => openLoginFlow(true, prefillEmail)}
-            onAutoLoginExisting={handleLoginSuccess}
             profile={profile}
             onUpdateProfile={setProfile}
             answers={answers}

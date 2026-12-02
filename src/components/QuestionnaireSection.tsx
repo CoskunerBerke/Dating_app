@@ -46,8 +46,6 @@ import {
   verifyEmailOtpCode,
 } from '../utils/verificationSecurity';
 import {
-  LiveLoginResult,
-  loginOnTurkiyeServer,
   registerUserOnTurkiyeServer,
   updateProfileOnTurkiyeServer,
 } from '../services/turkiyeApiClient';
@@ -56,7 +54,6 @@ interface QuestionnaireSectionProps {
   stepMode: 'kayit' | 'sorular';
   onChangeStepMode: (mode: 'kayit' | 'sorular') => void;
   onGoToLogin: (prefillEmail?: string) => void;
-  onAutoLoginExisting?: (result: LiveLoginResult) => void;
   profile: UserSelfProfile;
   onUpdateProfile: (updated: UserSelfProfile) => void;
   answers: Record<string, UserAnswer>;
@@ -116,7 +113,6 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
   stepMode,
   onChangeStepMode,
   onGoToLogin,
-  onAutoLoginExisting,
   profile,
   onUpdateProfile,
   answers,
@@ -268,22 +264,15 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
         return;
       }
 
-      // Güvenlik ağı: Doğrulama sırasında bu e-postanın zaten kayıtlı olduğu anlaşılırsa
-      // tekrar kayıt formunu açmak yerine doğrudan mevcut hesaba giriş yap
+      // Güvenlik ağı: Doğrulama anında bu e-postanın zaten aktif olduğu tespit edilirse
+      // tekrar kayıt formunu KESİNLİKLE açma; açıkça "bu mail zaten aktif" uyarısı göster
       if (result.alreadyRegistered) {
-        if (result.verificationProof && onAutoLoginExisting) {
-          const loginResp = await loginOnTurkiyeServer(
-            profile.email,
-            result.verificationProof
-          );
-          if (loginResp.ok) {
-            onAutoLoginExisting(loginResp);
-            return;
-          }
-        }
         setAlreadyRegisteredConflict(true);
+        setEmailChallenge(null);
+        setOtpInput('');
+        setOtpExpirySec(0);
         setOtpError(
-          'Bu e-posta adresiyle zaten kayıtlı bir hesabın var. Lütfen "Giriş Yap" ekranından devam et.'
+          'Bu e-posta adresi zaten aktif bir hesapta kayıtlı. Aynı e-posta ile tekrar kayıt olunamaz — lütfen "Giriş Yap" ekranından devam et.'
         );
         return;
       }

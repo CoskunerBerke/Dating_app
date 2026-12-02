@@ -1265,19 +1265,31 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
-      // Kayıt / Giriş ayrımı: Zaten kayıtlı e-posta ile tekrar kayıt koduna izin verme!
+      // Kayıt / Giriş ayrımı: Zaten aktif olan e-posta ile tekrar kayıt koduna kesinlikle izin verme (fail-closed)
       if (purpose === 'register') {
         const exists = await isEmailRegisteredInDb(emailBlindHash);
+        if (exists === null) {
+          return sendJson(res, 503, {
+            ok: false,
+            error: 'Hesap kontrolü şu an yapılamadı. Lütfen birkaç saniye sonra tekrar deneyin.',
+          });
+        }
         if (exists === true) {
           return sendJson(res, 409, {
             ok: false,
             alreadyRegistered: true,
             error:
-              'Bu e-posta adresiyle zaten kayıtlı bir hesabın var. Tekrar kayıt olamazsın — lütfen "Giriş Yap" ekranından devam et.',
+              'Bu e-posta adresi zaten aktif bir hesapta kayıtlı. Aynı e-posta ile tekrar kayıt olunamaz — lütfen "Giriş Yap" ekranından devam et.',
           });
         }
       } else if (purpose === 'login') {
         const exists = await isEmailRegisteredInDb(emailBlindHash);
+        if (exists === null) {
+          return sendJson(res, 503, {
+            ok: false,
+            error: 'Hesap kontrolü şu an yapılamadı. Lütfen birkaç saniye sonra tekrar deneyin.',
+          });
+        }
         if (exists === false) {
           return sendJson(res, 404, {
             ok: false,
@@ -1803,7 +1815,7 @@ const server = http.createServer(async (req, res) => {
           ok: false,
           alreadyRegistered: true,
           error:
-            'Bu e-posta adresiyle zaten kayıtlı bir hesap bulunuyor. Lütfen "Giriş Yap" ekranından devam edin.',
+            'Bu e-posta adresi zaten aktif bir hesapta kayıtlı. Aynı e-posta ile tekrar kayıt olunamaz — lütfen "Giriş Yap" ekranından devam edin.',
         });
       }
 
@@ -1899,8 +1911,25 @@ const server = http.createServer(async (req, res) => {
         },
         { 'Set-Cookie': buildSessionCookieHeader(req, sessionToken) }
       );
-    } catch {
-      await client.query('ROLLBACK');
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      if (err && typeof err === 'object' && err.code === '23505') {
+        const constraint = String(err.constraint || '');
+        if (constraint.includes('email_blind_hash')) {
+          return sendJson(res, 409, {
+            ok: false,
+            alreadyRegistered: true,
+            error:
+              'Bu e-posta adresi zaten aktif bir hesapta kayıtlı. Aynı e-posta ile tekrar kayıt olunamaz — lütfen "Giriş Yap" ekranından devam edin.',
+          });
+        }
+        if (constraint.includes('phone_blind_hash')) {
+          return sendJson(res, 409, {
+            ok: false,
+            error: 'Bu cep telefonu numarası başka bir aktif hesapta kayıtlı.',
+          });
+        }
+      }
       return sendJson(res, 500, { ok: false, error: 'Kayıt işlemi Türkiye sunucusunda tamamlanamadı.' });
     } finally {
       client.release();
