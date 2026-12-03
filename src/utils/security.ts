@@ -145,10 +145,12 @@ export function isValidTurkishMobile(input: string): boolean {
 
 export function sanitizeEmail(input: string): string {
   if (!input || typeof input !== 'string') return '';
-  // NOT: Tire (-) karakteri sınıf sonunda olmalı, aksi halde aralık (range) oluşturur!
+  // NOT: Tire (-) karakteri sınıf sonunda olmalı; Türkçe büyük İ (U+0130) -> ASCII i dönüşümü yapılır.
   return input
     .trim()
+    .replace(/\u0130/g, 'i')
     .toLowerCase()
+    .replace(/\u0307/g, '')
     .replace(/[^a-z0-9._%+@-]/g, '')
     .slice(0, 100);
 }

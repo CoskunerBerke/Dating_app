@@ -7,6 +7,7 @@ export type AppSection = 'giris' | 'kayit' | 'sorular' | 'eslesmeler';
 interface NavbarProps {
   activeSection: AppSection;
   onNavigate: (section: AppSection) => void;
+  onGoHome?: () => void;
   onOpenKvkkModal: () => void;
   onOpenAccountModal: () => void;
   hasAnySessionData: boolean;
@@ -19,6 +20,7 @@ interface NavbarProps {
 export const Navbar: React.FC<NavbarProps> = ({
   activeSection,
   onNavigate,
+  onGoHome,
   onOpenKvkkModal,
   onOpenAccountModal,
   hasAnySessionData,
@@ -38,8 +40,8 @@ export const Navbar: React.FC<NavbarProps> = ({
     {
       id: 'kayit',
       stepNum: '1',
-      label: 'Kayıt',
-      mobileLabel: 'Kayıt',
+      label: registrationCompleted ? 'Profilim' : 'Kayıt',
+      mobileLabel: registrationCompleted ? 'Profilim' : 'Kayıt',
       unlocked: true,
       completed: registrationCompleted,
     },
@@ -66,15 +68,19 @@ export const Navbar: React.FC<NavbarProps> = ({
       <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
         <button
           type="button"
-          onClick={() =>
+          onClick={() => {
+            if (!registrationCompleted && onGoHome) {
+              onGoHome();
+              return;
+            }
             onNavigate(
               registrationCompleted && questionnaireCompleted
                 ? 'eslesmeler'
                 : registrationCompleted
                 ? 'sorular'
                 : 'kayit'
-            )
-          }
+            );
+          }}
           className="flex items-center shrink-0"
           aria-label="BuDevir Ana Sayfa"
         >

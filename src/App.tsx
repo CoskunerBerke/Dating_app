@@ -115,6 +115,8 @@ export function App() {
 
   const skipUnloadGuardRef = useRef(false);
   const suppressHistoryPushRef = useRef(false);
+  const answersVersionRef = useRef(0);
+  const savedVersionRef = useRef(0);
 
   useEffect(() => {
     enforceZeroBrowserStorageLeak();
@@ -313,12 +315,24 @@ export function App() {
     }
   }, []);
 
-  // Her "Sonraki Soru" geçişinde arka planda kademeli kayıt (internet/yenileme kaybını önler)
+  // Her "Sonraki Soru" geçişinde arka planda kademeli kayıt (internet/yenileme kaybını ve hızlı geçiş yarışını önler)
   const handleAutoSaveAnswers = useCallback(async () => {
-    if (!profile.serverSessionToken || !answersDirty) return;
+    const snapVersion = answersVersionRef.current;
+    if (
+      !profile.serverSessionToken ||
+      (!answersDirty && savedVersionRef.current >= snapVersion)
+    ) {
+      return;
+    }
     const resp = await saveAnswersOnTurkiyeServer(profile.serverSessionToken, answers);
     if (resp.ok) {
-      setAnswersDirty(false);
+      if (snapVersion > savedVersionRef.current) {
+        savedVersionRef.current = snapVersion;
+      }
+      // Kayıt isteği sürerken kullanıcı yeni soru işaretlediyse dirty bayrağını erken kapatma
+      if (answersVersionRef.current === snapVersion) {
+        setAnswersDirty(false);
+      }
       setSaveAnswersError(null);
     } else if (resp.sessionExpired) {
       setSessionExpiredNotice(true);
@@ -329,7 +343,10 @@ export function App() {
     if (isSavingAnswers) return;
     setSaveAnswersError(null);
 
-    if (profile.serverSessionToken && answersDirty) {
+    const snapVersion = answersVersionRef.current;
+    const needsSave = answersDirty || savedVersionRef.current < snapVersion;
+
+    if (profile.serverSessionToken && needsSave) {
       setIsSavingAnswers(true);
       try {
         const saveResp = await saveAnswersOnTurkiyeServer(
@@ -346,7 +363,12 @@ export function App() {
           );
           return;
         }
-        setAnswersDirty(false);
+        if (snapVersion > savedVersionRef.current) {
+          savedVersionRef.current = snapVersion;
+        }
+        if (answersVersionRef.current === snapVersion) {
+          setAnswersDirty(false);
+        }
       } finally {
         setIsSavingAnswers(false);
       }
@@ -367,6 +389,8 @@ export function App() {
 
   const clearLocalSessionState = (returnToWelcome: boolean) => {
     enforceZeroBrowserStorageLeak();
+    answersVersionRef.current = 0;
+    savedVersionRef.current = 0;
     setProfile(createInitialProfile());
     setAnswers({});
     setAnswersDirty(false);
@@ -382,6 +406,19 @@ export function App() {
       openWelcomeFlow(false);
     } else {
       navigateToSection('giris', false);
+    }
+    if (typeof window !== 'undefined') {
+      try {
+        window.history.replaceState(
+          returnToWelcome
+            ? { budevirView: 'welcome' }
+            : { budevirView: 'app', budevirSection: 'giris' },
+          '',
+          window.location.pathname
+        );
+      } catch {
+        // Kısıtlı ortamlarda sessiz geç
+      }
     }
   };
 
@@ -446,6 +483,8 @@ export function App() {
       };
 
       const hydratedAnswers = result.answers || {};
+      answersVersionRef.current = 0;
+      savedVersionRef.current = 0;
       setKvkkConsent(createApprovedKvkkState());
       setProfile(hydratedProfile);
       setAnswers(hydratedAnswers);
@@ -458,11 +497,22 @@ export function App() {
         isSingleQuestionValid(q, hydratedAnswers[q.id])
       ).length;
 
-      if (doneCount === QUESTIONS.length) {
-        navigateToSection('eslesmeler', false);
+      const destSection: AppSection =
+        doneCount === QUESTIONS.length ? 'eslesmeler' : 'sorular';
+      navigateToSection(destSection, false);
+      if (typeof window !== 'undefined') {
+        try {
+          window.history.replaceState(
+            { budevirView: 'app', budevirSection: destSection },
+            '',
+            window.location.pathname
+          );
+        } catch {
+          // Kısıtlı ortamlarda sessiz geç
+        }
+      }
+      if (destSection === 'eslesmeler') {
         void loadLiveMatches(result.sessionToken);
-      } else {
-        navigateToSection('sorular', false);
       }
     },
     [loadLiveMatches, navigateToSection]
@@ -510,6 +560,7 @@ export function App() {
   };
 
   const handleUpdateAnswer = (questionId: string, updated: UserAnswer) => {
+    answersVersionRef.current += 1;
     setSaveAnswersError(null);
     setAnswers((prev) => ({
       ...prev,
@@ -588,6 +639,7 @@ export function App() {
       <Navbar
         activeSection={activeSection}
         onNavigate={handleSafeNavigate}
+        onGoHome={() => openWelcomeFlow()}
         onOpenKvkkModal={() => setIsKvkkModalOpen(true)}
         onOpenAccountModal={() => {
           setConfirmPermanentDelete(false);

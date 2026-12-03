@@ -214,6 +214,7 @@ async function ensureSchemaMigrations() {
          WHERE encrypted_payload IS NULL`
       );
       for (const aRow of plainAnswersRes.rows) {
+        await client.query('SAVEPOINT sp_plain_ans');
         try {
           const cipherBuf = encryptFieldAes256Gcm(
             JSON.stringify({
@@ -237,8 +238,11 @@ async function ensureSchemaMigrations() {
              WHERE id = $2`,
             [cipherBuf, aRow.id]
           );
+          await client.query('RELEASE SAVEPOINT sp_plain_ans');
         } catch {
-          // Bireysel satır uyarısını yut, sunucu açılışını durdurma
+          // Yalnızca hatalı satırı geri al, tüm göç işlemini bozma
+          await client.query('ROLLBACK TO SAVEPOINT sp_plain_ans');
+          await client.query('RELEASE SAVEPOINT sp_plain_ans');
         }
       }
 
@@ -251,6 +255,7 @@ async function ensureSchemaMigrations() {
            FROM kullanici_profilleri`
         );
         for (const pRow of profRows.rows) {
+          await client.query('SAVEPOINT sp_rsa_prof');
           try {
             const needsUpgrade =
               !isBufferRsa2048Envelope(pRow.encrypted_last_name) ||
@@ -258,7 +263,10 @@ async function ensureSchemaMigrations() {
               !isBufferRsa2048Envelope(pRow.encrypted_email) ||
               !isBufferRsa2048Envelope(pRow.encrypted_birth_date) ||
               (pRow.encrypted_instagram && !isBufferRsa2048Envelope(pRow.encrypted_instagram));
-            if (!needsUpgrade) continue;
+            if (!needsUpgrade) {
+              await client.query('RELEASE SAVEPOINT sp_rsa_prof');
+              continue;
+            }
 
             const decLast = decryptFieldAes256Gcm(pRow.encrypted_last_name);
             const decPhone = decryptFieldAes256Gcm(pRow.encrypted_phone_number);
@@ -290,8 +298,11 @@ async function ensureSchemaMigrations() {
                 decIg !== null ? encryptFieldAes256Gcm(decIg) : pRow.encrypted_instagram,
               ]
             );
+            await client.query('RELEASE SAVEPOINT sp_rsa_prof');
           } catch {
-            // Bireysel satır uyarısı açılışı durdurmaz
+            // Yalnızca hatalı satırı geri al, tüm göç işlemini bozma
+            await client.query('ROLLBACK TO SAVEPOINT sp_rsa_prof');
+            await client.query('RELEASE SAVEPOINT sp_rsa_prof');
           }
         }
 
@@ -302,10 +313,17 @@ async function ensureSchemaMigrations() {
            WHERE encrypted_payload IS NOT NULL`
         );
         for (const aRow of ansRows.rows) {
+          await client.query('SAVEPOINT sp_rsa_ans');
           try {
-            if (isBufferRsa2048Envelope(aRow.encrypted_payload)) continue;
+            if (isBufferRsa2048Envelope(aRow.encrypted_payload)) {
+              await client.query('RELEASE SAVEPOINT sp_rsa_ans');
+              continue;
+            }
             const plain = decryptFieldAes256Gcm(aRow.encrypted_payload);
-            if (!plain) continue;
+            if (!plain) {
+              await client.query('RELEASE SAVEPOINT sp_rsa_ans');
+              continue;
+            }
             const upgraded = encryptFieldAes256Gcm(plain);
             await client.query(`SELECT set_config('app.current_blind_user_token', $1, true)`, [
               aRow.blind_user_token,
@@ -314,14 +332,17 @@ async function ensureSchemaMigrations() {
               `UPDATE kullanici_cevaplari SET encrypted_payload = $1 WHERE id = $2`,
               [upgraded, aRow.id]
             );
+            await client.query('RELEASE SAVEPOINT sp_rsa_ans');
           } catch {
-            // Bireysel satır uyarısı açılışı durdurmaz
+            // Yalnızca hatalı satırı geri al, tüm göç işlemini bozma
+            await client.query('ROLLBACK TO SAVEPOINT sp_rsa_ans');
+            await client.query('RELEASE SAVEPOINT sp_rsa_ans');
           }
         }
       }
       await client.query('COMMIT');
     } catch {
-      await client.query('ROLLBACK');
+      await client.query('ROLLBACK').catch(() => {});
     }
   } finally {
     client.release();
@@ -697,10 +718,10 @@ function isValidTrPhone(norm) {
   return true;
 }
 
-function isValidEmailAddress(raw) {
-  const s = cleanSafeText(raw, 100).toLowerCase();
-  if (s.includes('..')) return false;
-  return /^[a-z0-9._%+-]{2,64}@[a-z0-9.-]{2,63}\.[a-z]{2,12}$/.test(s);
+function isValidInstagramHandleServer(handle) {
+  if (!handle || typeof handle !== 'string') return false;
+  if (handle.startsWith('.') || handle.endsWith('.') || handle.includes('..')) return false;
+  return /^[a-zA-Z0-9._]{2,30}$/.test(handle);
 }
 
 function calculateVerifiedAdultAge(birthDateIso) {
@@ -856,9 +877,13 @@ function extractPreferNotToSayTopics(answerRows) {
   return Array.from(topics);
 }
 
-const server = http.createServer(async (req, res) => {
-  const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
-  const path = urlObj.pathname;
+async function handleApiRequest(req, res) {
+  let path = '/';
+  try {
+    path = new URL(req.url || '/', 'http://localhost').pathname;
+  } catch {
+    return sendJson(res, 400, { ok: false, error: 'Geçersiz istek adresi.' });
+  }
   const method = req.method || 'GET';
   const clientIp = getClientIp(req);
   const ipHash = computeIpSha256(clientIp);
@@ -1023,7 +1048,7 @@ const server = http.createServer(async (req, res) => {
       await client.query(`SELECT set_config('app.server_query_scope', 'match_engine_read', true)`);
 
       const selfRes = await client.query(
-        `SELECT alias_code, looking_for, city, hometown, interests
+        `SELECT alias_code, gender, looking_for, city, hometown, interests
          FROM kullanici_profilleri WHERE blind_user_token = $1 LIMIT 1`,
         [session.blindUserToken]
       );
@@ -1058,10 +1083,18 @@ const server = http.createServer(async (req, res) => {
            p.interests, p.bio, p.preferred_contact_platform,
            p.encrypted_phone_number, p.encrypted_instagram, p.encrypted_email
          FROM kullanici_profilleri p
-         WHERE p.gender = $1 AND p.blind_user_token <> $2
+         WHERE p.gender = $1
+           AND p.looking_for = $3
+           AND p.blind_user_token <> $2
+           AND (SELECT COUNT(*) FROM kullanici_cevaplari c WHERE c.blind_user_token = p.blind_user_token) >= 9
+           AND NOT EXISTS (
+             SELECT 1 FROM eslesme_ve_iletisim_onaylari r
+             WHERE (r.sender_alias = $4 AND r.receiver_alias = p.alias_code AND r.action_status IN ('passed', 'blocked'))
+                OR (r.sender_alias = p.alias_code AND r.receiver_alias = $4 AND r.action_status = 'blocked')
+           )
          ORDER BY p.created_at DESC
-         LIMIT 50`,
-        [selfProfile.looking_for, session.blindUserToken]
+         LIMIT 150`,
+        [selfProfile.looking_for, session.blindUserToken, selfProfile.gender, session.aliasCode]
       );
 
       const candTokens = candRes.rows.map((r) => r.blind_user_token);
@@ -1197,7 +1230,7 @@ const server = http.createServer(async (req, res) => {
       await client.query('COMMIT');
       return sendJson(res, 200, { ok: true, matches });
     } catch {
-      await client.query('ROLLBACK');
+      await client.query('ROLLBACK').catch(() => {});
       return sendJson(res, 500, { ok: false, error: 'Aday listesi yüklenemedi.' });
     } finally {
       client.release();
@@ -1713,7 +1746,7 @@ const server = http.createServer(async (req, res) => {
         { 'Set-Cookie': buildSessionCookieHeader(req, sessionToken) }
       );
     } catch {
-      await client.query('ROLLBACK');
+      await client.query('ROLLBACK').catch(() => {});
       return sendJson(res, 500, { ok: false, error: 'Giriş işlemi sırasında hata oluştu.' });
     } finally {
       client.release();
@@ -1788,10 +1821,10 @@ const server = http.createServer(async (req, res) => {
     if (rawPhone && !isValidTrPhone(normPhone)) {
       return sendJson(res, 400, { ok: false, error: 'Geçersiz cep telefonu numarası.' });
     }
-    if (preferredContact === 'instagram' && !/^[a-zA-Z0-9._]{2,30}$/.test(instagramHandle)) {
+    if (preferredContact === 'instagram' && !isValidInstagramHandleServer(instagramHandle)) {
       return sendJson(res, 400, { ok: false, error: 'Geçerli Instagram kullanıcı adı zorunludur.' });
     }
-    if (instagramHandle && !/^[a-zA-Z0-9._]{2,30}$/.test(instagramHandle)) {
+    if (instagramHandle && !isValidInstagramHandleServer(instagramHandle)) {
       return sendJson(res, 400, { ok: false, error: 'Geçersiz Instagram kullanıcı adı.' });
     }
 
@@ -1810,7 +1843,7 @@ const server = http.createServer(async (req, res) => {
         [emailBlindHash]
       );
       if (existingEmail.rows.length > 0) {
-        await client.query('ROLLBACK');
+        await client.query('ROLLBACK').catch(() => {});
         return sendJson(res, 409, {
           ok: false,
           alreadyRegistered: true,
@@ -1825,7 +1858,7 @@ const server = http.createServer(async (req, res) => {
           [phoneHash]
         );
         if (existingPhone.rows.length > 0) {
-          await client.query('ROLLBACK');
+          await client.query('ROLLBACK').catch(() => {});
           return sendJson(res, 409, {
             ok: false,
             error: 'Bu cep telefonu numarası başka bir hesapta kayıtlı.',
@@ -1981,10 +2014,10 @@ const server = http.createServer(async (req, res) => {
     if (rawPhone && !isValidTrPhone(normPhone)) {
       return sendJson(res, 400, { ok: false, error: 'Geçersiz cep telefonu numarası.' });
     }
-    if (preferredContact === 'instagram' && !/^[a-zA-Z0-9._]{2,30}$/.test(instagramHandle)) {
+    if (preferredContact === 'instagram' && !isValidInstagramHandleServer(instagramHandle)) {
       return sendJson(res, 400, { ok: false, error: 'Geçerli Instagram kullanıcı adı zorunludur.' });
     }
-    if (instagramHandle && !/^[a-zA-Z0-9._]{2,30}$/.test(instagramHandle)) {
+    if (instagramHandle && !isValidInstagramHandleServer(instagramHandle)) {
       return sendJson(res, 400, { ok: false, error: 'Geçersiz Instagram kullanıcı adı.' });
     }
 
@@ -2002,7 +2035,7 @@ const server = http.createServer(async (req, res) => {
           [phoneHash, session.blindUserToken]
         );
         if (conflictPhone.rows.length > 0) {
-          await client.query('ROLLBACK');
+          await client.query('ROLLBACK').catch(() => {});
           return sendJson(res, 409, {
             ok: false,
             error: 'Bu cep telefonu numarası başka bir hesapta kayıtlı.',
@@ -2061,8 +2094,17 @@ const server = http.createServer(async (req, res) => {
       await writeAuditLog(client, session.blindUserToken, 'USER_PROFILE_UPDATED', ipHash);
       await client.query('COMMIT');
       return sendJson(res, 200, { ok: true, updated: true });
-    } catch {
-      await client.query('ROLLBACK');
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      if (err && typeof err === 'object' && err.code === '23505') {
+        const constraint = String(err.constraint || '');
+        if (constraint.includes('phone_blind_hash')) {
+          return sendJson(res, 409, {
+            ok: false,
+            error: 'Bu cep telefonu numarası başka bir hesapta kayıtlı.',
+          });
+        }
+      }
       return sendJson(res, 500, { ok: false, error: 'Profil güncellenemedi.' });
     } finally {
       client.release();
@@ -2174,7 +2216,7 @@ const server = http.createServer(async (req, res) => {
       await client.query('COMMIT');
       return sendJson(res, 200, { ok: true, savedCount });
     } catch {
-      await client.query('ROLLBACK');
+      await client.query('ROLLBACK').catch(() => {});
       return sendJson(res, 500, { ok: false, error: 'Cevaplar kaydedilemedi.' });
     } finally {
       client.release();
@@ -2219,12 +2261,12 @@ const server = http.createServer(async (req, res) => {
       await client.query(`SELECT set_config('app.server_query_scope', 'match_engine_read', true)`);
 
       const selfRes = await client.query(
-        `SELECT looking_for, city, hometown, interests
+        `SELECT gender, looking_for, city, hometown, interests
          FROM kullanici_profilleri WHERE blind_user_token = $1 LIMIT 1`,
         [session.blindUserToken]
       );
       const targetProfileRes = await client.query(
-        `SELECT blind_user_token, first_name, gender, city, hometown, interests,
+        `SELECT blind_user_token, first_name, gender, looking_for, city, hometown, interests,
                 preferred_contact_platform, encrypted_phone_number,
                 encrypted_instagram, encrypted_email
          FROM kullanici_profilleri WHERE alias_code = $1 LIMIT 1`,
@@ -2233,9 +2275,10 @@ const server = http.createServer(async (req, res) => {
       if (
         selfRes.rows.length === 0 ||
         targetProfileRes.rows.length === 0 ||
-        targetProfileRes.rows[0].gender !== selfRes.rows[0].looking_for
+        targetProfileRes.rows[0].gender !== selfRes.rows[0].looking_for ||
+        targetProfileRes.rows[0].looking_for !== selfRes.rows[0].gender
       ) {
-        await client.query('ROLLBACK');
+        await client.query('ROLLBACK').catch(() => {});
         return sendJson(res, 404, { ok: false, error: 'Hedef profil bulunamadı.' });
       }
 
@@ -2246,7 +2289,7 @@ const server = http.createServer(async (req, res) => {
         [targetAlias, session.aliasCode]
       );
       if (blockedCheck.rows.length > 0 && actionStatus === 'interested') {
-        await client.query('ROLLBACK');
+        await client.query('ROLLBACK').catch(() => {});
         return sendJson(res, 403, { ok: false, error: 'Bu işlem gerçekleştirilemiyor.' });
       }
 
@@ -2271,7 +2314,7 @@ const server = http.createServer(async (req, res) => {
         .filter(isActiveValidAnswer);
 
       if (decodedSelfAnswers.length < 9 || decodedTargetAnswers.length < 9) {
-        await client.query('ROLLBACK');
+        await client.query('ROLLBACK').catch(() => {});
         return sendJson(res, 403, {
           ok: false,
           error: 'Eşleşme işlemi için 9 sorunun tamamlanmış olması gerekir.',
@@ -2282,7 +2325,7 @@ const server = http.createServer(async (req, res) => {
         actionStatus === 'interested' &&
         isMutuallyBlockedByRedFilter(decodedSelfAnswers, decodedTargetAnswers)
       ) {
-        await client.query('ROLLBACK');
+        await client.query('ROLLBACK').catch(() => {});
         return sendJson(res, 403, { ok: false, error: 'Kırmızı çizgi filtresi nedeniyle işlem reddedildi.' });
       }
 
@@ -2357,7 +2400,7 @@ const server = http.createServer(async (req, res) => {
         ...(preferNotToSayTopics !== null ? { preferNotToSayTopics } : {}),
       });
     } catch {
-      await client.query('ROLLBACK');
+      await client.query('ROLLBACK').catch(() => {});
       return sendJson(res, 500, { ok: false, error: 'Eşleşme işlemi kaydedilemedi.' });
     } finally {
       client.release();
@@ -2408,7 +2451,7 @@ const server = http.createServer(async (req, res) => {
         { 'Set-Cookie': buildClearSessionCookieHeader(req) }
       );
     } catch {
-      await client.query('ROLLBACK');
+      await client.query('ROLLBACK').catch(() => {});
       return sendJson(res, 500, { ok: false, error: 'Hesap imha işlemi başarısız oldu.' });
     } finally {
       client.release();
@@ -2416,6 +2459,14 @@ const server = http.createServer(async (req, res) => {
   }
 
   return sendJson(res, 404, { ok: false, error: 'Uç nokta bulunamadı.' });
+}
+
+const server = http.createServer((req, res) => {
+  handleApiRequest(req, res).catch(() => {
+    if (!res.headersSent) {
+      sendJson(res, 500, { ok: false, error: 'Sunucu isteği işleyemedi.' });
+    }
+  });
 });
 
 server.requestTimeout = 10_000;

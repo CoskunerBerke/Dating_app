@@ -163,8 +163,28 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
     const { candidate, overallScore } = item;
     if (candidate.isRealUser) {
       setActionBusyId(candidate.id);
+      setActionErrorById((prev) => {
+        const copy = { ...prev };
+        delete copy[candidate.id];
+        return copy;
+      });
       try {
-        await onSendRealMatchAction(candidate.poolCode, action, overallScore);
+        const resp = await onSendRealMatchAction(
+          candidate.poolCode,
+          action,
+          overallScore
+        );
+        if (!resp.ok) {
+          setActionErrorById((prev) => ({
+            ...prev,
+            [candidate.id]:
+              resp.errorMessage ||
+              (action === 'blocked'
+                ? 'Engelleme işlemi sunucuda tamamlanamadı. Bağlantını kontrol edip tekrar dene.'
+                : 'İşlem sunucuda tamamlanamadı. Bağlantını kontrol edip tekrar dene.'),
+          }));
+          return;
+        }
       } finally {
         setActionBusyId(null);
       }
