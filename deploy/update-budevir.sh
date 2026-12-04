@@ -23,7 +23,7 @@ nginx -t && systemctl reload nginx
 if command -v fail2ban-client >/dev/null 2>&1; then
   cat << 'EOF' > /etc/fail2ban/filter.d/budevir-waf.conf
 [Definition]
-failregex = ^<HOST> - .* "(GET|POST|DELETE|HEAD|PUT|OPTIONS) .* HTTP/.*" (403|429|444)
+failregex = ^<HOST> - .* "(GET|POST|DELETE|HEAD|PUT|OPTIONS) .* HTTP/.*" (429|444)
 ignoreregex =
 EOF
 

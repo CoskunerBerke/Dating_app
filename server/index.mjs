@@ -1298,6 +1298,13 @@ async function handleApiRequest(req, res) {
         });
       }
 
+      if (purpose !== 'register' && purpose !== 'login') {
+        return sendJson(res, 400, {
+          ok: false,
+          error: 'Geçersiz doğrulama amacı. Lütfen kayıt veya giriş ekranından tekrar deneyin.',
+        });
+      }
+
       // Kayıt / Giriş ayrımı: Zaten aktif olan e-posta ile tekrar kayıt koduna kesinlikle izin verme (fail-closed)
       if (purpose === 'register') {
         const exists = await isEmailRegisteredInDb(emailBlindHash);

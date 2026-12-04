@@ -170,7 +170,7 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
             Hesabına devam et
           </h1>
           <p className="text-xs sm:text-sm text-neutral-500 mt-1.5 leading-relaxed">
-            Kayıtlı e-posta adresini gir, gelen 6 haneli tek kullanımlık doğrulama koduyla kaldığın yerden devam et.
+            BuDevir’de şifre gerekmez ve şifre unutma derdi yoktur. Kayıtlı e-posta adresini gir, gelen 6 haneli tek kullanımlık doğrulama koduyla kaldığın yerden güvenle devam et.
           </p>
         </div>
 

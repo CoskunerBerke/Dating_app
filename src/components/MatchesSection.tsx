@@ -208,7 +208,9 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
   const resetAllFilters = () => {
     setHideRedBlocked(false);
     setSelectedCityFilter('ALL');
-    setPassedIds({});
+    if (isUsingPreview) {
+      setPassedIds({});
+    }
   };
 
   return (
