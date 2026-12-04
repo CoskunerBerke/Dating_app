@@ -154,7 +154,38 @@ CREATE POLICY rls_own_criminal_record_isolation ON adli_sicil_dogrulamalari
 
 CREATE POLICY rls_own_kvkk_consent_isolation ON kvkk_acik_riza_kayitlari
     FOR ALL
-    USING (blind_user_token = current_setting('app.current_blind_user_token', true));
+    USING (blind_user_token = current_setting('app.current_blind_user_token', true))
+    WITH CHECK (blind_user_token = current_setting('app.current_blind_user_token', true));
+
+CREATE POLICY rls_matches_select ON eslesme_ve_iletisim_onaylari
+    FOR SELECT
+    USING (
+        sender_alias = current_setting('app.current_alias_code', true)
+        OR receiver_alias = current_setting('app.current_alias_code', true)
+        OR current_setting('app.server_query_scope', true) = 'match_engine_read'
+    );
+
+CREATE POLICY rls_matches_insert ON eslesme_ve_iletisim_onaylari
+    FOR INSERT
+    WITH CHECK (sender_alias = current_setting('app.current_alias_code', true));
+
+CREATE POLICY rls_matches_update ON eslesme_ve_iletisim_onaylari
+    FOR UPDATE
+    USING (
+        sender_alias = current_setting('app.current_alias_code', true)
+        OR receiver_alias = current_setting('app.current_alias_code', true)
+    )
+    WITH CHECK (
+        sender_alias = current_setting('app.current_alias_code', true)
+        OR receiver_alias = current_setting('app.current_alias_code', true)
+    );
+
+CREATE POLICY rls_matches_delete ON eslesme_ve_iletisim_onaylari
+    FOR DELETE
+    USING (
+        sender_alias = current_setting('app.current_alias_code', true)
+        OR receiver_alias = current_setting('app.current_alias_code', true)
+    );
 
 -- =============================================================================
 -- 7. KVKK 2018/10 DEĞİŞTİRİLEMEZ ERİŞİM LOGLARI & TCK m.138 İMHA KANIT TABLOLARI
@@ -176,10 +207,10 @@ CREATE TABLE IF NOT EXISTS imha_denetim_kayitlari (
     destroyed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Log ve İmha Kanıt Tablolarında UPDATE / DELETE Yetkisini Veritabanı Seviyesinde Engelle (Append-Only)
+-- Log, Açık Rıza ve İmha Kanıt Tablolarında UPDATE / DELETE / TRUNCATE Engeli (Append-Only)
 CREATE OR REPLACE FUNCTION prevent_audit_mutation() RETURNS trigger AS $$
 BEGIN
-    RAISE EXCEPTION 'KVKK 2018/10 & TCK 138: Denetim ve imha kayıtları değiştirilemez veya silinemez!';
+    RAISE EXCEPTION 'KVKK 2018/10 & TCK 138: Denetim, açık rıza ve imha kayıtları değiştirilemez veya silinemez!';
 END;
 $$ LANGUAGE plpgsql;
 
@@ -188,15 +219,45 @@ CREATE TRIGGER trg_immutable_access_log
     BEFORE UPDATE OR DELETE ON erisim_denetim_loglari
     FOR EACH ROW EXECUTE FUNCTION prevent_audit_mutation();
 
+DROP TRIGGER IF EXISTS trg_immutable_access_log_truncate ON erisim_denetim_loglari;
+CREATE TRIGGER trg_immutable_access_log_truncate
+    BEFORE TRUNCATE ON erisim_denetim_loglari
+    FOR EACH STATEMENT EXECUTE FUNCTION prevent_audit_mutation();
+
 DROP TRIGGER IF EXISTS trg_immutable_destruction_log ON imha_denetim_kayitlari;
 CREATE TRIGGER trg_immutable_destruction_log
     BEFORE UPDATE OR DELETE ON imha_denetim_kayitlari
     FOR EACH ROW EXECUTE FUNCTION prevent_audit_mutation();
 
--- 8. KALICI OTURUM İPTALİ & TEK KULLANIMLIK SMS KANITI (ANTI-REPLAY) TABLOSU
+DROP TRIGGER IF EXISTS trg_immutable_destruction_log_truncate ON imha_denetim_kayitlari;
+CREATE TRIGGER trg_immutable_destruction_log_truncate
+    BEFORE TRUNCATE ON imha_denetim_kayitlari
+    FOR EACH STATEMENT EXECUTE FUNCTION prevent_audit_mutation();
+
+DROP TRIGGER IF EXISTS trg_immutable_kvkk_consent ON kvkk_acik_riza_kayitlari;
+CREATE TRIGGER trg_immutable_kvkk_consent
+    BEFORE UPDATE OR DELETE ON kvkk_acik_riza_kayitlari
+    FOR EACH ROW EXECUTE FUNCTION prevent_audit_mutation();
+
+DROP TRIGGER IF EXISTS trg_immutable_kvkk_consent_truncate ON kvkk_acik_riza_kayitlari;
+CREATE TRIGGER trg_immutable_kvkk_consent_truncate
+    BEFORE TRUNCATE ON kvkk_acik_riza_kayitlari
+    FOR EACH STATEMENT EXECUTE FUNCTION prevent_audit_mutation();
+
+-- 8. KALICI OTURUM İPTALİ & TEK KULLANIMLIK OTP KANITI (ANTI-REPLAY) TABLOSU
 CREATE TABLE IF NOT EXISTS guvenlik_iptal_kayitlari (
     token_key VARCHAR(96) PRIMARY KEY,
     token_type VARCHAR(24) NOT NULL,
     expires_at TIMESTAMPTZ NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_guvenlik_iptal_exp ON guvenlik_iptal_kayitlari (expires_at);
+
+-- 9. PERFORMANS & ANTI-FULL-SCAN İNDEKSLERİ
+CREATE INDEX IF NOT EXISTS idx_kullanici_gender_looking_created
+    ON kullanici_profilleri (gender, looking_for, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_eslesme_receiver_sender
+    ON eslesme_ve_iletisim_onaylari (receiver_alias, sender_alias);
+CREATE INDEX IF NOT EXISTS idx_erisim_log_token_date
+    ON erisim_denetim_loglari (blind_user_token, logged_at DESC);
+CREATE INDEX IF NOT EXISTS idx_kvkk_consent_token
+    ON kvkk_acik_riza_kayitlari (blind_user_token);

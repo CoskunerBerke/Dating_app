@@ -45,11 +45,18 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function buildXComposeIntentUrl(text) {
-  return `https://x.com/intent/tweet?text=${encodeURIComponent(text)}`;
+function encodeRfc3986(str) {
+  return encodeURIComponent(String(str || '')).replace(
+    /[!'()*]/g,
+    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`
+  );
 }
 
-function formatDraftHtml(draft, headerLabel = 'Yeni X Taslağı') {
+export function buildXComposeIntentUrl(text) {
+  return `https://x.com/intent/tweet?text=${encodeRfc3986(text)}`;
+}
+
+export function formatDraftHtml(draft, headerLabel = 'Yeni X Taslağı') {
   const catName = CATEGORY_TITLES[draft.category] || draft.category || 'Genel';
   const sourceTag = draft.source === 'ai' ? 'AI' : 'Hazır Havuz';
 
@@ -60,6 +67,13 @@ function formatDraftHtml(draft, headerLabel = 'Yeni X Taslağı') {
     '',
     '<i>Metne tek dokunuşla kopyala veya X’te Aç butonuna bas.</i>',
   ];
+
+  if (draft.customTopicFallback) {
+    lines.push(
+      '',
+      `<i>Not: Gemini AI şu an kullanılamadığı için özel konu yerine hazır havuzdan taze bir taslak seçildi.</i>`
+    );
+  }
 
   if (draft.replyText) {
     lines.push(
@@ -72,18 +86,36 @@ function formatDraftHtml(draft, headerLabel = 'Yeni X Taslağı') {
 }
 
 function buildDraftKeyboard(draft) {
+  const intentUrl = buildXComposeIntentUrl(draft.text);
+  const topRow =
+    intentUrl.length <= 1024
+      ? [
+          { text: "X'te Aç & Paylaş", url: intentUrl },
+          { text: 'Yeniden Yaz', callback_data: `regen:${draft.id}` },
+        ]
+      : [{ text: 'Yeniden Yaz', callback_data: `regen:${draft.id}` }];
+
   return {
     inline_keyboard: [
-      [
-        { text: "X'te Aç & Paylaş", url: buildXComposeIntentUrl(draft.text) },
-        { text: 'Yeniden Yaz', callback_data: `regen:${draft.id}` },
-      ],
+      topRow,
       [
         { text: 'Paylaştım', callback_data: `done:${draft.id}` },
         { text: 'Geç', callback_data: `reject:${draft.id}` },
       ],
     ],
   };
+}
+
+async function safeEditMessageText(token, chatId, messageId, text, opts = {}) {
+  try {
+    await tgEditMessageText(token, chatId, messageId, text, opts);
+  } catch (err) {
+    const msg = String(err?.message || '');
+    if (msg.includes('message is not modified') || msg.includes('message to edit not found')) {
+      return;
+    }
+    throw err;
+  }
 }
 
 function savePendingDraft(draft) {
@@ -122,7 +154,8 @@ async function sendDrafts(
     if (customTopic) draft.customTopic = customTopic;
     savePendingDraft(draft);
 
-    const label = count > 1 ? `${titlePrefix} #${i + 1}/${count}` : titlePrefix;
+    const effectivePrefix = draft.customTopicFallback ? 'Yedek Havuz Taslağı' : titlePrefix;
+    const label = count > 1 ? `${effectivePrefix} #${i + 1}/${count}` : effectivePrefix;
     await tgSendMessage(token, chatId, formatDraftHtml(draft, label), {
       parseMode: 'HTML',
       replyMarkup: buildDraftKeyboard(draft),
@@ -179,7 +212,7 @@ async function handleCallbackQuery(token, adminChatId, cq) {
       delete s.pendingDrafts[draftId];
     });
     await tgAnswerCallbackQuery(token, cq.id, 'Geçildi.');
-    await tgEditMessageText(
+    await safeEditMessageText(
       token,
       adminChatId,
       messageId,
@@ -194,8 +227,15 @@ async function handleCallbackQuery(token, adminChatId, cq) {
     mutateStateLocked((s) => {
       delete s.pendingDrafts[draftId];
       const trackId = draft.sourceId || draft.id;
-      if (!s.postedIds.includes(trackId)) s.postedIds.push(trackId);
+      if (draft.sourceId && !s.postedIds.includes(draft.sourceId)) {
+        s.postedIds.push(draft.sourceId);
+      }
       s.dailyCounts[todayKey] = Number(s.dailyCounts[todayKey] || 0) + 1;
+      const dateKeys = Object.keys(s.dailyCounts).sort();
+      while (dateKeys.length > 30) {
+        const oldest = dateKeys.shift();
+        if (oldest) delete s.dailyCounts[oldest];
+      }
       s.lastPostedAt = new Date().toISOString();
       s.history.push({
         id: trackId,
@@ -206,7 +246,7 @@ async function handleCallbackQuery(token, adminChatId, cq) {
       if (s.history.length > 200) s.history = s.history.slice(-200);
     });
     await tgAnswerCallbackQuery(token, cq.id, 'Kaydedildi, bir daha tekrar edilmez.');
-    await tgEditMessageText(
+    await safeEditMessageText(
       token,
       adminChatId,
       messageId,
@@ -229,7 +269,7 @@ async function handleCallbackQuery(token, adminChatId, cq) {
       nextDraft.id = draftId;
       if (draft.customTopic) nextDraft.customTopic = draft.customTopic;
       savePendingDraft(nextDraft);
-      await tgEditMessageText(
+      await safeEditMessageText(
         token,
         adminChatId,
         messageId,
@@ -245,6 +285,19 @@ async function handleCallbackQuery(token, adminChatId, cq) {
   }
 }
 
+export const HELP_HTML_MESSAGE = [
+  '<b>BuDevir X Taslak Asistanı hazır (0 TL).</b>',
+  '',
+  'Her gün <b>10:30 · 16:30 · 21:30</b> saatlerinde sana taze, doğal taslaklar yollarım. İstediğin an şunları yazabilirsin:',
+  '',
+  '/yeni — 1 rastgele doğal taslak üret',
+  '/taslaklar — 3 farklı kategoriden taslak üret',
+  '/konu &lt;konu&gt; — Yazdığın konuda doğal post üret (ör: /konu ilk buluşma hesabı)',
+  '/durum — İstatistik ve AI durumu',
+  '',
+  '<i>İpucu: Direkt herhangi bir konu yazsan da o konuda taslak çıkarırım.</i>',
+].join('\n');
+
 async function handleTextMessage(token, adminChatId, msg) {
   const fromChatId = String(msg.chat?.id || '');
   if (fromChatId !== String(adminChatId)) return;
@@ -252,67 +305,61 @@ async function handleTextMessage(token, adminChatId, msg) {
   const text = String(msg.text || '').trim();
   if (!text) return;
 
-  if (text === '/start' || text === '/yardim' || text === '/help') {
+  try {
+    if (/^\/(start|yardim|help)(?:@\w+)?$/i.test(text)) {
+      await tgSendMessage(token, adminChatId, HELP_HTML_MESSAGE, { parseMode: 'HTML' });
+      return;
+    }
+
+    if (/^\/(durum|status)(?:@\w+)?$/i.test(text)) {
+      await handleStatusCommand(token, adminChatId);
+      return;
+    }
+
+    if (/^\/yeni(?:@\w+)?$/i.test(text)) {
+      await sendDrafts(token, adminChatId, { count: 1, titlePrefix: 'Taze X Taslağı' });
+      return;
+    }
+
+    if (/^\/taslaklar(?:@\w+)?$/i.test(text)) {
+      await sendDrafts(token, adminChatId, { count: 3, titlePrefix: 'Günün Taslağı' });
+      return;
+    }
+
+    const konuMatch = text.match(/^\/konu(?:@\w+)?(?:\s+([\s\S]+))?$/i);
+    if (konuMatch) {
+      const topic = String(konuMatch[1] || '').trim().slice(0, 120);
+      if (!topic) {
+        await tgSendMessage(
+          token,
+          adminChatId,
+          'Kullanım: /konu <konu>\nÖrnek: /konu ilk buluşmada telefona bakanlar'
+        );
+        return;
+      }
+      await sendDrafts(token, adminChatId, {
+        count: 1,
+        titlePrefix: 'Konuna Özel Taslak',
+        customTopic: topic,
+      });
+      return;
+    }
+
+    // Bilinmeyen /komut yerine yalnızca düz metin geldiğinde konu olarak ele al
+    if (!text.startsWith('/')) {
+      await sendDrafts(token, adminChatId, {
+        count: 1,
+        titlePrefix: 'Konuna Özel Taslak',
+        customTopic: text.slice(0, 120),
+      });
+    }
+  } catch (err) {
+    console.error('[BUDEVİR TG] Komut işleme hatası:', err.message);
     await tgSendMessage(
       token,
       adminChatId,
-      [
-        '<b>BuDevir X Taslak Asistanı hazır (0 TL).</b>',
-        '',
-        'Her gün <b>10:30 · 16:30 · 21:30</b> saatlerinde sana taze, doğal taslaklar yollarım. İstediğin an şunları yazabilirsin:',
-        '',
-        '/yeni — 1 rastgele doğal taslak üret',
-        '/taslaklar — 3 farklı kategoriden taslak üret',
-        '/konu <konu> — Yazdığın konuda doğal post üret (ör: /konu ilk buluşma hesabı)',
-        '/durum — İstatistik ve AI durumu',
-        '',
-        '<i>İpucu: Direkt herhangi bir konu yazsan da o konuda taslak çıkarırım.</i>',
-      ].join('\n'),
-      { parseMode: 'HTML' }
-    );
-    return;
-  }
-
-  if (text === '/durum' || text === '/status') {
-    await handleStatusCommand(token, adminChatId);
-    return;
-  }
-
-  if (text === '/yeni') {
-    await sendDrafts(token, adminChatId, { count: 1, titlePrefix: 'Taze X Taslağı' });
-    return;
-  }
-
-  if (text === '/taslaklar') {
-    await sendDrafts(token, adminChatId, { count: 3, titlePrefix: 'Günün Taslağı' });
-    return;
-  }
-
-  if (text.startsWith('/konu')) {
-    const topic = text.replace(/^\/konu(@\w+)?\s*/i, '').trim();
-    if (!topic) {
-      await tgSendMessage(
-        token,
-        adminChatId,
-        'Kullanım: /konu <konu>\nÖrnek: /konu ilk buluşmada telefona bakanlar'
-      );
-      return;
-    }
-    await sendDrafts(token, adminChatId, {
-      count: 1,
-      titlePrefix: 'Konuna Özel Taslak',
-      customTopic: topic,
-    });
-    return;
-  }
-
-  // Komut olmadan düz metin yazıldıysa o konuda doğal X taslağı üret
-  if (!text.startsWith('/')) {
-    await sendDrafts(token, adminChatId, {
-      count: 1,
-      titlePrefix: 'Konuna Özel Taslak',
-      customTopic: text.slice(0, 120),
-    });
+      `İşlem tamamlanamadı: ${err.message}`
+    ).catch(() => {});
   }
 }
 
@@ -372,8 +419,10 @@ async function runPollingLoop() {
   );
 
   let running = true;
+  const shutdownController = new AbortController();
   const stop = () => {
     running = false;
+    shutdownController.abort();
   };
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);
@@ -382,21 +431,25 @@ async function runPollingLoop() {
 
   while (running) {
     try {
-      const updates = await tgGetUpdates(token, offset, 25);
+      const updates = await tgGetUpdates(token, offset, 25, shutdownController.signal);
       for (const u of updates || []) {
         offset = Number(u.update_id) + 1;
         mutateStateLocked((s) => {
           s.telegramUpdateOffset = offset;
         });
 
-        if (u.callback_query) {
-          await handleCallbackQuery(token, adminChatId, u.callback_query);
-        } else if (u.message) {
-          await handleTextMessage(token, adminChatId, u.message);
+        try {
+          if (u.callback_query) {
+            await handleCallbackQuery(token, adminChatId, u.callback_query);
+          } else if (u.message) {
+            await handleTextMessage(token, adminChatId, u.message);
+          }
+        } catch (handlerErr) {
+          console.error('[BUDEVİR TG] Güncelleme işleme hatası:', handlerErr.message);
         }
       }
     } catch (err) {
-      if (!running) break;
+      if (!running || shutdownController.signal.aborted) break;
       console.error('[BUDEVİR TG] Polling hatası (5 sn sonra tekrar):', err.message);
       await sleep(5_000);
     }
@@ -404,8 +457,17 @@ async function runPollingLoop() {
   console.log('[BUDEVİR TG] Bot temiz şekilde durduruldu.');
 }
 
+const ALLOWED_CLI_FLAGS = new Set(['--whoami', '--send-slot', '--send-daily-brief']);
+
 async function main() {
-  const args = new Set(process.argv.slice(2));
+  const rawArgs = process.argv.slice(2);
+  const unknownArgs = rawArgs.filter((a) => !ALLOWED_CLI_FLAGS.has(a));
+  if (unknownArgs.length > 0) {
+    throw new Error(
+      `Bilinmeyen parametre: ${unknownArgs.join(', ')}. Geçerli seçenekler: --whoami, --send-slot, --send-daily-brief (veya parametresiz dinleme modu).`
+    );
+  }
+  const args = new Set(rawArgs);
   if (args.has('--whoami')) {
     await runWhoami();
     return;

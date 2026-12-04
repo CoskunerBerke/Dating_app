@@ -2,15 +2,15 @@
 set -euo pipefail
 
 # =============================================================================
-# MİZAN / BUDEVİR — %100 TÜRKİYE SUNUCUSU (UBUNTU 22.04 / 24.04) TEK KOMUT KURULUM
+# BUDEVİR (budevir.com) — %100 TÜRKİYE SUNUCUSU (UBUNTU 22.04 / 24.04) KURULUM
 # Uygun Platformlar: Radore İstanbul, Huawei Cloud TR-West-1, Turkcell Bulut, İsimtescil TR VDS
 # Kurulan Güvenlik Katmanları:
-#   - UFW Firewall (Yalnızca 22, 80, 443 açık; 5432 ve 4000 internete %100 kapalı)
-#   - Fail2Ban (SSH Brute-Force otomatik engelleme)
-#   - OpenSSL CSPRNG 256-bit Master Key & HMAC Secret üretimi (chmod 600)
-#   - Docker Compose: İzole PostgreSQL 16 + Non-Root Read-Only API
-#   - Sertleştirilmiş Nginx TLS 1.3 + Ücretsiz Otomatik Yenilenen Certbot SSL
-#   - Her gece 03:00'te AES-256 şifreli otomatik veritabanı yedekleme cron görevi
+#   - UFW Firewall (Aktif SSH portu, 80, 443 açık; 5432 ve 4000 internete %100 kapalı)
+#   - Fail2Ban (systemd SSH + Nginx 444/429 koruması)
+#   - OpenSSL CSPRNG 256-bit Master Key & HMAC Secret üretimi (umask 077 / chmod 600)
+#   - Docker Compose: İnternetsiz PostgreSQL 16 + Non-Root Read-Only API
+#   - Sertleştirilmiş Nginx TLS 1.3 + Certbot deploy-hook otomatik yenileme
+#   - Europe/Istanbul saat dilimi + Her gece 03:00 şifreli otomatik veritabanı yedeği
 # =============================================================================
 
 if [[ $EUID -ne 0 ]]; then
@@ -24,10 +24,10 @@ echo "=================================================================="
 
 read -rp "1) Alan adınız (Örn: budevir.com): " DOMAIN_NAME
 read -rp "2) SSL bildirim e-posta adresiniz: " SSL_EMAIL
-read -rp "3) Netgsm Kullanıcı Kodu (Şimdilik boş bırakılabilir): " NETGSM_USERCODE
-read -rsp "4) Netgsm Şifresi (Şimdilik boş bırakılabilir): " NETGSM_PASSWORD
+read -rp "3) SMTP Sunucusu (Örn: mail.budevir.com): " SMTP_HOST
+read -rp "4) SMTP Kullanıcı Adı (Örn: dogrulama@budevir.com): " SMTP_USER
+read -rsp "5) SMTP Şifresi: " SMTP_PASS
 echo ""
-read -rp "5) Netgsm Başlık / MsgHeader (Şimdilik boş bırakılabilir): " NETGSM_MSGHEADER
 
 DOMAIN_NAME="${DOMAIN_NAME#https://}"
 DOMAIN_NAME="${DOMAIN_NAME#http://}"
@@ -39,11 +39,20 @@ if [[ -z "$DOMAIN_NAME" || -z "$SSL_EMAIL" ]]; then
   exit 1
 fi
 
+if [[ ! "$DOMAIN_NAME" =~ ^[a-zA-Z0-9.-]+$ ]]; then
+  echo "HATA: Geçersiz alan adı formatı: $DOMAIN_NAME"
+  exit 1
+fi
+
 echo ""
-echo "[1/7] Sistem güncelleniyor ve güvenlik paketleri kuruluyor..."
+echo "[1/7] Saat dilimi ayarlanıyor ve güvenlik paketleri kuruluyor..."
+if command -v timedatectl >/dev/null 2>&1; then
+  timedatectl set-timezone Europe/Istanbul || true
+fi
+
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq ufw fail2ban nginx certbot python3-certbot-nginx curl ca-certificates gnupg openssl docker.io
+apt-get install -y -qq ufw fail2ban python3-systemd nginx certbot python3-certbot-nginx curl ca-certificates gnupg openssl docker.io logrotate
 
 # Docker Compose v2 kontrolü (Ubuntu 22.04 ve 24.04 tam uyumlu)
 if ! docker compose version >/dev/null 2>&1; then
@@ -55,16 +64,22 @@ if ! docker compose version >/dev/null 2>&1; then
   }
 fi
 
-# Node.js 22 LTS kurulumu (Statik frontend derlemesi için)
-if ! command -v node >/dev/null 2>&1; then
+# Node.js 22+ LTS kontrolü ve kurulumu
+NODE_MAJOR=0
+if command -v node >/dev/null 2>&1; then
+  NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
+fi
+if [[ "$NODE_MAJOR" -lt 22 ]]; then
   curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
   apt-get install -y -qq nodejs
 fi
 
-echo "[2/7] UFW Güvenlik Duvarı ve Fail2Ban kilitleniyor..."
+echo "[2/7] UFW Güvenlik Duvarı ve servisler kilitleniyor..."
+SSH_PORT="$(sshd -T 2>/dev/null | awk '$1=="port"{print $2; exit}' || echo 22)"
+SSH_PORT="${SSH_PORT:-22}"
 ufw default deny incoming
 ufw default allow outgoing
-ufw allow 22/tcp
+ufw allow "${SSH_PORT}/tcp"
 ufw allow 80/tcp
 ufw allow 443/tcp
 ufw --force enable
@@ -72,6 +87,7 @@ ufw --force enable
 systemctl enable --now fail2ban
 systemctl enable --now docker
 systemctl enable --now nginx
+systemctl restart cron || true
 
 echo "[3/7] Arayüz derleniyor ve kriptografik 256-bit anahtarlar üretiliyor..."
 APP_DIR="/var/www/mizan"
@@ -85,29 +101,33 @@ cd "$APP_DIR"
 npm ci --no-audit --no-fund
 npm run build
 
-# Mevcut .env varsa anahtarları koru, yoksa taze 256-bit anahtar üret
+# Mevcut .env varsa anahtarları koru, yoksa umask 077 ile taze 256-bit anahtar üret
 if [[ ! -f "$APP_DIR/deploy/.env" ]]; then
   POSTGRES_PASSWORD="$(openssl rand -hex 20)"
   VAULT_MASTER_KEY_HEX="$(openssl rand -hex 32)"
   SMS_HMAC_SECRET="$(openssl rand -hex 32)"
   BACKUP_PASSPHRASE="$(openssl rand -hex 32)"
+  SMTP_FROM_ADDR="${SMTP_USER:-dogrulama@${DOMAIN_NAME}}"
 
-  SMS_SANDBOX_MODE="true"
-  if [[ -n "$NETGSM_USERCODE" && -n "$NETGSM_PASSWORD" && -n "$NETGSM_MSGHEADER" ]]; then
-    SMS_SANDBOX_MODE="false"
-  fi
-
-  cat << EOF > "$APP_DIR/deploy/.env"
+  (
+    umask 077
+    cat << EOF > "$APP_DIR/deploy/.env"
 POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
 ALLOWED_ORIGIN=https://${DOMAIN_NAME},https://www.${DOMAIN_NAME}
 VAULT_MASTER_KEY_HEX=${VAULT_MASTER_KEY_HEX}
 SMS_HMAC_SECRET=${SMS_HMAC_SECRET}
-SMS_SANDBOX_MODE=${SMS_SANDBOX_MODE}
-NETGSM_USERCODE=${NETGSM_USERCODE}
-NETGSM_PASSWORD=${NETGSM_PASSWORD}
-NETGSM_MSGHEADER=${NETGSM_MSGHEADER}
+OTP_SANDBOX_MODE=false
+SMS_SANDBOX_MODE=false
+SMS_AUTH_ENABLED=false
+SMTP_HOST=${SMTP_HOST}
+SMTP_PORT=465
+SMTP_SECURE=true
+SMTP_USER=${SMTP_USER}
+SMTP_PASS=${SMTP_PASS}
+SMTP_FROM="BuDevir <${SMTP_FROM_ADDR}>"
 BACKUP_PASSPHRASE=${BACKUP_PASSPHRASE}
 EOF
+  )
   chmod 600 "$APP_DIR/deploy/.env"
 fi
 
@@ -116,7 +136,13 @@ cd "$APP_DIR/deploy"
 docker compose -f docker-compose.turkiye.yml --env-file .env up -d --build
 
 echo "[5/7] Nginx ve Ücretsiz TLS 1.3 SSL Sertifikası kuruluyor..."
-mkdir -p /var/www/certbot
+mkdir -p /var/www/certbot /etc/letsencrypt/renewal-hooks/deploy
+cat << 'EOF' > /etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh
+#!/usr/bin/env bash
+systemctl reload nginx
+EOF
+chmod 755 /etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh
+
 rm -f /etc/nginx/sites-enabled/default
 
 # 5A. Önce HTTP-only geçici blok ile Let's Encrypt sertifikasını hatasız al
@@ -130,15 +156,6 @@ server {
         root /var/www/certbot;
     }
 
-    location /api/ {
-        proxy_pass http://127.0.0.1:4000;
-        proxy_http_version 1.1;
-        proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto \$scheme;
-    }
-
     root /var/www/mizan/dist;
     index index.html;
 
@@ -150,27 +167,36 @@ EOF
 ln -sf /etc/nginx/sites-available/mizan.conf /etc/nginx/sites-enabled/mizan.conf
 nginx -t && systemctl reload nginx
 
-# 5B. Certbot SSL sertifikasını al; başarılı olursa sertleştirilmiş TLS 1.3 Nginx profilini aktifleştir
-if certbot certonly --webroot -w /var/www/certbot -d "${DOMAIN_NAME}" -d "www.${DOMAIN_NAME}" --non-interactive --agree-tos -m "${SSL_EMAIL}"; then
-  cp "$APP_DIR/deploy/nginx-turkiye-kvkk.conf" "/etc/nginx/sites-available/mizan.conf"
-  sed -i "s/SENIN_DOMAININ.com.tr/${DOMAIN_NAME}/g" "/etc/nginx/sites-available/mizan.conf"
-  nginx -t && systemctl reload nginx
-  echo "TLS 1.3 SSL sertifikası ve tam sertleştirilmiş Nginx aktif edildi!"
+# 5B. Certbot SSL sertifikasını deploy-hook ile al; başarılı olursa sertleştirilmiş TLS 1.3 Nginx + WAF kur
+if certbot certonly --webroot -w /var/www/certbot -d "${DOMAIN_NAME}" -d "www.${DOMAIN_NAME}" --deploy-hook "systemctl reload nginx" --non-interactive --agree-tos -m "${SSL_EMAIL}"; then
+  DOMAIN_NAME="${DOMAIN_NAME}" bash "$APP_DIR/deploy/update-budevir.sh"
+  echo "TLS 1.3 SSL sertifikası ve tam sertleştirilmiş Nginx/Fail2Ban aktif edildi!"
 else
   echo "UYARI: SSL alınamadı (DNS henüz bu sunucu IP'sine tam oturmamış olabilir)."
-  echo "Site şimdilik HTTP üzerinden çalışıyor. 5 dakika sonra şu komutu tekrar çalıştırın:"
-  echo "  sudo certbot certonly --webroot -w /var/www/certbot -d ${DOMAIN_NAME} -d www.${DOMAIN_NAME} --agree-tos -m ${SSL_EMAIL}"
+  echo "5 dakika sonra şu 2 komutu çalıştırarak HTTPS ve tüm güvenlik kalkanlarını açın:"
+  echo "  sudo certbot certonly --webroot -w /var/www/certbot -d ${DOMAIN_NAME} -d www.${DOMAIN_NAME} --deploy-hook 'systemctl reload nginx' --agree-tos -m ${SSL_EMAIL}"
+  echo "  sudo DOMAIN_NAME=${DOMAIN_NAME} bash ${APP_DIR}/deploy/update-budevir.sh"
 fi
 
-echo "[6/7] Günlük 03:00 AES-256 şifreli otomatik veritabanı yedekleme kuruluyor..."
+echo "[6/7] Günlük 03:00 (İstanbul) şifreli otomatik veritabanı yedekleme kuruluyor..."
 chmod +x "$APP_DIR/deploy/backup-turkiye-db.sh"
-( (crontab -l 2>/dev/null || true) | grep -v "backup-turkiye-db.sh" || true; echo "0 3 * * * /var/www/mizan/deploy/backup-turkiye-db.sh >/var/log/mizan-backup.log 2>&1" ) | crontab -
+( (crontab -l 2>/dev/null || true) | grep -v "backup-turkiye-db.sh" || true; echo "0 3 * * * /var/www/mizan/deploy/backup-turkiye-db.sh >>/var/log/mizan-backup.log 2>&1" ) | crontab -
 
 echo "[7/7] Sağlık kontrolü yapılıyor..."
-sleep 2
-curl -s http://127.0.0.1:4000/api/health || true
-
+HEALTH_OK=0
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  if curl -fsS http://127.0.0.1:4000/api/health; then
+    HEALTH_OK=1
+    break
+  fi
+  sleep 2
+done
 echo ""
+if [[ "$HEALTH_OK" -ne 1 ]]; then
+  echo "UYARI: API 20 saniye içinde yanıt vermedi, 'docker logs mizan_api_tr' ile kontrol edin." >&2
+  exit 1
+fi
+
 echo "=================================================================="
 echo "  KURULUM TAMAMLANDI! (%100 TÜRKİYE SUNUCUSU AKTİF)"
 echo "  Site Adresi: https://${DOMAIN_NAME}"

@@ -92,6 +92,7 @@ export function App() {
   const [confirmPermanentDelete, setConfirmPermanentDelete] = useState(false);
   const [isErasingAccount, setIsErasingAccount] = useState(false);
   const [eraseError, setEraseError] = useState<string | null>(null);
+  const [logoutError, setLogoutError] = useState<string | null>(null);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   const [isOffline, setIsOffline] = useState<boolean>(
@@ -117,10 +118,28 @@ export function App() {
   const suppressHistoryPushRef = useRef(false);
   const answersVersionRef = useRef(0);
   const savedVersionRef = useRef(0);
+  const saveChainRef = useRef<Promise<{ ok: boolean; sessionExpired?: boolean; errorMessage?: string }>>(
+    Promise.resolve({ ok: true })
+  );
+  const isLoadingMatchesRef = useRef(false);
+  const answersRef = useRef<Record<string, UserAnswer>>(answers);
+  answersRef.current = answers;
 
   useEffect(() => {
     enforceZeroBrowserStorageLeak();
   }, []);
+
+  // Hesap modalı açıkken Escape ile kapatma
+  useEffect(() => {
+    if (!isAccountModalOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isLoggingOut && !isErasingAccount) {
+        setIsAccountModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isAccountModalOpen, isLoggingOut, isErasingAccount]);
 
   // İnternet bağlantısı kopma / geri gelme canlı dinleyicisi
   useEffect(() => {
@@ -153,11 +172,14 @@ export function App() {
     Boolean(profile.firstName) ||
     Boolean(profile.phoneNumber) ||
     Boolean(profile.email) ||
-    Boolean(profile.serverSessionToken) ||
+    Boolean(profile.serverAuthenticated) ||
     Object.keys(answers).length > 0;
 
+  const hasRegisteredAccount =
+    profile.registrationCompleted || Boolean(profile.serverAuthenticated);
+
   const hasUnsavedWork =
-    answersDirty || (!profile.serverSessionToken && hasAnySessionData);
+    answersDirty || (!profile.serverAuthenticated && hasAnySessionData);
 
   // Yalnızca kaydedilmemiş veri varken yenileme/sekme kapatma uyarısı göster
   useEffect(() => {
@@ -247,6 +269,64 @@ export function App() {
     }
   }, []);
 
+  const loadLiveMatches = useCallback(async (isAuthenticated?: boolean) => {
+    if (!isAuthenticated) {
+      setLiveMatches([]);
+      return;
+    }
+    if (isLoadingMatchesRef.current) return;
+    isLoadingMatchesRef.current = true;
+    setIsLoadingLiveMatches(true);
+    setLiveMatchesError(null);
+    try {
+      const resp = await fetchLiveMatchesFromTurkiyeServer(true);
+      if (resp.ok) {
+        setLiveMatches(resp.matches);
+        setSessionExpiredNotice(false);
+      } else {
+        if (resp.sessionExpired) {
+          setSessionExpiredNotice(true);
+        }
+        if (resp.errorMessage) {
+          setLiveMatchesError(resp.errorMessage);
+        }
+      }
+    } finally {
+      isLoadingMatchesRef.current = false;
+      setIsLoadingLiveMatches(false);
+    }
+  }, []);
+
+  // Sıralı (serialized) cevap kaydı: paralel 3G isteklerinin eski cevapla üstüne yazmasını ve DB deadlock'unu engeller
+  const enqueueSaveAnswers = useCallback(
+    (isAuthenticated?: boolean) => {
+      const runSave = async () => {
+        const snapVersion = answersVersionRef.current;
+        if (!isAuthenticated || savedVersionRef.current >= snapVersion) {
+          return { ok: true };
+        }
+        const resp = await saveAnswersOnTurkiyeServer(true, answersRef.current);
+        if (resp.ok) {
+          if (snapVersion > savedVersionRef.current) {
+            savedVersionRef.current = snapVersion;
+          }
+          if (answersVersionRef.current === snapVersion) {
+            setAnswersDirty(false);
+          }
+          setSaveAnswersError(null);
+        } else if (resp.sessionExpired) {
+          setSessionExpiredNotice(true);
+        }
+        return resp;
+      };
+
+      const nextPromise = saveChainRef.current.then(runSave, runSave);
+      saveChainRef.current = nextPromise;
+      return nextPromise;
+    },
+    []
+  );
+
   useEffect(() => {
     const handlePopState = (ev: PopStateEvent) => {
       const targetView = ev.state?.budevirView as EntryView | undefined;
@@ -280,6 +360,15 @@ export function App() {
           ) {
             setEntryView('app');
             setActiveSection('eslesmeler');
+            if (profile.serverAuthenticated) {
+              if (answersDirty || savedVersionRef.current < answersVersionRef.current) {
+                void enqueueSaveAnswers(true).then((r) => {
+                  if (r.ok) void loadLiveMatches(true);
+                });
+              } else {
+                void loadLiveMatches(true);
+              }
+            }
           }
         }
       } finally {
@@ -288,86 +377,40 @@ export function App() {
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [isKvkkApproved, profile.registrationCompleted, questionnaireCompleted]);
+  }, [
+    isKvkkApproved,
+    profile.registrationCompleted,
+    profile.serverAuthenticated,
+    questionnaireCompleted,
+    answersDirty,
+    enqueueSaveAnswers,
+    loadLiveMatches,
+  ]);
 
-  const loadLiveMatches = useCallback(async (sessionToken?: string) => {
-    if (!sessionToken) {
-      setLiveMatches([]);
-      return;
-    }
-    setIsLoadingLiveMatches(true);
-    setLiveMatchesError(null);
-    try {
-      const resp = await fetchLiveMatchesFromTurkiyeServer(sessionToken);
-      if (resp.ok) {
-        setLiveMatches(resp.matches);
-        setSessionExpiredNotice(false);
-      } else {
-        if (resp.sessionExpired) {
-          setSessionExpiredNotice(true);
-        }
-        if (resp.errorMessage) {
-          setLiveMatchesError(resp.errorMessage);
-        }
-      }
-    } finally {
-      setIsLoadingLiveMatches(false);
-    }
-  }, []);
-
-  // Her "Sonraki Soru" geçişinde arka planda kademeli kayıt (internet/yenileme kaybını ve hızlı geçiş yarışını önler)
-  const handleAutoSaveAnswers = useCallback(async () => {
-    const snapVersion = answersVersionRef.current;
-    if (
-      !profile.serverSessionToken ||
-      (!answersDirty && savedVersionRef.current >= snapVersion)
-    ) {
-      return;
-    }
-    const resp = await saveAnswersOnTurkiyeServer(profile.serverSessionToken, answers);
-    if (resp.ok) {
-      if (snapVersion > savedVersionRef.current) {
-        savedVersionRef.current = snapVersion;
-      }
-      // Kayıt isteği sürerken kullanıcı yeni soru işaretlediyse dirty bayrağını erken kapatma
-      if (answersVersionRef.current === snapVersion) {
-        setAnswersDirty(false);
-      }
-      setSaveAnswersError(null);
-    } else if (resp.sessionExpired) {
-      setSessionExpiredNotice(true);
-    }
-  }, [profile.serverSessionToken, answersDirty, answers]);
+  // Her "Sonraki Soru" geçişinde arka planda kademeli ve sıralı kayıt
+  const handleAutoSaveAnswers = useCallback(() => {
+    if (!profile.serverAuthenticated) return;
+    if (!answersDirty && savedVersionRef.current >= answersVersionRef.current) return;
+    void enqueueSaveAnswers(true);
+  }, [profile.serverAuthenticated, answersDirty, enqueueSaveAnswers]);
 
   const syncAnswersAndOpenMatches = useCallback(async () => {
     if (isSavingAnswers) return;
     setSaveAnswersError(null);
 
-    const snapVersion = answersVersionRef.current;
-    const needsSave = answersDirty || savedVersionRef.current < snapVersion;
+    const needsSave =
+      answersDirty || savedVersionRef.current < answersVersionRef.current;
 
-    if (profile.serverSessionToken && needsSave) {
+    if (profile.serverAuthenticated && needsSave) {
       setIsSavingAnswers(true);
       try {
-        const saveResp = await saveAnswersOnTurkiyeServer(
-          profile.serverSessionToken,
-          answers
-        );
+        const saveResp = await enqueueSaveAnswers(true);
         if (!saveResp.ok) {
-          if (saveResp.sessionExpired) {
-            setSessionExpiredNotice(true);
-          }
           setSaveAnswersError(
             saveResp.errorMessage ||
               'Cevapların kaydedilemedi. Bağlantını kontrol edip tekrar dene.'
           );
           return;
-        }
-        if (snapVersion > savedVersionRef.current) {
-          savedVersionRef.current = snapVersion;
-        }
-        if (answersVersionRef.current === snapVersion) {
-          setAnswersDirty(false);
         }
       } finally {
         setIsSavingAnswers(false);
@@ -375,19 +418,22 @@ export function App() {
     }
 
     navigateToSection('eslesmeler');
-    if (profile.serverSessionToken) {
-      await loadLiveMatches(profile.serverSessionToken);
+    if (profile.serverAuthenticated) {
+      await loadLiveMatches(true);
     }
   }, [
     isSavingAnswers,
-    profile.serverSessionToken,
+    profile.serverAuthenticated,
     answersDirty,
-    answers,
+    enqueueSaveAnswers,
     loadLiveMatches,
     navigateToSection,
   ]);
 
-  const clearLocalSessionState = (returnToWelcome: boolean) => {
+  const clearLocalSessionState = (
+    returnToWelcome: boolean,
+    prefillEmailForLogin = ''
+  ) => {
     enforceZeroBrowserStorageLeak();
     answersVersionRef.current = 0;
     savedVersionRef.current = 0;
@@ -397,6 +443,8 @@ export function App() {
     setSaveAnswersError(null);
     setSessionExpiredNotice(false);
     setEraseError(null);
+    setLogoutError(null);
+    setLoginPrefillEmail(prefillEmailForLogin.trim());
     setLiveMatches([]);
     setLiveMatchesError(null);
     setConfirmPermanentDelete(false);
@@ -422,16 +470,31 @@ export function App() {
     }
   };
 
-  // Sadece Oturumu Kapat (Önce kaydedilmemiş cevapları güvenceye al, sonra oturumu iptal et)
+  // Sadece Oturumu Kapat (Fail-closed: sunucu HttpOnly çerezi iptal etmeden çıkış yapılmış saymaz)
   const handleLogoutOnly = async () => {
     if (isLoggingOut) return;
+    setLogoutError(null);
     setIsLoggingOut(true);
     skipUnloadGuardRef.current = true;
     try {
-      if (profile.serverSessionToken && answersDirty) {
-        await saveAnswersOnTurkiyeServer(profile.serverSessionToken, answers);
+      if (profile.serverAuthenticated && (answersDirty || savedVersionRef.current < answersVersionRef.current)) {
+        const saveResp = await enqueueSaveAnswers(true);
+        if (!saveResp.ok && !saveResp.sessionExpired) {
+          setLogoutError(
+            saveResp.errorMessage ||
+              'Kaydedilmemiş cevapların sunucuya gönderilemedi; bağlantını kontrol edip tekrar dene.'
+          );
+          return;
+        }
       }
-      await logoutOnTurkiyeServer(profile.serverSessionToken);
+      const logoutResp = await logoutOnTurkiyeServer(profile.serverAuthenticated);
+      if (!logoutResp.ok) {
+        setLogoutError(
+          logoutResp.errorMessage ||
+            'Oturum sunucuda kapatılamadı. Ortak cihaz güvenliği için bağlantını kontrol edip tekrar dene.'
+        );
+        return;
+      }
       clearLocalSessionState(false);
     } finally {
       setIsLoggingOut(false);
@@ -445,9 +508,14 @@ export function App() {
     setEraseError(null);
     setIsErasingAccount(true);
     try {
-      if (profile.serverSessionToken) {
-        const eraseResp = await eraseAccountOnTurkiyeServer(profile.serverSessionToken);
+      if (profile.serverAuthenticated) {
+        const eraseResp = await eraseAccountOnTurkiyeServer(true);
         if (!eraseResp.ok) {
+          if (eraseResp.sessionExpired) {
+            setSessionExpiredNotice(true);
+            setIsAccountModalOpen(false);
+            return;
+          }
           setEraseError(
             eraseResp.errorMessage ||
               'Hesap silme işlemi tamamlanamadı. Bağlantını kontrol edip tekrar dene.'
@@ -463,6 +531,45 @@ export function App() {
     }
   };
 
+  // Yeni Kayıt Başarılı (bayat closure olmadan doğrudan 9 soruya geçirir + sunucu KVKK kodunu işler)
+  const handleRegistrationComplete = useCallback(
+    (completedProfile: UserSelfProfile, consentCode?: string) => {
+      setProfile({
+        ...completedProfile,
+        registrationCompleted: true,
+      });
+      if (consentCode) {
+        setKvkkConsent((prev) => ({
+          ...prev,
+          consentId: consentCode,
+          consentTimestamp: prev.consentTimestamp || new Date().toISOString(),
+        }));
+      }
+      setLoginPrefillEmail('');
+      navigateToSection('sorular');
+    },
+    [navigateToSection]
+  );
+
+  // Mevcut Üye Profil Güncelleme Başarılı (aday listesini yeniler ve doğru ekrana geçirir)
+  const handleProfileUpdated = useCallback(
+    (updatedProfile: UserSelfProfile) => {
+      setProfile(updatedProfile);
+      const allDone =
+        QUESTIONS.filter((q) => isSingleQuestionValid(q, answersRef.current[q.id])).length ===
+        QUESTIONS.length;
+      if (allDone) {
+        navigateToSection('eslesmeler');
+        if (updatedProfile.serverAuthenticated) {
+          void loadLiveMatches(true);
+        }
+      } else {
+        navigateToSection('sorular');
+      }
+    },
+    [loadLiveMatches, navigateToSection]
+  );
+
   // Kayıtlı Üye E-posta + 6 Haneli Kod veya HttpOnly Çerezle Giriş Başarılı
   const handleLoginSuccess = useCallback(
     (result: LiveLoginResult) => {
@@ -476,7 +583,7 @@ export function App() {
         ...serverProfile,
         phoneNumber: formattedPhone,
         whatsappNumber: formattedPhone,
-        serverSessionToken: result.sessionToken,
+        serverAuthenticated: Boolean(result.authenticated ?? true),
         emailVerified: true,
         smsVerified: true,
         registrationCompleted: true,
@@ -485,7 +592,11 @@ export function App() {
       const hydratedAnswers = result.answers || {};
       answersVersionRef.current = 0;
       savedVersionRef.current = 0;
-      setKvkkConsent(createApprovedKvkkState());
+      setKvkkConsent({
+        ...createApprovedKvkkState(),
+        ...(result.consentCode ? { consentId: result.consentCode } : {}),
+        ...(result.consentTimestamp ? { consentTimestamp: result.consentTimestamp } : {}),
+      });
       setProfile(hydratedProfile);
       setAnswers(hydratedAnswers);
       setAnswersDirty(false);
@@ -512,7 +623,7 @@ export function App() {
         }
       }
       if (destSection === 'eslesmeler') {
-        void loadLiveMatches(result.sessionToken);
+        void loadLiveMatches(true);
       }
     },
     [loadLiveMatches, navigateToSection]
@@ -524,7 +635,7 @@ export function App() {
     void restoreSessionFromTurkiyeServer()
       .then((res) => {
         if (!active) return;
-        if (res.ok && res.sessionToken) {
+        if (res.ok && res.authenticated) {
           handleLoginSuccess(res);
         }
       })
@@ -635,7 +746,7 @@ export function App() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F7F7F9] text-[#111113] overflow-x-hidden">
+    <div className="min-h-screen flex flex-col bg-[#F7F7F9] text-[#111113] overflow-x-clip">
       <Navbar
         activeSection={activeSection}
         onNavigate={handleSafeNavigate}
@@ -644,9 +755,10 @@ export function App() {
         onOpenAccountModal={() => {
           setConfirmPermanentDelete(false);
           setEraseError(null);
+          setLogoutError(null);
           setIsAccountModalOpen(true);
         }}
-        hasAnySessionData={hasAnySessionData}
+        hasAnySessionData={hasRegisteredAccount}
         registrationCompleted={profile.registrationCompleted}
         questionnaireCompleted={questionnaireCompleted}
         completedQuestionsCount={completedQuestionsCount}
@@ -683,7 +795,7 @@ export function App() {
             </span>
             <button
               type="button"
-              onClick={() => clearLocalSessionState(false)}
+              onClick={() => clearLocalSessionState(false, profile.email)}
               className="px-3.5 py-1.5 rounded-md bg-[#991B1B] hover:bg-[#7F1D1D] text-white font-semibold whitespace-nowrap shrink-0 transition-colors"
             >
               Yeniden Giriş Yap
@@ -724,6 +836,8 @@ export function App() {
               if (mode === 'sorular' && !profile.registrationCompleted) return;
               navigateToSection(mode);
             }}
+            onRegistrationComplete={handleRegistrationComplete}
+            onProfileUpdated={handleProfileUpdated}
             onGoToLogin={(prefillEmail) => openLoginFlow(true, prefillEmail)}
             profile={profile}
             onUpdateProfile={setProfile}
@@ -755,11 +869,11 @@ export function App() {
               isLoadingLive={isLoadingLiveMatches}
               liveError={liveMatchesError}
               onRefreshLiveMatches={() =>
-                void loadLiveMatches(profile.serverSessionToken)
+                void loadLiveMatches(profile.serverAuthenticated)
               }
               onSendRealMatchAction={async (targetAliasCode, action, score) => {
                 const resp = await sendMatchActionToTurkiyeServer(
-                  profile.serverSessionToken,
+                  profile.serverAuthenticated,
                   targetAliasCode,
                   action,
                   score
@@ -787,12 +901,17 @@ export function App() {
       {/* Oturum Kapatma & TCK m.138 Kalıcı Hesap Silme Modalı */}
       {isAccountModalOpen && (
         <div
-          className="fixed inset-0 z-50 bg-[#111113]/55 backdrop-blur-[2px] flex items-center justify-center p-4 animate-section-enter"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isLoggingOut && !isErasingAccount) {
+              setIsAccountModalOpen(false);
+            }
+          }}
+          className="fixed inset-0 z-50 bg-[#111113]/55 backdrop-blur-[2px] flex items-center justify-center p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="account-modal-title"
         >
-          <div className="bg-white rounded-lg border border-[#D4D4D8] max-w-md w-full p-6 space-y-5">
+          <div className="bg-white rounded-lg border border-[#D4D4D8] max-w-md w-full p-6 space-y-5 animate-section-enter">
             <div className="flex items-start justify-between gap-3 border-b border-[#E5E7EB] pb-4">
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#71717A]">
@@ -807,9 +926,10 @@ export function App() {
               </div>
               <button
                 type="button"
+                disabled={isLoggingOut || isErasingAccount}
                 onClick={() => setIsAccountModalOpen(false)}
                 aria-label="Kapat"
-                className="p-1.5 rounded-md border border-[#E4E4E7] text-[#52525B] hover:text-[#111113]"
+                className="p-1.5 rounded-md border border-[#E4E4E7] text-[#52525B] hover:text-[#111113] disabled:opacity-40"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -823,6 +943,11 @@ export function App() {
               <p className="text-xs text-[#52525B] leading-relaxed">
                 Yanıtladığın sorular kaydedilir ve oturumun güvenle kapatılır. Hesabın saklanmaya devam eder; e-posta adresine gelen 6 haneli kodla dilediğin zaman kaldığın yerden giriş yapabilirsin.
               </p>
+              {logoutError && (
+                <div className="p-2.5 rounded bg-white border border-[#F2CACA] text-xs text-[#991B1B]">
+                  {logoutError}
+                </div>
+              )}
               <button
                 type="button"
                 disabled={isLoggingOut}

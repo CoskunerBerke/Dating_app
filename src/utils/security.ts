@@ -87,30 +87,39 @@ export const TURKIYE_ILLER: string[] = [
   'Ardahan',
 ];
 
-export function sanitizeUserText(input: string, maxLength = 180): string {
+export function sanitizeUserText(
+  input: string,
+  maxLength = 180,
+  allowNewlines = false
+): string {
   if (!input || typeof input !== 'string') return '';
+  const controlPattern = allowNewlines
+    ? /[\u0000-\u0009\u000B-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g
+    : /[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g;
   return input
     .normalize('NFC')
-    .replace(/[<>`"';\\]/g, '') // HTML, SQL ve attribute enjeksiyon karakterlerini temizle
+    .replace(/[<>`\\]/g, '') // HTML/script enjeksiyon karakterlerini temizle, Türkçe kesme (') korunsun
     .replace(/javascript:/gi, '')
     .replace(/data:/gi, '')
     .replace(/vbscript:/gi, '')
     .replace(/on\w+\s*=/gi, '')
     .replace(/(__proto__|constructor|prototype)/gi, '')
-    .replace(/[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g, '') // Kontrol & Bidi-spoofing karakterleri
+    .replace(controlPattern, '')
     .slice(0, maxLength);
 }
 
 export function sanitizePersonName(input: string, maxLength = 35): string {
   if (!input || typeof input !== 'string') return '';
   return sanitizeUserText(input, maxLength)
-    .replace(/[^a-zA-ZçÇğĞıİöÖşŞüÜ\s'-]/g, '')
+    .replace(/[^a-zA-ZçÇğĞıİöÖşŞüÜâÂîÎûÛ\s'-]/g, '')
     .replace(/\s{2,}/g, ' ');
 }
 
 export function formatTurkishMobileInput(input: string): string {
   let digits = input.replace(/[^0-9]/g, '');
-  if (digits.startsWith('905')) {
+  if (digits.startsWith('00905')) {
+    digits = '0' + digits.slice(4);
+  } else if (digits.startsWith('905')) {
     digits = '0' + digits.slice(2);
   } else if (digits.startsWith('5')) {
     digits = '0' + digits;
@@ -126,6 +135,9 @@ export function formatTurkishMobileInput(input: string): string {
 
 export function normalizeWhatsAppNumber(input: string): string {
   const digits = input.replace(/[^0-9]/g, '');
+  if (digits.startsWith('00905') && digits.length === 14) {
+    return digits.slice(2);
+  }
   if (digits.startsWith('905') && digits.length === 12) {
     return digits;
   }
@@ -140,7 +152,9 @@ export function normalizeWhatsAppNumber(input: string): string {
 
 export function isValidTurkishMobile(input: string): boolean {
   const norm = normalizeWhatsAppNumber(input);
-  return /^905[0-9]{9}$/.test(norm);
+  if (!/^905[0-9]{9}$/.test(norm)) return false;
+  if (/^905(\d)\1{8}$/.test(norm)) return false;
+  return true;
 }
 
 export function sanitizeEmail(input: string): string {
@@ -252,7 +266,8 @@ export function buildSafeContactUrl(
   if (channel === 'email') {
     const email = sanitizeEmail(rawValue);
     if (!isValidEmail(email)) return null;
-    return `mailto:${encodeURIComponent(email)}`;
+    // RFC 6068: mailto adresinde @ karakteri percent-encode edilmemelidir (isValidEmail zaten katı ASCII doğrular)
+    return `mailto:${email}`;
   }
   return null;
 }

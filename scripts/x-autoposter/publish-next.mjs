@@ -34,15 +34,35 @@ export { validatePostItem };
 
 const __filename = fileURLToPath(import.meta.url);
 
-const MAX_PER_DAY = Math.max(1, Math.min(5, Number(process.env.X_MAX_PER_DAY || 3)));
-const MIN_GAP_MINUTES = Math.max(60, Number(process.env.X_MIN_GAP_MINUTES || 210)); // 3.5 saat
-const SKIP_THIRD_PROB = Math.max(0, Math.min(0.8, Number(process.env.X_SKIP_THIRD_PROB ?? 0.35)));
-const JITTER_MIN_MINUTES = Math.max(0, Number(process.env.X_JITTER_MIN_MINUTES ?? 4));
+function parseBoundedNumEnv(name, fallback, min, max) {
+  const raw = process.env[name];
+  if (raw === undefined || String(raw).trim() === '') return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+const MAX_PER_DAY = Math.floor(parseBoundedNumEnv('X_MAX_PER_DAY', 3, 1, 5));
+const MIN_GAP_MINUTES = Math.floor(parseBoundedNumEnv('X_MIN_GAP_MINUTES', 210, 60, 1440)); // 3.5 saat
+const SKIP_THIRD_PROB = parseBoundedNumEnv('X_SKIP_THIRD_PROB', 0.35, 0, 0.8);
+const JITTER_MIN_MINUTES = Math.floor(parseBoundedNumEnv('X_JITTER_MIN_MINUTES', 4, 0, 120));
 const JITTER_MAX_MINUTES = Math.max(
   JITTER_MIN_MINUTES,
-  Number(process.env.X_JITTER_MAX_MINUTES ?? 47)
+  Math.floor(parseBoundedNumEnv('X_JITTER_MAX_MINUTES', 47, 0, 180))
 );
 const ALLOW_FALLBACK_QUEUE = process.env.X_FALLBACK_TO_QUEUE !== 'false';
+
+let activePublishLockToken = null;
+
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === 'EPERM';
+  }
+}
 
 function getPublishLockPath() {
   return `${getStatePath()}.publish.lock`;
@@ -55,22 +75,39 @@ function acquirePublishLock() {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   }
   if (fs.existsSync(lockPath)) {
-    const stat = fs.statSync(lockPath);
-    if (Date.now() - stat.mtimeMs > 90 * 60_000) {
-      fs.unlinkSync(lockPath);
+    try {
+      const stat = fs.statSync(lockPath);
+      const raw = fs.readFileSync(lockPath, 'utf8');
+      const ownerPid = Number(String(raw).split(/\s+/)[0]);
+      const expired = Date.now() - stat.mtimeMs > 90 * 60_000;
+      if (expired || (Number.isInteger(ownerPid) && !isPidAlive(ownerPid))) {
+        fs.unlinkSync(lockPath);
+      }
+    } catch {
+      // Başka süreç eşzamanlı silmiş olabilir
     }
   }
+  const token = `${process.pid}:${crypto.randomUUID()}`;
   const fd = fs.openSync(lockPath, 'wx', 0o600);
-  fs.writeFileSync(fd, `${process.pid}\n${new Date().toISOString()}\n`);
+  fs.writeFileSync(fd, `${process.pid}\n${token}\n${new Date().toISOString()}\n`);
   fs.closeSync(fd);
+  activePublishLockToken = token;
 }
 
 function releasePublishLock() {
+  if (!activePublishLockToken) return;
   try {
     const lockPath = getPublishLockPath();
-    if (fs.existsSync(lockPath)) fs.unlinkSync(lockPath);
+    if (fs.existsSync(lockPath)) {
+      const raw = fs.readFileSync(lockPath, 'utf8');
+      if (raw.includes(activePublishLockToken)) {
+        fs.unlinkSync(lockPath);
+      }
+    }
   } catch {
     // Sessiz geç
+  } finally {
+    activePublishLockToken = null;
   }
 }
 
@@ -159,6 +196,13 @@ async function main() {
     return;
   }
 
+  const onTermSignal = () => {
+    releasePublishLock();
+    process.exit(143);
+  };
+  process.once('SIGTERM', onTermSignal);
+  process.once('SIGINT', onTermSignal);
+
   try {
     if (!isImmediate) {
       if (todayCount >= MAX_PER_DAY) {
@@ -224,23 +268,7 @@ async function main() {
       `[BUDEVİR X] Paylaşıldı (${picked.post.id} · ${picked.origin}) -> Tweet ID: ${published.id}`
     );
 
-    let replyTweetId = null;
-    if (picked.post.replyText) {
-      const waitReplySec = isImmediate ? 6 : crypto.randomInt(45, 86);
-      console.log(`[BUDEVİR X] Alt yanıt için ${waitReplySec} sn bekleniyor...`);
-      await sleep(waitReplySec * 1000);
-      try {
-        const replyRes = await publishTweetUnified({
-          text: picked.post.replyText,
-          replyToTweetId: published.id,
-        });
-        replyTweetId = replyRes.id;
-        console.log(`[BUDEVİR X] Alt yanıt paylaşıldı -> Tweet ID: ${replyTweetId}`);
-      } catch (replyErr) {
-        console.error('[BUDEVİR X] Ana tweet atıldı ama alt yanıt gönderilemedi:', replyErr.message);
-      }
-    }
-
+    // Ana tweet gönderilir gönderilmez durumu kalıcı kaydet (alt yanıt beklemesinde SIGTERM gelirse çift post önlenir)
     mutateStateLocked((s) => {
       if (picked.origin === 'telegram_approved') {
         s.approvedQueue = (s.approvedQueue || []).filter((x) => x.id !== picked.post.id);
@@ -255,11 +283,11 @@ async function main() {
         origin: picked.origin,
         text: picked.post.text,
         tweetId: published.id,
-        replyTweetId,
+        replyTweetId: null,
         postedAt: s.lastPostedAt,
       });
       const dateKeys = Object.keys(s.dailyCounts).sort();
-      while (dateKeys.length > 14) {
+      while (dateKeys.length > 30) {
         const oldest = dateKeys.shift();
         if (oldest) delete s.dailyCounts[oldest];
       }
@@ -268,12 +296,34 @@ async function main() {
       }
     });
 
+    if (picked.post.replyText) {
+      const waitReplySec = isImmediate ? 6 : crypto.randomInt(45, 86);
+      console.log(`[BUDEVİR X] Alt yanıt için ${waitReplySec} sn bekleniyor...`);
+      await sleep(waitReplySec * 1000);
+      try {
+        const replyRes = await publishTweetUnified({
+          text: picked.post.replyText,
+          replyToTweetId: published.id,
+        });
+        const replyTweetId = replyRes.id;
+        console.log(`[BUDEVİR X] Alt yanıt paylaşıldı -> Tweet ID: ${replyTweetId}`);
+        mutateStateLocked((s) => {
+          const entry = (s.history || []).find((h) => h.tweetId === published.id);
+          if (entry) entry.replyTweetId = replyTweetId;
+        });
+      } catch (replyErr) {
+        console.error('[BUDEVİR X] Ana tweet atıldı ama alt yanıt gönderilemedi:', replyErr.message);
+      }
+    }
+
     const originNote =
       picked.origin === 'telegram_approved' ? 'Onayladığın post' : 'Yedek kuyruktan post';
     await notifyTelegramSilent(
       `${originNote} X'te yayında:\nhttps://x.com/i/status/${published.id}\n\n${picked.post.text}`
     );
   } finally {
+    process.removeListener('SIGTERM', onTermSignal);
+    process.removeListener('SIGINT', onTermSignal);
     releasePublishLock();
   }
 }

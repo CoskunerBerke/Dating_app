@@ -3,11 +3,13 @@ import React from 'react';
 interface BuDevirLogoProps {
   size?: 'sm' | 'md' | 'lg';
   inverted?: boolean;
+  className?: string;
 }
 
 export const BuDevirLogo: React.FC<BuDevirLogoProps> = ({
   size = 'md',
   inverted = false,
+  className = '',
 }) => {
   const emblemSize =
     size === 'sm' ? 'w-7 h-5' : size === 'lg' ? 'w-11 h-8' : 'w-9 h-6';
@@ -18,8 +20,10 @@ export const BuDevirLogo: React.FC<BuDevirLogoProps> = ({
       ? 'text-[27px]'
       : 'text-[22px]';
 
+  const displayClass = /\bhidden\b/.test(className) ? '' : 'inline-flex';
+
   return (
-    <div className="inline-flex items-center gap-2 select-none shrink-0">
+    <div className={`${displayClass} items-center gap-2 select-none shrink-0 ${className}`.trim()}>
       {/* Kesişen İki Halka — İki Kişinin Ortak Değer Kesişimi */}
       <svg
         xmlns="http://www.w3.org/2000/svg"

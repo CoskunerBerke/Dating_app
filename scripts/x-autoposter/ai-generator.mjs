@@ -140,8 +140,11 @@ export function pickRandomFallbackDraft(
   { preferredCategory = null, excludeIds = new Set() } = {}
 ) {
   const queue = readFallbackQueue();
+  if (queue.length === 0) return null;
+
+  const postedSet = new Set(state.postedIds || []);
   const used = new Set([
-    ...(state.postedIds || []),
+    ...postedSet,
     ...(state.approvedQueue || []).map((x) => x.sourceId || x.id),
     ...Object.values(state.pendingDrafts || {}).map((x) => x.sourceId || x.id),
     ...excludeIds,
@@ -149,11 +152,19 @@ export function pickRandomFallbackDraft(
 
   let candidates = queue.filter((item) => !used.has(item.id));
   if (candidates.length === 0) {
-    // 60'ı da tüketildiyse sadece son 15 paylaşılanı hariç tutarak rastgele taze seç
+    // pendingDrafts dolmuşsa bile önce hiç paylaşılmamış (postedIds dışı) öğelere öncelik ver
+    candidates = queue.filter((item) => !postedSet.has(item.id) && !excludeIds.has(item.id));
+  }
+  if (candidates.length === 0) {
+    // Havuzun tamamı tüketildiyse sadece son 15 paylaşılanı hariç tutarak rastgele taze seç
     const recentIds = new Set((state.history || []).slice(-15).map((h) => h.id));
     candidates = queue.filter((item) => !recentIds.has(item.id) && !excludeIds.has(item.id));
   }
+  if (candidates.length === 0) {
+    candidates = queue.filter((item) => !excludeIds.has(item.id));
+  }
   if (candidates.length === 0) candidates = queue;
+  if (candidates.length === 0) return null;
 
   if (preferredCategory) {
     const catFiltered = candidates.filter((item) => item.category === preferredCategory);
@@ -189,6 +200,10 @@ export async function generateDraftWithAiOrFallback(
     const fb = pickRandomFallbackDraft(state, { preferredCategory, excludeIds });
     if (!fb) {
       throw new Error('GEMINI_API_KEY tanımlı değil ve yedek kuyruk boş.');
+    }
+    if (customTopic) {
+      fb.customTopicFallback = true;
+      fb.fallbackReason = 'GEMINI_API_KEY tanımlı değil';
     }
     return fb;
   }
@@ -246,12 +261,12 @@ export async function generateDraftWithAiOrFallback(
 
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     model
-  )}:generateContent?key=${encodeURIComponent(geminiKey)}`;
+  )}:generateContent`;
 
   const generationConfig = {
     temperature: 0.95,
     maxOutputTokens: 800,
-    ...(model.includes('2.5') ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+    ...(model.includes('2.5-flash') ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
   };
 
   let lastError = null;
@@ -259,7 +274,10 @@ export async function generateDraftWithAiOrFallback(
     try {
       const resp = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': geminiKey,
+        },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: systemPrompt }] },
           contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
@@ -273,8 +291,15 @@ export async function generateDraftWithAiOrFallback(
         throw new Error(data?.error?.message || `Gemini HTTP ${resp.status}`);
       }
 
-      const rawText = data?.candidates?.[0]?.content?.parts
-        ?.map((p) => p.text || '')
+      const firstCandidate = data?.candidates?.[0];
+      if (firstCandidate?.finishReason && firstCandidate.finishReason !== 'STOP') {
+        lastError = new Error(`Gemini yanıtı tamamlanmadı (${firstCandidate.finishReason})`);
+        continue;
+      }
+
+      const rawText = firstCandidate?.content?.parts
+        ?.filter((p) => !p.thought && typeof p.text === 'string')
+        .map((p) => p.text)
         .join('\n');
       const cleaned = cleanAiText(rawText, category);
       const lower = cleaned.toLocaleLowerCase('tr-TR');
@@ -308,6 +333,10 @@ export async function generateDraftWithAiOrFallback(
   console.error('[BUDEVİR AI] Gemini üretimi başarısız, yedek kuyruğa geçildi:', lastError?.message);
   const fallback = pickRandomFallbackDraft(state, { preferredCategory, excludeIds });
   if (fallback) {
+    if (customTopic) {
+      fallback.customTopicFallback = true;
+      fallback.fallbackReason = lastError?.message || 'Gemini AI geçici olarak yanıt vermedi';
+    }
     return fallback;
   }
   throw lastError || new Error('AI taslak üretemedi ve yedek kuyruk boş.');

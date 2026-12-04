@@ -4,12 +4,18 @@ dist-ssr
 *.local
 .env
 .env.*
+*.env
 !.env.example
 .DS_Store
 Bilgiler.txt
 *.secrets.txt
 *.pem
 *.key
+*.bdr2
+*.enc
+*.sql.gz
+*.dump
+*.bak
 keys/
 budevir_rsa2048_*
 .x-state.json
@@ -19,3 +25,5 @@ X.txt
 X.png
 *ClientSecret*
 *sunucu_bilgiler*
+/Ekran*.png
+/budevir-x-avatar-dark.png

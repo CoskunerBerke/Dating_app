@@ -61,7 +61,7 @@ export async function registerUserOnTurkiyeServer(
   synced: boolean;
   aliasCode?: string;
   consentCode?: string;
-  sessionToken?: string;
+  authenticated?: boolean;
   alreadyRegistered?: boolean;
   proofExpired?: boolean;
   errorMessage?: string;
@@ -140,7 +140,7 @@ export async function registerUserOnTurkiyeServer(
       synced: true,
       aliasCode: data.aliasCode,
       consentCode: data.consentCode,
-      sessionToken: data.sessionToken,
+      authenticated: Boolean(data.authenticated ?? true),
     };
   } catch (err) {
     if (isLocalDevelopmentHost()) {
@@ -157,10 +157,10 @@ export async function registerUserOnTurkiyeServer(
 }
 
 export async function updateProfileOnTurkiyeServer(
-  sessionToken: string | undefined,
+  isAuthenticated: boolean | undefined,
   profile: UserSelfProfile
 ): Promise<{ ok: boolean; sessionExpired?: boolean; errorMessage?: string }> {
-  if (!sessionToken) return { ok: true };
+  if (!isAuthenticated) return { ok: true };
   if (isBrowserOffline()) {
     return {
       ok: false,
@@ -172,7 +172,6 @@ export async function updateProfileOnTurkiyeServer(
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${sessionToken}`,
         ...CLIENT_SECURITY_HEADERS,
       },
       body: JSON.stringify({
@@ -182,7 +181,6 @@ export async function updateProfileOnTurkiyeServer(
         birthDate: profile.birthDate,
         hometown: profile.hometown,
         city: profile.city,
-        gender: profile.gender,
         heightCm: profile.heightCm,
         bodyType: profile.bodyType,
         instagramHandle: profile.instagramHandle,
@@ -216,10 +214,12 @@ export async function updateProfileOnTurkiyeServer(
 
 export interface LiveLoginResult {
   ok: boolean;
+  authenticated?: boolean;
+  consentCode?: string;
+  consentTimestamp?: string;
   notRegistered?: boolean;
   proofExpired?: boolean;
   offlineFallback?: boolean;
-  sessionToken?: string;
   profile?: Partial<UserSelfProfile>;
   answers?: Record<string, UserAnswer>;
   errorMessage?: string;
@@ -271,7 +271,9 @@ export async function loginOnTurkiyeServer(
 
     return {
       ok: true,
-      sessionToken: data.sessionToken,
+      authenticated: Boolean(data.authenticated ?? true),
+      consentCode: typeof data.consentCode === 'string' ? data.consentCode : undefined,
+      consentTimestamp: typeof data.consentTimestamp === 'string' ? data.consentTimestamp : undefined,
       profile: data.profile,
       answers: data.answers || {},
     };
@@ -300,7 +302,7 @@ export async function restoreSessionFromTurkiyeServer(): Promise<LiveLoginResult
           ...CLIENT_SECURITY_HEADERS,
         },
       },
-      8_000
+      3_500
     );
     const contentType = resp.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
@@ -312,7 +314,9 @@ export async function restoreSessionFromTurkiyeServer(): Promise<LiveLoginResult
     }
     return {
       ok: true,
-      sessionToken: data.sessionToken,
+      authenticated: true,
+      consentCode: typeof data.consentCode === 'string' ? data.consentCode : undefined,
+      consentTimestamp: typeof data.consentTimestamp === 'string' ? data.consentTimestamp : undefined,
       profile: data.profile,
       answers: data.answers || {},
     };
@@ -322,33 +326,60 @@ export async function restoreSessionFromTurkiyeServer(): Promise<LiveLoginResult
 }
 
 export async function logoutOnTurkiyeServer(
-  sessionToken: string | undefined
-): Promise<void> {
-  if (!sessionToken || isBrowserOffline()) return;
+  isAuthenticated: boolean | undefined
+): Promise<{ ok: boolean; errorMessage?: string }> {
+  if (!isAuthenticated) return { ok: true };
+  if (isBrowserOffline()) {
+    return {
+      ok: false,
+      errorMessage:
+        'İnternet bağlantısı yok. Çıkış işlemi sunucuda tamamlanmadan güvenli oturum çerezi kapatılamaz; bağlantın gelince tekrar dene.',
+    };
+  }
   try {
-    await fetchWithTimeout(
+    const resp = await fetchWithTimeout(
       '/api/logout',
       {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${sessionToken}`,
           ...CLIENT_SECURITY_HEADERS,
         },
         body: JSON.stringify({}),
       },
-      6_000
+      8_000
     );
-  } catch {
-    // Sessiz çıkış
+    const contentType = resp.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      return {
+        ok: false,
+        errorMessage: 'Çıkış isteği sunucuda doğrulanamadı. Lütfen tekrar dene.',
+      };
+    }
+    const data = await resp.json();
+    if (!resp.ok || !data.ok || !data.loggedOut) {
+      return {
+        ok: false,
+        errorMessage: data?.error || 'Oturum kapatılamadı. Lütfen tekrar dene.',
+      };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      errorMessage: formatNetworkError(
+        err,
+        'Sunucuya ulaşılamadığı için oturum güvenli şekilde kapatılamadı. Lütfen tekrar dene.'
+      ),
+    };
   }
 }
 
 export async function saveAnswersOnTurkiyeServer(
-  sessionToken: string | undefined,
+  isAuthenticated: boolean | undefined,
   answers: Record<string, UserAnswer>
 ): Promise<{ ok: boolean; sessionExpired?: boolean; errorMessage?: string }> {
-  if (!sessionToken) return { ok: true };
+  if (!isAuthenticated) return { ok: true };
   if (isBrowserOffline()) {
     return {
       ok: false,
@@ -363,7 +394,6 @@ export async function saveAnswersOnTurkiyeServer(
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${sessionToken}`,
         ...CLIENT_SECURITY_HEADERS,
       },
       body: JSON.stringify({
@@ -399,14 +429,14 @@ export async function saveAnswersOnTurkiyeServer(
 }
 
 export async function fetchLiveMatchesFromTurkiyeServer(
-  sessionToken: string | undefined
+  isAuthenticated: boolean | undefined
 ): Promise<{
   ok: boolean;
   sessionExpired?: boolean;
   matches: MatchAnalysisResult[];
   errorMessage?: string;
 }> {
-  if (!sessionToken) {
+  if (!isAuthenticated) {
     return { ok: false, matches: [] };
   }
   if (isBrowserOffline()) {
@@ -420,7 +450,6 @@ export async function fetchLiveMatchesFromTurkiyeServer(
     const resp = await fetchWithTimeout('/api/matches', {
       method: 'GET',
       headers: {
-        Authorization: `Bearer ${sessionToken}`,
         ...CLIENT_SECURITY_HEADERS,
       },
     });
@@ -458,7 +487,7 @@ export async function fetchLiveMatchesFromTurkiyeServer(
 }
 
 export async function sendMatchActionToTurkiyeServer(
-  sessionToken: string | undefined,
+  isAuthenticated: boolean | undefined,
   targetAliasCode: string,
   action: 'interested' | 'passed' | 'blocked',
   compatibilityScore: number
@@ -470,7 +499,7 @@ export async function sendMatchActionToTurkiyeServer(
   preferNotToSayTopics?: string[];
   errorMessage?: string;
 }> {
-  if (!sessionToken) {
+  if (!isAuthenticated) {
     return { ok: false, errorMessage: 'Oturum bulunamadı.' };
   }
   if (isBrowserOffline()) {
@@ -484,7 +513,6 @@ export async function sendMatchActionToTurkiyeServer(
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${sessionToken}`,
         ...CLIENT_SECURITY_HEADERS,
       },
       body: JSON.stringify({
@@ -525,9 +553,9 @@ export async function sendMatchActionToTurkiyeServer(
 }
 
 export async function eraseAccountOnTurkiyeServer(
-  sessionToken: string | undefined
-): Promise<{ ok: boolean; errorMessage?: string }> {
-  if (!sessionToken) return { ok: true };
+  isAuthenticated: boolean | undefined
+): Promise<{ ok: boolean; sessionExpired?: boolean; errorMessage?: string }> {
+  if (!isAuthenticated) return { ok: true };
   if (isBrowserOffline()) {
     return {
       ok: false,
@@ -538,14 +566,23 @@ export async function eraseAccountOnTurkiyeServer(
     const resp = await fetchWithTimeout('/api/account', {
       method: 'DELETE',
       headers: {
-        Authorization: `Bearer ${sessionToken}`,
         ...CLIENT_SECURITY_HEADERS,
       },
     });
-    if (!resp.ok) {
+    const contentType = resp.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
       return {
         ok: false,
-        errorMessage: 'Hesap silme komutu sunucuda tamamlanamadı. Lütfen tekrar dene.',
+        errorMessage: 'Hesap silme yanıtı sunucuda doğrulanamadı. Lütfen tekrar dene.',
+      };
+    }
+    const data = await resp.json();
+    if (!resp.ok || !data.ok || data.erased !== true) {
+      return {
+        ok: false,
+        sessionExpired: resp.status === 401,
+        errorMessage:
+          data?.error || 'Hesap silme komutu sunucuda tamamlanamadı. Lütfen tekrar dene.',
       };
     }
     return { ok: true };

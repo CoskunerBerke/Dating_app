@@ -32,8 +32,9 @@ export const WelcomeSection: React.FC<WelcomeSectionProps> = ({
     <div className="min-h-screen bg-white text-[#111113] flex flex-col animate-section-enter">
       {/* Sade Beyaz Üst Menü */}
       <header className="sticky top-0 z-40 w-full bg-white/95 backdrop-blur-md border-b border-neutral-200/80">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-          <BuDevirLogo size="md" />
+        <div className="max-w-6xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-4">
+          <BuDevirLogo size="sm" className="sm:hidden shrink-0" />
+          <BuDevirLogo size="md" className="hidden sm:inline-flex shrink-0" />
 
           <nav
             aria-label="Sayfa bölümleri"
@@ -60,18 +61,18 @@ export const WelcomeSection: React.FC<WelcomeSectionProps> = ({
             </button>
           </nav>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             <button
               type="button"
               onClick={onStartLogin}
-              className="px-4 py-2 rounded-lg text-sm font-semibold text-[#111113] hover:bg-neutral-100 whitespace-nowrap shrink-0 transition-colors"
+              className="px-2.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold text-[#111113] hover:bg-neutral-100 whitespace-nowrap shrink-0 transition-colors"
             >
               Giriş Yap
             </button>
             <button
               type="button"
               onClick={onStartRegister}
-              className="px-4 py-2 rounded-lg bg-[#B91C3C] hover:bg-[#9F1239] text-white text-sm font-semibold whitespace-nowrap shrink-0 transition-colors"
+              className="px-3 sm:px-4 py-2 rounded-lg bg-[#B91C3C] hover:bg-[#9F1239] text-white text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors"
             >
               Üye Ol
             </button>
@@ -177,7 +178,7 @@ export const WelcomeSection: React.FC<WelcomeSectionProps> = ({
         {/* Bölüm 2: Nasıl Çalışır? (Fotoğraflı Doğal Anlatım) */}
         <section
           id="nasil-calisir"
-          className="bg-[#F7F7F9] border-y border-neutral-200/80 py-16 sm:py-24"
+          className="scroll-mt-16 bg-[#F7F7F9] border-y border-neutral-200/80 py-16 sm:py-24"
         >
           <div className="max-w-6xl mx-auto px-4 sm:px-6">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-center">
@@ -227,7 +228,7 @@ export const WelcomeSection: React.FC<WelcomeSectionProps> = ({
         </section>
 
         {/* Bölüm 3: Net Kapanış Çağrısı */}
-        <section id="neden-budevir" className="py-16 sm:py-24 px-4 sm:px-6 bg-white">
+        <section id="neden-budevir" className="scroll-mt-16 py-16 sm:py-24 px-4 sm:px-6 bg-white">
           <div className="max-w-5xl mx-auto rounded-3xl bg-[#111113] text-white px-6 py-12 sm:px-12 sm:py-16 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-8">
             <div className="space-y-3 max-w-xl">
               <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#FB7185]">

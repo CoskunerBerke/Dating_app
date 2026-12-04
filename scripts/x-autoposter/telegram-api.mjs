@@ -9,13 +9,17 @@ export function escapeTelegramHtml(str) {
     .replace(/>/g, '&gt;');
 }
 
-async function callTelegram(token, method, payload = {}, timeoutMs = 15_000) {
+async function callTelegram(token, method, payload = {}, timeoutMs = 15_000, abortSignal = null) {
   const url = `https://api.telegram.org/bot${token}/${method}`;
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const combinedSignal = abortSignal
+    ? AbortSignal.any([timeoutSignal, abortSignal])
+    : timeoutSignal;
   const resp = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(timeoutMs),
+    signal: combinedSignal,
   });
   const data = await resp.json().catch(() => null);
   if (!resp.ok || !data?.ok) {
@@ -85,7 +89,7 @@ export async function tgAnswerCallbackQuery(token, callbackQueryId, text = '') {
   });
 }
 
-export async function tgGetUpdates(token, offset = 0, pollTimeoutSec = 25) {
+export async function tgGetUpdates(token, offset = 0, pollTimeoutSec = 25, abortSignal = null) {
   return callTelegram(
     token,
     'getUpdates',
@@ -94,7 +98,8 @@ export async function tgGetUpdates(token, offset = 0, pollTimeoutSec = 25) {
       timeout: pollTimeoutSec,
       allowed_updates: ['message', 'callback_query'],
     },
-    (pollTimeoutSec + 10) * 1000
+    (pollTimeoutSec + 10) * 1000,
+    abortSignal
   );
 }
 

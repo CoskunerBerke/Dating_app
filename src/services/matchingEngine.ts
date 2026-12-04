@@ -153,7 +153,7 @@ export function analyzeCompatibility(
   const effectiveCandTraitIds = new Set(candidate.allTraitIds);
 
   // 1. Kırmızı Kutucuk (Kesinlikle Birlikte Olmam) Kontrolü
-  evaluatedCriteriaCount += userRedExcludedIds.size + candidate.excludedTraitIds.length;
+  evaluatedCriteriaCount += userRedExcludedIds.size;
 
   if (
     userRedExcludedIds.has('alk_sosyal') &&
@@ -180,19 +180,40 @@ export function analyzeCompatibility(
     }
   }
 
-  if (
-    candidate.excludedTraitIds.includes('alk_sosyal') &&
-    userTraitIds.has('alk_gece_hayati')
-  ) {
+  const blockedByCandidate =
+    (candidate.excludedTraitIds.includes('alk_sosyal') &&
+      userTraitIds.has('alk_gece_hayati')) ||
+    candidate.excludedTraitIds.some((candRed) => userTraitIds.has(candRed));
+
+  if (blockedByCandidate) {
     blockedReasons.push('Karşı tarafın kırmızı çizgi filtresiyle uyuşmazlık tespit edildi.');
   }
 
-  for (const candRed of candidate.excludedTraitIds) {
-    if (userTraitIds.has(candRed)) {
-      blockedReasons.push('Karşı tarafın kırmızı çizgi filtresiyle uyuşmazlık tespit edildi.');
-      break;
+  const scoreClothingExpectation = (expectationId?: string, partnerStyleId?: string): number => {
+    if (
+      !expectationId ||
+      expectationId === 'prefer_not_to_say' ||
+      expectationId === 'other_custom' ||
+      !partnerStyleId ||
+      partnerStyleId === 'prefer_not_to_say' ||
+      partnerStyleId === 'other_custom'
+    ) {
+      return 28;
     }
-  }
+    if (expectationId === 'kb_karismam') return 35;
+    if (expectationId === 'kb_dengeli') return 32;
+    if (expectationId === 'kb_olculu') {
+      if (partnerStyleId === 'giy_sade_olculu' || partnerStyleId === 'giy_tesettur') return 35;
+      if (partnerStyleId === 'giy_klasik_sik' || partnerStyleId === 'giy_spor_rahat') return 30;
+      return 15;
+    }
+    if (expectationId === 'kb_tesettur') {
+      if (partnerStyleId === 'giy_tesettur') return 35;
+      if (partnerStyleId === 'giy_sade_olculu') return 24;
+      return 12;
+    }
+    return 28;
+  };
 
   // 2. Soru Bazlı + Alt Soru Bazlı Dengeli Uyum Hesaplama
   for (const q of QUESTIONS) {
@@ -201,21 +222,23 @@ export function analyzeCompatibility(
     catBucket.maxPoints += 100;
     evaluatedCriteriaCount += 2;
     const topicBundle = QUESTION_TOPIC_MAP[q.id];
+    const candMatchingOption = q.options.find((o) => candidate.allTraitIds.includes(o.id));
+    const candPreferNot = candidate.preferNotToSayTopics?.includes(q.id) ?? false;
 
     if (!ans || !ans.selectedOptionId) {
       catBucket.points += 72;
       continue;
     }
 
-    if (ans.selectedOptionId === 'prefer_not_to_say') {
-      catBucket.points += 78;
+    if (
+      ans.selectedOptionId === 'prefer_not_to_say' ||
+      candPreferNot ||
+      ans.selectedOptionId === 'other_custom'
+    ) {
+      catBucket.points += 76;
       if (topicBundle) matchedSet.add(topicBundle.main);
-      continue;
-    }
-
-    const userOptLabel = getOptionLabel(q.id, ans.selectedOptionId, ans.customOtherText);
-
-    if (candidate.allTraitIds.includes(ans.selectedOptionId)) {
+    } else if (candidate.allTraitIds.includes(ans.selectedOptionId)) {
+      const userOptLabel = getOptionLabel(q.id, ans.selectedOptionId, ans.customOtherText);
       catBucket.points += 100;
       sharedStrengths.push(`${q.categoryLabel}: İkiniz de "${userOptLabel}" çizgisindesiniz.`);
       if (topicBundle) {
@@ -223,8 +246,8 @@ export function analyzeCompatibility(
         topicBundle.subTopics.forEach((t) => matchedSet.add(t));
       }
     } else {
+      const userOptLabel = getOptionLabel(q.id, ans.selectedOptionId, ans.customOtherText);
       const userGroup = getOptionGroupTag(q.id, ans.selectedOptionId);
-      const candMatchingOption = q.options.find((o) => candidate.allTraitIds.includes(o.id));
       const candGroup = candMatchingOption?.groupTag;
 
       if (userGroup && candGroup && userGroup === candGroup) {
@@ -277,22 +300,33 @@ export function analyzeCompatibility(
     }
 
     // Alt soru (Follow-Up) puanlaması
-    const followUpEntries = Object.entries(ans.followUpSingleAnswers || {});
-    for (const [fKey, subSelectedId] of followUpEntries) {
-      if (
-        fKey.startsWith('red_') ||
-        !subSelectedId ||
-        subSelectedId === 'prefer_not_to_say' ||
-        subSelectedId === 'other_custom' ||
-        subSelectedId === 'no_restriction'
-      ) {
-        continue;
-      }
+    for (const fBlock of q.followUps) {
+      if (fBlock.mode !== 'single_select') continue;
+      const subSelectedId = ans.followUpSingleAnswers?.[fBlock.id];
+      const candSubOpt = fBlock.options.find((o) => candidate.allTraitIds.includes(o.id))?.id;
+      const uActive =
+        Boolean(subSelectedId) &&
+        subSelectedId !== 'prefer_not_to_say' &&
+        subSelectedId !== 'other_custom' &&
+        subSelectedId !== 'no_restriction';
+      const cActive = Boolean(candSubOpt);
+      if (!uActive && !cActive) continue;
+
       catBucket.maxPoints += 35;
       evaluatedCriteriaCount += 1;
-      if (candidate.allTraitIds.includes(subSelectedId)) {
+
+      if (fBlock.id === 'f_karsi_giyim_beklentisi') {
+        const s1 = scoreClothingExpectation(subSelectedId, candMatchingOption?.id);
+        const s2 = scoreClothingExpectation(candSubOpt, ans.selectedOptionId);
+        catBucket.points += Math.round((s1 + s2) / 2);
+      } else if (!uActive || !cActive) {
+        catBucket.points += 28;
+      } else if (candSubOpt === subSelectedId) {
         catBucket.points += 35;
-      } else if (NEUTRAL_FOLLOWUP_IDS.has(subSelectedId)) {
+      } else if (
+        NEUTRAL_FOLLOWUP_IDS.has(subSelectedId!) ||
+        NEUTRAL_FOLLOWUP_IDS.has(candSubOpt!)
+      ) {
         catBucket.points += 30;
       } else {
         catBucket.points += 15;

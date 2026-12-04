@@ -88,7 +88,7 @@ export function normalizeEmailInput(raw) {
     .trim()
     .toLowerCase()
     .replace(/\u0307/g, '')
-    .slice(0, 100);
+    .slice(0, 256);
 }
 
 export function isValidStrictEmail(email) {
@@ -175,9 +175,9 @@ function getSmtpTransporter() {
     auth: { user, pass },
     disableFileAccess: true,
     disableUrlAccess: true,
-    connectionTimeout: 8_000,
-    greetingTimeout: 8_000,
-    socketTimeout: 10_000,
+    connectionTimeout: 6_000,
+    greetingTimeout: 6_000,
+    socketTimeout: 8_000,
     tls: {
       rejectUnauthorized: process.env.SMTP_TLS_REJECT_UNAUTHORIZED !== 'false',
       minVersion: 'TLSv1.2',

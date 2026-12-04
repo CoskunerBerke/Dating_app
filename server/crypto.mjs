@@ -131,8 +131,12 @@ function unwrapRsa2048Dek(wrappedDekBuf) {
   const cacheKey = crypto.createHash('sha256').update(wrappedDekBuf).digest('hex');
   const now = Date.now();
   const cached = dekUnwrapCache.get(cacheKey);
-  if (cached && now <= cached.exp) {
-    return cached.dek;
+  if (cached) {
+    if (now <= cached.exp) {
+      return cached.dek;
+    }
+    cached.dek.fill(0);
+    dekUnwrapCache.delete(cacheKey);
   }
 
   const dek = crypto.privateDecrypt(
@@ -145,8 +149,20 @@ function unwrapRsa2048Dek(wrappedDekBuf) {
   );
 
   if (dekUnwrapCache.size >= MAX_DEK_CACHE_SIZE) {
-    const oldest = dekUnwrapCache.keys().next().value;
-    if (oldest !== undefined) dekUnwrapCache.delete(oldest);
+    for (const [k, v] of dekUnwrapCache.entries()) {
+      if (now > v.exp) {
+        v.dek.fill(0);
+        dekUnwrapCache.delete(k);
+      }
+    }
+    if (dekUnwrapCache.size >= MAX_DEK_CACHE_SIZE) {
+      const oldest = dekUnwrapCache.keys().next().value;
+      if (oldest !== undefined) {
+        const oldEntry = dekUnwrapCache.get(oldest);
+        if (oldEntry) oldEntry.dek.fill(0);
+        dekUnwrapCache.delete(oldest);
+      }
+    }
   }
   dekUnwrapCache.set(cacheKey, { dek, exp: now + DEK_CACHE_TTL_MS });
   return dek;

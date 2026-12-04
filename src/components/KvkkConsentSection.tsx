@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { KvkkConsentRecord } from '../types/domain';
 import { ArrowRight, Check, ChevronDown, ChevronUp, X } from 'lucide-react';
 import { generateSecureId } from '../utils/cryptoVault';
@@ -125,15 +125,27 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
     },
   ];
 
+  useEffect(() => {
+    if (mode !== 'modal' || !onClose) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [mode, onClose]);
+
   if (mode === 'modal') {
     return (
       <div
-        className="fixed inset-0 z-50 bg-[#111113]/55 backdrop-blur-[2px] flex items-center justify-center p-4 animate-section-enter"
+        onClick={(e) => {
+          if (e.target === e.currentTarget && onClose) onClose();
+        }}
+        className="fixed inset-0 z-50 bg-[#111113]/55 backdrop-blur-[2px] flex items-center justify-center p-4"
         role="dialog"
         aria-modal="true"
         aria-labelledby="kvkk-modal-title"
       >
-        <div className="bg-white rounded-lg border border-[#D4D4D8] w-full max-w-2xl max-h-[90vh] overflow-y-auto">
+        <div className="bg-white rounded-lg border border-[#D4D4D8] w-full max-w-2xl max-h-[90vh] overflow-y-auto animate-section-enter">
           <div className="px-6 py-5 border-b border-[#E5E7EB] flex items-start justify-between gap-4 sticky top-0 bg-white z-10">
             <div>
               <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#71717A]">

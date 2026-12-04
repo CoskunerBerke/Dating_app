@@ -8,6 +8,7 @@
 //      (Tarayıcı adres çubuğundaki yönlendirme linkini tırnak içinde yapıştır -> sonsuz refresh_token kaydedilir!)
 // =============================================================================
 
+import crypto from 'node:crypto';
 import {
   loadEnvFileIfPresent,
   mutateStateLocked,
@@ -70,13 +71,26 @@ async function main() {
       throw new Error('Aktif OAuth 2.0 oturumu yok. Önce --start komutunu çalıştırın.');
     }
 
+    const pendingAgeMs = Date.now() - Date.parse(String(pending.createdAt || ''));
+    if (!Number.isFinite(pendingAgeMs) || pendingAgeMs < 0 || pendingAgeMs > 15 * 60_000) {
+      mutateStateLocked((s) => {
+        s.oauth2Pending = null;
+      });
+      throw new Error('OAuth 2.0 oturumu 15 dakika süresini aştığı için iptal edildi. Lütfen --start ile yeni link oluşturun.');
+    }
+
     let code = rawInput;
-    let returnedState = pending.state;
     if (rawInput.startsWith('http://') || rawInput.startsWith('https://')) {
       const parsed = new URL(rawInput);
       code = parsed.searchParams.get('code') || '';
-      returnedState = parsed.searchParams.get('state') || '';
-      if (returnedState !== pending.state) {
+      const returnedState = parsed.searchParams.get('state') || '';
+      const expectedBuf = Buffer.from(String(pending.state), 'utf8');
+      const actualBuf = Buffer.from(String(returnedState), 'utf8');
+      if (
+        expectedBuf.length === 0 ||
+        expectedBuf.length !== actualBuf.length ||
+        !crypto.timingSafeEqual(expectedBuf, actualBuf)
+      ) {
         throw new Error('OAuth state uyuşmuyor! Lütfen --start ile yeni link oluşturup tekrar deneyin.');
       }
     }

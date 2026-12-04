@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { ArrowRight, Clock, AlertCircle, CheckCircle2, Mail } from 'lucide-react';
 import { isValidEmail, sanitizeEmail } from '../utils/security';
 import {
@@ -30,8 +30,10 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
   const [emailChallenge, setEmailChallenge] = useState<EmailOtpChallenge | null>(null);
   const [otpInput, setOtpInput] = useState('');
   const [sandboxPreviewCode, setSandboxPreviewCode] = useState<string | null>(null);
-  const [otpCooldownSec, setOtpCooldownSec] = useState(0);
-  const [otpExpirySec, setOtpExpirySec] = useState(0);
+  const [otpExpiresAtMs, setOtpExpiresAtMs] = useState<number>(0);
+  const [otpCooldownUntilMs, setOtpCooldownUntilMs] = useState<number>(0);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const cooldownByEmailRef = useRef<Record<string, number>>({});
   const [isDispatchingOtp, setIsDispatchingOtp] = useState(false);
   const [isVerifyingAndLoggingIn, setIsVerifyingAndLoggingIn] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -42,22 +44,33 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
     emailVerificationProof?: string;
   } | null>(null);
 
+  const otpCooldownSec = Math.max(0, Math.ceil((otpCooldownUntilMs - nowMs) / 1000));
+  const otpExpirySec = Math.max(0, Math.ceil((otpExpiresAtMs - nowMs) / 1000));
+
   useEffect(() => {
     if (initialEmail) {
-      setEmail(sanitizeEmail(initialEmail));
+      const clean = sanitizeEmail(initialEmail);
+      setEmail(clean);
+      setOtpCooldownUntilMs(cooldownByEmailRef.current[clean] || 0);
       setErrorMessage(null);
       setNotRegisteredOnSend(false);
     }
   }, [initialEmail]);
 
+  // Gerçek saat (wall-clock) tabanlı sayaç: mobilde Mail uygulamasına geçilince asla donmaz
   useEffect(() => {
-    if (otpCooldownSec <= 0 && otpExpirySec <= 0) return;
-    const timer = setInterval(() => {
-      setOtpCooldownSec((prev) => Math.max(0, prev - 1));
-      setOtpExpirySec((prev) => Math.max(0, prev - 1));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [otpCooldownSec, otpExpirySec]);
+    if (otpExpiresAtMs <= Date.now() && otpCooldownUntilMs <= Date.now()) return;
+    const syncNow = () => setNowMs(Date.now());
+    syncNow();
+    const timer = setInterval(syncNow, 1000);
+    window.addEventListener('focus', syncNow);
+    document.addEventListener('visibilitychange', syncNow);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', syncNow);
+      document.removeEventListener('visibilitychange', syncNow);
+    };
+  }, [otpExpiresAtMs, otpCooldownUntilMs]);
 
   const handleSendOtp = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -71,7 +84,12 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
       return;
     }
 
-    if (otpCooldownSec > 0) return;
+    const activeCooldown = cooldownByEmailRef.current[cleanEmail] || 0;
+    if (activeCooldown > Date.now()) {
+      setOtpCooldownUntilMs(activeCooldown);
+      setNowMs(Date.now());
+      return;
+    }
 
     setIsDispatchingOtp(true);
     try {
@@ -83,12 +101,15 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
         setErrorMessage(resp.errorMessage || 'Doğrulama kodu gönderilemedi.');
         return;
       }
+      const nextCooldown = Date.now() + 45_000;
+      cooldownByEmailRef.current[cleanEmail] = nextCooldown;
       setEmail(cleanEmail);
       setEmailChallenge(resp.challenge);
       setSandboxPreviewCode(resp.sandboxPreviewCode || null);
       setOtpInput('');
-      setOtpCooldownSec(45);
-      setOtpExpirySec(120);
+      setOtpCooldownUntilMs(nextCooldown);
+      setOtpExpiresAtMs(resp.challenge.expiresAtMs);
+      setNowMs(Date.now());
     } finally {
       setIsDispatchingOtp(false);
     }
@@ -112,6 +133,10 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
       setEmailChallenge(verifyResult.updatedChallenge);
 
       if (!verifyResult.verified) {
+        if (verifyResult.updatedChallenge.lockedOut) {
+          setSandboxPreviewCode(null);
+          setOtpExpiresAtMs(0);
+        }
         setErrorMessage(verifyResult.errorMessage || 'Doğrulama kodu hatalı.');
         return;
       }
@@ -150,7 +175,8 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
       if (loginResp.proofExpired) {
         setEmailChallenge(null);
         setOtpInput('');
-        setOtpExpirySec(0);
+        setSandboxPreviewCode(null);
+        setOtpExpiresAtMs(0);
       }
 
       setErrorMessage(loginResp.errorMessage || 'Giriş yapılamadı.');
@@ -224,21 +250,24 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
                   type="email"
                   maxLength={100}
                   autoComplete="email"
+                  disabled={isDispatchingOtp || isVerifyingAndLoggingIn}
                   value={email}
                   onChange={(e) => {
                     const nextEmail = sanitizeEmail(e.target.value);
                     setErrorMessage(null);
                     setNotRegisteredOnSend(false);
                     setEmail(nextEmail);
+                    setOtpCooldownUntilMs(cooldownByEmailRef.current[nextEmail] || 0);
+                    setNowMs(Date.now());
                     if (emailChallenge && nextEmail !== emailChallenge.normalizedEmail) {
                       setEmailChallenge(null);
                       setOtpInput('');
                       setSandboxPreviewCode(null);
-                      setOtpExpirySec(0);
+                      setOtpExpiresAtMs(0);
                     }
                   }}
                   placeholder="ornek@eposta.com"
-                  className="flex-1 px-3.5 py-3 text-sm rounded-xl border border-neutral-300 bg-neutral-50 font-medium text-[#111113] focus:outline-none focus:border-[#111113] focus:bg-white transition-colors"
+                  className="flex-1 px-3.5 py-3 text-base sm:text-sm rounded-xl border border-neutral-300 bg-neutral-50 font-medium text-[#111113] focus:outline-none focus:border-[#111113] focus:bg-white transition-colors"
                 />
                 <button
                   type="submit"
@@ -261,7 +290,7 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
             </form>
 
             {/* Sandbox Test Bildirimi */}
-            {sandboxPreviewCode && (
+            {sandboxPreviewCode && emailChallenge && !emailChallenge.lockedOut && (
               <div className="p-3.5 rounded-xl bg-[#111113] text-white flex flex-wrap items-center justify-between gap-3 text-xs animate-section-enter">
                 <div>
                   <span className="text-[10px] uppercase tracking-[0.12em] text-neutral-400 block">

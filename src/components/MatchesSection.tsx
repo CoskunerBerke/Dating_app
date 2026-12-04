@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   ContactPlatformChoice,
   MatchAnalysisResult,
@@ -62,11 +62,13 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
   const [unlockedPreferNotToSayById, setUnlockedPreferNotToSayById] = useState<
     Record<string, string[]>
   >({});
-  const [actionBusyId, setActionBusyId] = useState<string | null>(null);
+  const [busyById, setBusyById] = useState<Record<string, boolean>>({});
   const [actionErrorById, setActionErrorById] = useState<Record<string, string>>({});
-  const [passedIds, setPassedIds] = useState<Record<string, 'passed' | 'blocked'>>({});
+  const [livePassedIds, setLivePassedIds] = useState<Record<string, 'passed' | 'blocked'>>({});
+  const [previewPassedIds, setPreviewPassedIds] = useState<Record<string, 'passed' | 'blocked'>>({});
   const [expandedDetailIds, setExpandedDetailIds] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
 
   // Filtreler
   const [hideRedBlocked, setHideRedBlocked] = useState(true);
@@ -75,17 +77,48 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
 
   const isUsingPreview = showPreviewMode;
   const activePool = isUsingPreview ? previewMatches : liveMatches;
+  const activePassedIds = isUsingPreview ? previewPassedIds : livePassedIds;
+
+  // Canlı liste sunucudan yenilendiğinde bayat yerel iletişim/durum önbelleğini temizle
+  useEffect(() => {
+    setUnlockedLiveContacts({});
+    setUnlockedPreferNotToSayById({});
+    setContactRequests((prev) => {
+      const next: Record<string, 'none' | 'requested' | 'mutual_unlocked'> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if (!k.startsWith('UYE-')) next[k] = v;
+      }
+      return next;
+    });
+  }, [liveMatches]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const availableCities = useMemo(() => {
     const cities = Array.from(new Set(activePool.map((m) => m.candidate.city)));
     return cities.sort((a, b) => a.localeCompare(b, 'tr'));
   }, [activePool]);
 
+  const effectiveCityFilter =
+    selectedCityFilter !== 'ALL' && !availableCities.includes(selectedCityFilter)
+      ? 'ALL'
+      : selectedCityFilter;
+
+  const nonPassedPool = useMemo(
+    () => activePool.filter((m) => !activePassedIds[m.candidate.id]),
+    [activePool, activePassedIds]
+  );
+
   const visibleMatches = useMemo(() => {
-    const filtered = activePool.filter((m) => {
-      if (passedIds[m.candidate.id]) return false;
+    const filtered = nonPassedPool.filter((m) => {
       if (hideRedBlocked && m.isBlockedByRedFilter) return false;
-      if (selectedCityFilter !== 'ALL' && m.candidate.city !== selectedCityFilter) {
+      if (effectiveCityFilter !== 'ALL' && m.candidate.city !== effectiveCityFilter) {
         return false;
       }
       return true;
@@ -95,17 +128,26 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
       if (sortBy === 'age') return a.candidate.age - b.candidate.age;
       return b.overallScore - a.overallScore;
     });
-  }, [activePool, passedIds, hideRedBlocked, selectedCityFilter, sortBy]);
+  }, [nonPassedPool, hideRedBlocked, effectiveCityFilter, sortBy]);
 
-  const blockedCount = activePool.filter((m) => m.isBlockedByRedFilter).length;
-  const passedOrBlockedCount = Object.keys(passedIds).length;
+  const blockedCount = nonPassedPool.filter((m) => m.isBlockedByRedFilter).length;
+  const passedOrBlockedCount = Object.keys(previewPassedIds).length;
+
+  const setCardBusy = (id: string, busy: boolean) => {
+    setBusyById((prev) => {
+      if (busy) return { ...prev, [id]: true };
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  };
 
   const handleRequestContact = async (item: MatchAnalysisResult) => {
     const { candidate, overallScore } = item;
     setActionErrorById((prev) => ({ ...prev, [candidate.id]: '' }));
 
     if (candidate.isRealUser) {
-      setActionBusyId(candidate.id);
+      setCardBusy(candidate.id, true);
       try {
         const resp = await onSendRealMatchAction(
           candidate.poolCode,
@@ -138,7 +180,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
           }));
         }
       } finally {
-        setActionBusyId(null);
+        setCardBusy(candidate.id, false);
       }
       return;
     }
@@ -162,7 +204,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
   ) => {
     const { candidate, overallScore } = item;
     if (candidate.isRealUser) {
-      setActionBusyId(candidate.id);
+      setCardBusy(candidate.id, true);
       setActionErrorById((prev) => {
         const copy = { ...prev };
         delete copy[candidate.id];
@@ -186,10 +228,15 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
           return;
         }
       } finally {
-        setActionBusyId(null);
+        setCardBusy(candidate.id, false);
       }
+      setLivePassedIds((prev) => ({
+        ...prev,
+        [candidate.id]: action,
+      }));
+      return;
     }
-    setPassedIds((prev) => ({
+    setPreviewPassedIds((prev) => ({
       ...prev,
       [candidate.id]: action,
     }));
@@ -198,8 +245,14 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
   const handleCopyIcebreaker = async (candidateId: string, text: string) => {
     try {
       await navigator.clipboard.writeText(text.replace(/^"|"$/g, ''));
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
       setCopiedId(candidateId);
-      setTimeout(() => setCopiedId(null), 1800);
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedId(null);
+        copyTimerRef.current = null;
+      }, 1800);
     } catch {
       // Clipboard izni yoksa sessiz geç
     }
@@ -209,7 +262,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
     setHideRedBlocked(false);
     setSelectedCityFilter('ALL');
     if (isUsingPreview) {
-      setPassedIds({});
+      setPreviewPassedIds({});
     }
   };
 
@@ -219,12 +272,12 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
       <div className="bg-white rounded-lg border border-[#E4E4E7] px-5 py-4 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3.5">
           <div className="w-10 h-10 rounded-md bg-[#111113] text-[#F7F7F9] font-serif font-bold flex items-center justify-center text-lg shrink-0">
-            {profile.firstName ? profile.firstName[0].toUpperCase() : 'B'}
+            {profile.firstName ? profile.firstName[0].toLocaleUpperCase('tr-TR') : 'B'}
           </div>
           <div>
             <div className="text-sm font-semibold text-[#111113]">
               {profile.firstName}{' '}
-              {profile.lastName ? `${profile.lastName[0].toUpperCase()}.` : ''} ·{' '}
+              {profile.lastName ? `${profile.lastName[0].toLocaleUpperCase('tr-TR')}.` : ''} ·{' '}
               {profile.age} yaş · {profile.city} (Aslen {profile.hometown})
             </div>
             <div className="text-xs text-[#71717A] mt-0.5">
@@ -279,7 +332,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {!isUsingPreview && profile.serverSessionToken && (
+          {!isUsingPreview && profile.serverAuthenticated && (
             <button
               type="button"
               disabled={isLoadingLive}
@@ -300,12 +353,12 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                   type="button"
                   onClick={() => setHideRedBlocked(true)}
                   className={`px-3 py-2 text-xs font-semibold transition-colors ${
-                    hideRedBlocked
+                    hideRedBlocked || blockedCount === 0
                       ? 'bg-[#111113] text-white'
                       : 'text-[#52525B] hover:text-[#111113]'
                   }`}
                 >
-                  Uygunlar ({activePool.length - blockedCount})
+                  Uygunlar ({nonPassedPool.length - blockedCount})
                 </button>
                 {blockedCount > 0 && (
                   <button
@@ -317,14 +370,14 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                         : 'text-[#52525B] hover:text-[#111113]'
                     }`}
                   >
-                    Tümü ({activePool.length})
+                    Tümü ({nonPassedPool.length})
                   </button>
                 )}
               </div>
 
               <select
                 aria-label="Şehir filtresi"
-                value={selectedCityFilter}
+                value={effectiveCityFilter}
                 onChange={(e) => setSelectedCityFilter(e.target.value)}
                 className="px-3 py-2 rounded-md text-xs font-semibold border border-[#D4D4D8] bg-white text-[#3F3F46] focus:outline-none focus:border-[#111113]"
               >
@@ -349,7 +402,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
               {passedOrBlockedCount > 0 && isUsingPreview && (
                 <button
                   type="button"
-                  onClick={() => setPassedIds({})}
+                  onClick={() => setPreviewPassedIds({})}
                   className="px-3 py-2 rounded-md text-xs font-semibold border border-[#D4D4D8] bg-white text-[#3F3F46] inline-flex items-center gap-1 hover:border-[#111113]"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
@@ -374,8 +427,18 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
         </div>
       )}
 
-      {/* Canlı Havuz Boşsa Dürüst Durum Ekranı */}
-      {!isUsingPreview && liveMatches.length === 0 && !isLoadingLive ? (
+      {/* Yükleniyor Durumu */}
+      {!isUsingPreview && isLoadingLive && liveMatches.length === 0 ? (
+        <div className="bg-white rounded-lg border border-[#E4E4E7] p-10 text-center space-y-2">
+          <RefreshCw className="w-5 h-5 text-[#B91C3C] animate-spin mx-auto" />
+          <p className="text-sm font-semibold text-[#111113]">
+            Sana uyumlu canlı adaylar hazırlanıyor...
+          </p>
+          <p className="text-xs text-[#71717A]">
+            9 soru ve kırmızı çizgi tercihlerin sunucuda güvenle değerlendiriliyor.
+          </p>
+        </div>
+      ) : !isUsingPreview && liveMatches.length === 0 && !liveError ? (
         <div className="bg-white rounded-lg border border-[#E4E4E7] p-8 sm:p-12 text-center max-w-2xl mx-auto space-y-4">
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#B91C3C]">
             Canlı Üye Havuzu · Bu devirde bulmak zor.
@@ -387,7 +450,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
             Bu devirde iyi bir insan bulmak zor — profilin, 9 soru yanıtların ve kırmızı çizgilerin kaydedildi. Kriterlerine uyan gerçek üyeler katıldıkça burada listelenecek. Dilersen sistemin nasıl çalıştığını görmek için örnek profilleri inceleyebilirsin.
           </p>
           <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
-            {profile.serverSessionToken && (
+            {profile.serverAuthenticated && (
               <button
                 type="button"
                 onClick={onRefreshLiveMatches}
@@ -399,14 +462,17 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
             )}
             <button
               type="button"
-              onClick={() => setShowPreviewMode(true)}
+              onClick={() => {
+                setSelectedCityFilter('ALL');
+                setShowPreviewMode(true);
+              }}
               className="px-5 py-2.5 rounded-md border border-[#111113] text-[#111113] hover:bg-[#111113] hover:text-white text-xs font-semibold transition-colors"
             >
               Örnek Profilleri İncele
             </button>
           </div>
         </div>
-      ) : visibleMatches.length === 0 && !isLoadingLive ? (
+      ) : visibleMatches.length === 0 && !isLoadingLive && (!liveError || isUsingPreview) ? (
         <div className="bg-white rounded-lg border border-[#E4E4E7] p-10 text-center space-y-3">
           <p className="font-serif text-lg font-bold text-[#111113]">
             Seçtiğin filtrelere uyan aday bulunamadı.
@@ -465,7 +531,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                 : candidate.emailAddress;
 
             const isDetailExpanded = Boolean(expandedDetailIds[candidate.id]);
-            const isBusy = actionBusyId === candidate.id;
+            const isBusy = Boolean(busyById[candidate.id]);
             const rowActionError = actionErrorById[candidate.id];
 
             const safeWaUrl = effectiveWhatsapp
@@ -715,6 +781,17 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                           Karşılıklı Onay Önizlemesini Aç →
                         </button>
                       )}
+
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handlePassCandidate(item, 'blocked')}
+                          className="text-[11px] font-medium text-[#71717A] hover:text-[#991B1B] underline underline-offset-2"
+                        >
+                          İsteği iptal et ve bu kişiyi engelle
+                        </button>
+                      </div>
                     </div>
                   )}
 
@@ -778,9 +855,9 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                       </div>
 
                       <div className="space-y-1.5">
-                        {effectivePlatform === 'whatsapp' && effectiveWhatsapp && (
+                        {effectivePlatform === 'whatsapp' && safeWaUrl && (
                           <a
-                            href={safeWaUrl || '#'}
+                            href={safeWaUrl}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="w-full py-2.5 px-3 rounded bg-white text-[#111113] text-xs font-semibold flex items-center justify-between gap-2"
@@ -793,9 +870,9 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                           </a>
                         )}
 
-                        {effectivePlatform === 'instagram' && effectiveInstagram && (
+                        {effectivePlatform === 'instagram' && safeIgUrl && (
                           <a
-                            href={safeIgUrl || '#'}
+                            href={safeIgUrl}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="w-full py-2.5 px-3 rounded bg-white text-[#111113] text-xs font-semibold flex items-center justify-between gap-2"
@@ -810,9 +887,9 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                           </a>
                         )}
 
-                        {effectivePlatform === 'email' && effectiveEmail && (
+                        {effectivePlatform === 'email' && safeEmailUrl && (
                           <a
-                            href={safeEmailUrl || '#'}
+                            href={safeEmailUrl}
                             className="w-full py-2.5 px-3 rounded bg-white text-[#111113] text-xs font-semibold flex items-center justify-between gap-2"
                           >
                             <span className="flex items-center gap-2 truncate">
@@ -821,6 +898,16 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                             </span>
                             <ExternalLink className="w-3.5 h-3.5 shrink-0" />
                           </a>
+                        )}
+
+                        {!(
+                          (effectivePlatform === 'whatsapp' && safeWaUrl) ||
+                          (effectivePlatform === 'instagram' && safeIgUrl) ||
+                          (effectivePlatform === 'email' && safeEmailUrl)
+                        ) && (
+                          <div className="w-full py-2.5 px-3 rounded bg-white/10 text-neutral-200 text-xs">
+                            İletişim bilgisi şu an görüntülenemedi — yukarıdan listeyi yenilemeyi dene.
+                          </div>
                         )}
                       </div>
 

@@ -94,7 +94,7 @@ export interface UserSelfProfile {
   emailVerificationId?: string;
   emailVerificationProof?: string; // Sunucu imzalı tek kullanımlık e-posta kanıtı (RAM-only)
   smsVerified?: boolean; // Geriye dönük uyumluluk / gelecek SMS opsiyonu
-  serverSessionToken?: string; // Türkiye API oturum belirteci (RAM-only)
+  serverAuthenticated?: boolean; // HttpOnly çerezle doğrulanmış sunucu oturumu (token JS belleğinde tutulmaz)
   registrationCompleted: boolean;
   encryptedEnvelope?: EncryptedIdentityEnvelope;
 }

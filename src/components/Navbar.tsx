@@ -49,7 +49,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       id: 'sorular',
       stepNum: '2',
       label: `Sorular (${completedQuestionsCount}/${totalQuestionsCount})`,
-      mobileLabel: `Sorular (${completedQuestionsCount}/9)`,
+      mobileLabel: `Sorular (${completedQuestionsCount}/${totalQuestionsCount})`,
       unlocked: registrationCompleted,
       completed: questionnaireCompleted,
     },
@@ -65,7 +65,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   return (
     <header className="sticky top-0 z-40 w-full bg-white/95 backdrop-blur-md border-b border-neutral-200/80">
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+      <div className="max-w-5xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-4">
         <button
           type="button"
           onClick={() => {
@@ -84,7 +84,8 @@ export const Navbar: React.FC<NavbarProps> = ({
           className="flex items-center shrink-0"
           aria-label="BuDevir Ana Sayfa"
         >
-          <BuDevirLogo size="md" />
+          <BuDevirLogo size="sm" className="sm:hidden" />
+          <BuDevirLogo size="md" className="hidden sm:inline-flex" />
         </button>
 
         {/* Masaüstü 3 Adımlı Menü */}
@@ -128,12 +129,12 @@ export const Navbar: React.FC<NavbarProps> = ({
         </nav>
 
         {/* Sağ Aksiyonlar */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {!registrationCompleted && (
             <button
               type="button"
               onClick={() => onNavigate(activeSection === 'giris' ? 'kayit' : 'giris')}
-              className="px-3.5 py-2 rounded-lg bg-[#111113] hover:bg-neutral-800 text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+              className="px-2.5 sm:px-3.5 py-2 rounded-lg bg-[#111113] hover:bg-neutral-800 text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
             >
               {activeSection === 'giris' ? 'Kayıt Ol' : 'Giriş Yap'}
             </button>
@@ -142,7 +143,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           <button
             type="button"
             onClick={onOpenKvkkModal}
-            className="px-3 py-2 rounded-lg border border-neutral-200 bg-white hover:border-neutral-400 text-neutral-600 hover:text-[#111113] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+            className="px-2.5 sm:px-3 py-2 rounded-lg border border-neutral-200 bg-white hover:border-neutral-400 text-neutral-600 hover:text-[#111113] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
           >
             KVKK
           </button>
@@ -152,7 +153,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               type="button"
               onClick={onOpenAccountModal}
               title="Oturumu kapat veya hesabını kalıcı olarak sil"
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-neutral-200 bg-white hover:border-[#B91C3C] hover:text-[#B91C3C] text-neutral-600 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg border border-neutral-200 bg-white hover:border-[#B91C3C] hover:text-[#B91C3C] text-neutral-600 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
             >
               <LogOut className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden sm:inline">Hesap</span>

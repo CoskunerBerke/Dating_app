@@ -50,11 +50,14 @@ export function generateSecureId(prefix: string, byteLength = 6): string {
  * Ortak kullanılan cihazlarda veya XSS denemelerinde veri sızıntısını %100 engeller.
  */
 export function enforceZeroBrowserStorageLeak(): void {
+  if (typeof window === 'undefined') return;
   try {
-    if (typeof window !== 'undefined') {
-      window.localStorage?.clear();
-      window.sessionStorage?.clear();
-    }
+    window.localStorage?.clear();
+  } catch {
+    // Gizli sekme veya kısıtlı ortamda sessizce geç
+  }
+  try {
+    window.sessionStorage?.clear();
   } catch {
     // Gizli sekme veya kısıtlı ortamda sessizce geç
   }

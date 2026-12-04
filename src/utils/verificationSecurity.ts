@@ -311,8 +311,12 @@ export async function verifyEmailOtpCode(
       }
 
       const nextAttempts =
-        resp.status === 429 && !data?.lockedOut ? challenge.attempts : challenge.attempts + 1;
-      const locked = Boolean(data.lockedOut) || nextAttempts >= challenge.maxAttempts;
+        typeof data?.remainingAttempts === 'number'
+          ? Math.max(0, challenge.maxAttempts - data.remainingAttempts)
+          : resp.status === 429 && !data?.lockedOut
+          ? challenge.attempts
+          : challenge.attempts + 1;
+      const locked = Boolean(data?.lockedOut) || nextAttempts >= challenge.maxAttempts;
       return {
         verified: false,
         updatedChallenge: {

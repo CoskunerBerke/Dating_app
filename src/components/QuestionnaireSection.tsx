@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   ContactPlatformChoice,
   FollowUpBlock,
@@ -39,7 +39,6 @@ import {
   sanitizePersonName,
   sanitizeUserText,
 } from '../utils/security';
-import { sealIdentityWithAes256Gcm } from '../utils/cryptoVault';
 import {
   EmailOtpChallenge,
   issueSecureEmailOtpChallenge,
@@ -53,9 +52,11 @@ import {
 interface QuestionnaireSectionProps {
   stepMode: 'kayit' | 'sorular';
   onChangeStepMode: (mode: 'kayit' | 'sorular') => void;
+  onRegistrationComplete: (completedProfile: UserSelfProfile, consentCode?: string) => void;
+  onProfileUpdated: (updatedProfile: UserSelfProfile) => void;
   onGoToLogin: (prefillEmail?: string) => void;
   profile: UserSelfProfile;
-  onUpdateProfile: (updated: UserSelfProfile) => void;
+  onUpdateProfile: React.Dispatch<React.SetStateAction<UserSelfProfile>>;
   answers: Record<string, UserAnswer>;
   onUpdateAnswer: (questionId: string, updated: UserAnswer) => void;
   onAutoSaveAnswers?: () => void;
@@ -112,6 +113,8 @@ export function isSingleQuestionValid(
 export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
   stepMode,
   onChangeStepMode,
+  onRegistrationComplete,
+  onProfileUpdated,
   onGoToLogin,
   profile,
   onUpdateProfile,
@@ -128,6 +131,29 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
   onRequestKvkkModal,
   onFinishQuestionnaire,
 }) => {
+  const isEditingExistingProfile = Boolean(profile.serverAuthenticated);
+  const [editDraft, setEditDraft] = useState<UserSelfProfile>(profile);
+
+  // Mevcut üye "Profilim" sekmesini her açtığında taslağı sunucudaki güncel profilden senkronla
+  useEffect(() => {
+    if (stepMode === 'kayit' && isEditingExistingProfile) {
+      setEditDraft(profile);
+    }
+  }, [stepMode, isEditingExistingProfile, profile]);
+
+  const formProfile = isEditingExistingProfile ? editDraft : profile;
+  const updateFormProfile = (
+    updater: UserSelfProfile | ((prev: UserSelfProfile) => UserSelfProfile)
+  ) => {
+    if (isEditingExistingProfile) {
+      setEditDraft((prev) =>
+        typeof updater === 'function' ? updater(prev) : updater
+      );
+    } else {
+      onUpdateProfile(updater);
+    }
+  };
+
   const [regSubStep, setRegSubStep] = useState<1 | 2>(1);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [slideDir, setSlideDir] = useState<'next' | 'prev'>('next');
@@ -146,26 +172,37 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stepMode]);
 
-  // E-posta 6 Haneli OTP Durumları
+  // E-posta 6 Haneli OTP Durumları (gerçek saat tabanlı — mobilde Mail uygulamasına geçilince donmaz)
   const [emailChallenge, setEmailChallenge] = useState<EmailOtpChallenge | null>(null);
   const [otpInput, setOtpInput] = useState('');
   const [sandboxPreviewCode, setSandboxPreviewCode] = useState<string | null>(null);
   const [otpError, setOtpError] = useState<string | null>(null);
-  const [otpCooldownSec, setOtpCooldownSec] = useState(0);
-  const [otpExpirySec, setOtpExpirySec] = useState(0);
+  const [otpExpiresAtMs, setOtpExpiresAtMs] = useState<number>(0);
+  const [otpCooldownUntilMs, setOtpCooldownUntilMs] = useState<number>(0);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const cooldownByEmailRef = useRef<Record<string, number>>({});
   const [isDispatchingOtp, setIsDispatchingOtp] = useState(false);
   const [isVerifyingOtp, setIsVerifyingOtp] = useState(false);
 
+  const otpCooldownSec = Math.max(0, Math.ceil((otpCooldownUntilMs - nowMs) / 1000));
+  const otpExpirySec = Math.max(0, Math.ceil((otpExpiresAtMs - nowMs) / 1000));
+
   const maxAdultBirthDate = getMaxAdultBirthDateIso();
+  const minAdultBirthDate = `${new Date().getFullYear() - 90}-01-01`;
 
   useEffect(() => {
-    if (otpCooldownSec <= 0 && otpExpirySec <= 0) return;
-    const timer = setInterval(() => {
-      setOtpCooldownSec((prev) => Math.max(0, prev - 1));
-      setOtpExpirySec((prev) => Math.max(0, prev - 1));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [otpCooldownSec, otpExpirySec]);
+    if (otpExpiresAtMs <= Date.now() && otpCooldownUntilMs <= Date.now()) return;
+    const syncNow = () => setNowMs(Date.now());
+    syncNow();
+    const timer = setInterval(syncNow, 1000);
+    window.addEventListener('focus', syncNow);
+    document.addEventListener('visibilitychange', syncNow);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', syncNow);
+      document.removeEventListener('visibilitychange', syncNow);
+    };
+  }, [otpExpiresAtMs, otpCooldownUntilMs]);
 
   const currentQuestion = QUESTIONS[currentIndex] || QUESTIONS[0];
   const currentAnswer: UserAnswer = answers[currentQuestion.id] || {
@@ -212,14 +249,18 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
     setValidationError(null);
     setAlreadyRegisteredConflict(false);
 
-    const cleanEmail = sanitizeEmail(profile.email);
+    const cleanEmail = sanitizeEmail(formProfile.email);
     if (!isValidEmail(cleanEmail)) {
       setOtpError('Lütfen geçerli bir e-posta adresi gir.');
       return;
     }
 
-    if (otpCooldownSec > 0) {
-      setOtpError(`Yeni kod istemek için ${otpCooldownSec} saniye bekleyin.`);
+    const activeCooldown = cooldownByEmailRef.current[cleanEmail] || 0;
+    if (activeCooldown > Date.now()) {
+      setOtpCooldownUntilMs(activeCooldown);
+      setNowMs(Date.now());
+      const rem = Math.ceil((activeCooldown - Date.now()) / 1000);
+      setOtpError(`Yeni kod istemek için ${rem} saniye bekleyin.`);
       return;
     }
 
@@ -233,11 +274,14 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
         setOtpError(resp.errorMessage || 'Doğrulama kodu gönderilemedi.');
         return;
       }
+      const nextCooldown = Date.now() + 45_000;
+      cooldownByEmailRef.current[cleanEmail] = nextCooldown;
       setEmailChallenge(resp.challenge);
       setSandboxPreviewCode(resp.sandboxPreviewCode || null);
       setOtpInput('');
-      setOtpCooldownSec(45);
-      setOtpExpirySec(120);
+      setOtpCooldownUntilMs(nextCooldown);
+      setOtpExpiresAtMs(resp.challenge.expiresAtMs);
+      setNowMs(Date.now());
     } finally {
       setIsDispatchingOtp(false);
     }
@@ -250,16 +294,21 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
       return;
     }
 
+    const emailAtVerify = formProfile.email;
     setIsVerifyingOtp(true);
     try {
       const result = await verifyEmailOtpCode(
         emailChallenge,
         otpInput,
-        profile.email
+        emailAtVerify
       );
       setEmailChallenge(result.updatedChallenge);
 
       if (!result.verified) {
+        if (result.updatedChallenge.lockedOut) {
+          setSandboxPreviewCode(null);
+          setOtpExpiresAtMs(0);
+        }
         setOtpError(result.errorMessage || 'Doğrulama kodu hatalı.');
         return;
       }
@@ -269,8 +318,9 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
       if (result.alreadyRegistered) {
         setAlreadyRegisteredConflict(true);
         setEmailChallenge(null);
+        setSandboxPreviewCode(null);
         setOtpInput('');
-        setOtpExpirySec(0);
+        setOtpExpiresAtMs(0);
         setOtpError(
           'Bu e-posta adresi zaten aktif bir hesapta kayıtlı. Aynı e-posta ile tekrar kayıt olunamaz — lütfen "Giriş Yap" ekranından devam et.'
         );
@@ -279,14 +329,20 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
 
       setSandboxPreviewCode(null);
       setOtpInput('');
-      setOtpExpirySec(0);
-      onUpdateProfile({
-        ...profile,
-        emailVerified: true,
-        smsVerified: true,
-        emailVerificationId:
-          result.verificationId || result.updatedChallenge.challengeId,
-        emailVerificationProof: result.verificationProof,
+      setOtpExpiresAtMs(0);
+      // Fonksiyonel güncelleyici: doğrulama sürerken kullanıcının girdiği ad/soyad/doğum tarihi silinmez
+      updateFormProfile((prev) => {
+        if (sanitizeEmail(prev.email) !== sanitizeEmail(emailAtVerify)) {
+          return prev;
+        }
+        return {
+          ...prev,
+          emailVerified: true,
+          smsVerified: true,
+          emailVerificationId:
+            result.verificationId || result.updatedChallenge.challengeId,
+          emailVerificationProof: result.verificationProof,
+        };
       });
     } finally {
       setIsVerifyingOtp(false);
@@ -297,47 +353,47 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
   // DOĞRULAMALAR (1A -> 1B)
   // =========================================================================
   const validateSubStep1 = (): string | null => {
-    if (profile.firstName.trim().length < 2) {
+    if (formProfile.firstName.trim().length < 2) {
       return 'Lütfen adını gir (en az 2 harf).';
     }
-    if (profile.lastName.trim().length < 2) {
+    if (formProfile.lastName.trim().length < 2) {
       return 'Lütfen soyadını gir (en az 2 harf). Soyadın adaylara gösterilmez.';
     }
-    if (!isValidAdultBirthDate(profile.birthDate)) {
+    if (!isValidAdultBirthDate(formProfile.birthDate)) {
       return 'Lütfen geçerli bir doğum tarihi seç (18 yaş sınırı zorunludur).';
     }
-    if (!isValidEmail(profile.email)) {
+    if (!isValidEmail(formProfile.email)) {
       return 'Lütfen geçerli bir e-posta adresi gir.';
     }
-    if (!profile.emailVerified) {
+    if (!formProfile.emailVerified) {
       return 'Devam etmek için e-posta adresini 6 haneli doğrulama koduyla onaylamalısın.';
     }
     return null;
   };
 
   const validateSubStep2 = (): string | null => {
-    if (!profile.city.trim()) {
+    if (!formProfile.city.trim()) {
       return 'Lütfen yaşadığın şehri seç.';
     }
-    if (!profile.hometown.trim()) {
+    if (!formProfile.hometown.trim()) {
       return 'Lütfen memleketini seç.';
     }
     if (
-      profile.preferredContactPlatform === 'whatsapp' &&
-      !isValidTurkishMobile(profile.phoneNumber)
+      formProfile.preferredContactPlatform === 'whatsapp' &&
+      !isValidTurkishMobile(formProfile.phoneNumber)
     ) {
       return 'İletişim kanalı WhatsApp seçili olduğu için geçerli bir Türkiye cep telefonu numarası gir (05XX XXX XX XX).';
     }
     if (
-      profile.preferredContactPlatform === 'instagram' &&
-      !isValidInstagramHandle(profile.instagramHandle)
+      formProfile.preferredContactPlatform === 'instagram' &&
+      !isValidInstagramHandle(formProfile.instagramHandle)
     ) {
       return 'İletişim kanalı Instagram seçili olduğu için geçerli bir kullanıcı adı gir.';
     }
-    if (profile.characterTraits.length < 2) {
+    if (formProfile.characterTraits.length < 2) {
       return 'Lütfen seni tanımlayan en az 2 özellik seç.';
     }
-    if (profile.interests.length < 2) {
+    if (formProfile.interests.length < 2) {
       return 'Lütfen en az 2 ilgi alanı seç.';
     }
     if (!kvkkApproved) {
@@ -367,6 +423,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
     const err2 = validateSubStep2();
     if (err2) {
       setValidationError(err2);
+      setRegSubStep(2);
       return;
     }
 
@@ -374,45 +431,31 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
     setAlreadyRegisteredConflict(false);
     setIsSealingVault(true);
     try {
-      const calculatedAge = calculateAgeFromBirthDate(profile.birthDate);
+      const calculatedAge = calculateAgeFromBirthDate(formProfile.birthDate);
       const effectivePhone =
-        profile.preferredContactPlatform === 'whatsapp'
-          ? profile.phoneNumber.trim()
+        formProfile.preferredContactPlatform === 'whatsapp'
+          ? formProfile.phoneNumber.trim()
           : '';
       const effectiveInstagram =
-        profile.preferredContactPlatform === 'instagram'
-          ? profile.instagramHandle.trim()
+        formProfile.preferredContactPlatform === 'instagram'
+          ? formProfile.instagramHandle.trim()
           : '';
 
-      const envelope = await sealIdentityWithAes256Gcm({
-        firstName: profile.firstName.trim(),
-        lastName: profile.lastName.trim(),
-        phoneNumber: effectivePhone,
-        email: profile.email.trim(),
-        birthDate: profile.birthDate,
-        hometown: profile.hometown,
-        city: profile.city,
-        instagramHandle: effectiveInstagram,
-        preferredContactChannel: profile.preferredContactPlatform,
-      });
-
       const nextProfile: UserSelfProfile = {
-        ...profile,
+        ...formProfile,
+        firstName: formProfile.firstName.trim(),
+        lastName: formProfile.lastName.trim(),
         age: calculatedAge,
         phoneNumber: effectivePhone,
         whatsappNumber: effectivePhone,
         instagramHandle: effectiveInstagram,
         contactPreferenceConfirmed: true,
         registrationCompleted: true,
-        encryptedEnvelope: envelope,
       };
 
-      if (profile.serverSessionToken) {
+      if (isEditingExistingProfile) {
         // Oturumu zaten açık üye profilini güncelliyor (yeni doğrulama kodu gerekmez)
-        const updResp = await updateProfileOnTurkiyeServer(
-          profile.serverSessionToken,
-          nextProfile
-        );
+        const updResp = await updateProfileOnTurkiyeServer(true, nextProfile);
         if (!updResp.ok) {
           if (updResp.sessionExpired) {
             onSessionExpired?.();
@@ -420,9 +463,12 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
           setValidationError(updResp.errorMessage || 'Profil güncellenemedi.');
           return;
         }
-        onUpdateProfile(nextProfile);
-        onChangeStepMode('sorular');
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        onProfileUpdated({
+          ...nextProfile,
+          gender: profile.gender,
+          lookingFor: profile.lookingFor,
+          serverAuthenticated: true,
+        });
         return;
       }
 
@@ -431,15 +477,16 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
         if (serverResp.proofExpired) {
           setEmailChallenge(null);
           setOtpInput('');
-          setOtpExpirySec(0);
-          onUpdateProfile({
-            ...profile,
+          setSandboxPreviewCode(null);
+          setOtpExpiresAtMs(0);
+          updateFormProfile((prev) => ({
+            ...prev,
             emailVerified: false,
             smsVerified: false,
             emailVerificationId: undefined,
             emailVerificationProof: undefined,
             registrationCompleted: false,
-          });
+          }));
           setRegSubStep(1);
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }
@@ -450,16 +497,12 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
         return;
       }
 
-      onUpdateProfile({
+      const completedProfile: UserSelfProfile = {
         ...nextProfile,
         ...(serverResp.aliasCode ? { aliasCode: serverResp.aliasCode } : {}),
-        ...(serverResp.sessionToken
-          ? { serverSessionToken: serverResp.sessionToken }
-          : {}),
-      });
-
-      onChangeStepMode('sorular');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+        ...(serverResp.authenticated ? { serverAuthenticated: true } : {}),
+      };
+      onRegistrationComplete(completedProfile, serverResp.consentCode);
     } catch (err) {
       setValidationError(
         err instanceof Error
@@ -473,29 +516,33 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
 
   const handleToggleCharacterTrait = (trait: string) => {
     setValidationError(null);
-    const exists = profile.characterTraits.includes(trait);
-    const updatedTraits = exists
-      ? profile.characterTraits.filter((t) => t !== trait)
-      : [...profile.characterTraits, trait];
-    onUpdateProfile({ ...profile, characterTraits: updatedTraits });
+    updateFormProfile((prev) => {
+      const exists = prev.characterTraits.includes(trait);
+      const updatedTraits = exists
+        ? prev.characterTraits.filter((t) => t !== trait)
+        : [...prev.characterTraits, trait];
+      return { ...prev, characterTraits: updatedTraits };
+    });
   };
 
   const handleToggleInterest = (interest: string) => {
     setValidationError(null);
-    const exists = profile.interests.includes(interest);
-    const updatedInterests = exists
-      ? profile.interests.filter((i) => i !== interest)
-      : [...profile.interests, interest];
-    onUpdateProfile({ ...profile, interests: updatedInterests });
+    updateFormProfile((prev) => {
+      const exists = prev.interests.includes(interest);
+      const updatedInterests = exists
+        ? prev.interests.filter((i) => i !== interest)
+        : [...prev.interests, interest];
+      return { ...prev, interests: updatedInterests };
+    });
   };
 
   const handleSelectContactPlatform = (platform: ContactPlatformChoice) => {
     setValidationError(null);
-    onUpdateProfile({
-      ...profile,
+    updateFormProfile((prev) => ({
+      ...prev,
       preferredContactPlatform: platform,
       contactPreferenceConfirmed: true,
-    });
+    }));
   };
 
   const handleSelectMainOption = (optionId: string) => {
@@ -535,12 +582,17 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
 
   const handleSelectFollowUpSingle = (followUpId: string, optionId: string) => {
     setValidationError(null);
+    const nextCustomTexts = { ...currentAnswer.followUpCustomTexts };
+    if (optionId !== 'other_custom') {
+      delete nextCustomTexts[followUpId];
+    }
     onUpdateAnswer(currentQuestion.id, {
       ...currentAnswer,
       followUpSingleAnswers: {
         ...currentAnswer.followUpSingleAnswers,
         [followUpId]: optionId,
       },
+      followUpCustomTexts: nextCustomTexts,
     });
   };
 
@@ -620,8 +672,8 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
   };
 
   const isSubStep1Done = validateSubStep1() === null;
-  const agePreview = calculateAgeFromBirthDate(profile.birthDate);
-  const keepRegFlag = Boolean(profile.serverSessionToken);
+  const agePreview = calculateAgeFromBirthDate(formProfile.birthDate);
+  const keepRegFlag = isEditingExistingProfile;
 
   return (
     <section className="max-w-2xl mx-auto px-4 sm:px-6 py-6 sm:py-10 animate-section-enter">
@@ -701,7 +753,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                 {!profile.registrationCompleted && (
                   <button
                     type="button"
-                    onClick={() => onGoToLogin(profile.email)}
+                    onClick={() => onGoToLogin(formProfile.email)}
                     className="text-xs font-semibold text-[#B91C3C] hover:underline whitespace-nowrap"
                   >
                     Zaten üyeyim →
@@ -716,7 +768,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                       İsim{' '}
                       <span className="font-normal text-[#B91C3C]">(Zorunlu)</span>
                     </span>
-                    {profile.firstName.trim().length >= 2 && (
+                    {formProfile.firstName.trim().length >= 2 && (
                       <Check className="w-3.5 h-3.5 text-[#B91C3C]" />
                     )}
                   </label>
@@ -724,17 +776,18 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     type="text"
                     maxLength={30}
                     autoComplete="given-name"
-                    value={profile.firstName}
+                    value={formProfile.firstName}
                     onChange={(e) => {
                       setValidationError(null);
-                      onUpdateProfile({
-                        ...profile,
-                        firstName: sanitizePersonName(e.target.value, 30),
+                      const nextName = sanitizePersonName(e.target.value, 30);
+                      updateFormProfile((prev) => ({
+                        ...prev,
+                        firstName: nextName,
                         registrationCompleted: keepRegFlag,
-                      });
+                      }));
                     }}
                     placeholder="Örn: Can"
-                    className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4D4D8] bg-[#F8F8FA] text-[#111113] focus:outline-none focus:border-[#111113] focus:bg-white transition-colors"
+                    className="w-full px-3.5 py-2.5 text-base sm:text-sm rounded-md border border-[#D4D4D8] bg-[#F8F8FA] text-[#111113] focus:outline-none focus:border-[#111113] focus:bg-white transition-colors"
                   />
                 </div>
 
@@ -744,7 +797,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                       Soy İsim{' '}
                       <span className="font-normal text-[#71717A]">(Zorunlu · Gizli)</span>
                     </span>
-                    {profile.lastName.trim().length >= 2 && (
+                    {formProfile.lastName.trim().length >= 2 && (
                       <Check className="w-3.5 h-3.5 text-[#B91C3C]" />
                     )}
                   </label>
@@ -752,17 +805,18 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     type="text"
                     maxLength={35}
                     autoComplete="family-name"
-                    value={profile.lastName}
+                    value={formProfile.lastName}
                     onChange={(e) => {
                       setValidationError(null);
-                      onUpdateProfile({
-                        ...profile,
-                        lastName: sanitizePersonName(e.target.value, 35),
+                      const nextLast = sanitizePersonName(e.target.value, 35);
+                      updateFormProfile((prev) => ({
+                        ...prev,
+                        lastName: nextLast,
                         registrationCompleted: keepRegFlag,
-                      });
+                      }));
                     }}
                     placeholder="Örn: Yılmaz"
-                    className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4D4D8] bg-[#F8F8FA] text-[#111113] focus:outline-none focus:border-[#111113] focus:bg-white transition-colors"
+                    className="w-full px-3.5 py-2.5 text-base sm:text-sm rounded-md border border-[#D4D4D8] bg-[#F8F8FA] text-[#111113] focus:outline-none focus:border-[#111113] focus:bg-white transition-colors"
                   />
                 </div>
 
@@ -778,19 +832,19 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                   <input
                     type="date"
                     max={maxAdultBirthDate}
-                    min="1936-01-01"
-                    value={profile.birthDate}
+                    min={minAdultBirthDate}
+                    value={formProfile.birthDate}
                     onChange={(e) => {
                       setValidationError(null);
                       const nextBirth = e.target.value;
-                      onUpdateProfile({
-                        ...profile,
+                      updateFormProfile((prev) => ({
+                        ...prev,
                         birthDate: nextBirth,
                         age: calculateAgeFromBirthDate(nextBirth),
                         registrationCompleted: keepRegFlag,
-                      });
+                      }));
                     }}
-                    className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4D4D8] bg-[#F8F8FA] text-[#111113] focus:outline-none focus:border-[#111113] focus:bg-white transition-colors"
+                    className="w-full min-h-[44px] min-w-0 px-3.5 py-2.5 text-base sm:text-sm rounded-md border border-[#D4D4D8] bg-[#F8F8FA] text-[#111113] focus:outline-none focus:border-[#111113] focus:bg-white transition-colors"
                   />
                 </div>
               </div>
@@ -802,7 +856,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     E-posta Adresi ve 6 Haneli Doğrulama Kodu{' '}
                     <span className="font-normal text-[#B91C3C]">(Zorunlu)</span>
                   </label>
-                  {profile.emailVerified && (
+                  {formProfile.emailVerified && (
                     <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#B91C3C]">
                       <Check className="w-3.5 h-3.5" />
                       <span>Doğrulandı</span>
@@ -815,57 +869,59 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     type="email"
                     maxLength={100}
                     autoComplete="email"
-                    disabled={Boolean(profile.serverSessionToken)}
-                    value={profile.email}
+                    disabled={isEditingExistingProfile || isDispatchingOtp || isVerifyingOtp}
+                    value={formProfile.email}
                     onKeyDown={(e) => {
                       if (
                         e.key === 'Enter' &&
-                        !profile.emailVerified &&
+                        !formProfile.emailVerified &&
                         !isDispatchingOtp &&
                         otpCooldownSec === 0 &&
-                        isValidEmail(profile.email)
+                        isValidEmail(formProfile.email)
                       ) {
                         e.preventDefault();
                         void handleSendEmailOtp();
                       }
                     }}
                     onChange={(e) => {
-                      if (profile.serverSessionToken) return;
+                      if (isEditingExistingProfile) return;
                       const nextEmail = sanitizeEmail(e.target.value);
                       setValidationError(null);
                       setOtpError(null);
                       setAlreadyRegisteredConflict(false);
+                      setOtpCooldownUntilMs(cooldownByEmailRef.current[nextEmail] || 0);
+                      setNowMs(Date.now());
                       if (emailChallenge && nextEmail !== emailChallenge.normalizedEmail) {
                         setEmailChallenge(null);
                         setOtpInput('');
                         setSandboxPreviewCode(null);
-                        setOtpExpirySec(0);
+                        setOtpExpiresAtMs(0);
                       }
-                      onUpdateProfile({
-                        ...profile,
+                      updateFormProfile((prev) => ({
+                        ...prev,
                         email: nextEmail,
                         emailVerified: false,
                         smsVerified: false,
                         emailVerificationId: undefined,
                         emailVerificationProof: undefined,
                         registrationCompleted: false,
-                      });
+                      }));
                     }}
                     placeholder="ornek@eposta.com"
-                    className={`flex-1 px-3.5 py-2.5 text-sm rounded-md border border-[#D4D4D8] font-medium text-[#111113] focus:outline-none focus:border-[#111113] ${
-                      profile.serverSessionToken
+                    className={`flex-1 px-3.5 py-2.5 text-base sm:text-sm rounded-md border border-[#D4D4D8] font-medium text-[#111113] focus:outline-none focus:border-[#111113] ${
+                      isEditingExistingProfile
                         ? 'bg-[#E5E7EB] text-[#52525B] cursor-not-allowed'
                         : 'bg-white'
                     }`}
                   />
 
-                  {!profile.emailVerified && (
+                  {!formProfile.emailVerified && (
                     <button
                       type="button"
                       disabled={
                         isDispatchingOtp ||
                         otpCooldownSec > 0 ||
-                        !isValidEmail(profile.email)
+                        !isValidEmail(formProfile.email)
                       }
                       onClick={handleSendEmailOtp}
                       className="px-4 py-2.5 rounded-md bg-[#111113] hover:bg-[#27272A] disabled:opacity-40 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
@@ -881,9 +937,9 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                   )}
                 </div>
 
-                {!profile.emailVerified && (
+                {!formProfile.emailVerified && (
                   <>
-                    {sandboxPreviewCode && (
+                    {sandboxPreviewCode && emailChallenge && !emailChallenge.lockedOut && (
                       <div className="p-3 rounded-md bg-[#111113] text-[#F7F7F9] flex flex-wrap items-center justify-between gap-3 text-xs animate-section-enter">
                         <div>
                           <span className="text-[10px] uppercase tracking-[0.12em] text-[#A1A1AA] block">
@@ -979,7 +1035,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         {alreadyRegisteredConflict && (
                           <button
                             type="button"
-                            onClick={() => onGoToLogin(profile.email)}
+                            onClick={() => onGoToLogin(formProfile.email)}
                             className="px-3.5 py-2 rounded-md bg-[#111113] hover:bg-[#27272A] text-white text-xs font-semibold transition-colors"
                           >
                             Bu E-posta ile Giriş Yap →
@@ -998,18 +1054,35 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                 </div>
               )}
 
-              <button
-                type="button"
-                onClick={handleNextToSubStep2}
-                className={`w-full py-3.5 px-6 rounded-md text-sm font-semibold flex items-center justify-center gap-2 transition-colors ${
-                  isSubStep1Done
-                    ? 'bg-[#B91C3C] hover:bg-[#9F1239] text-white'
-                    : 'bg-[#111113] hover:bg-[#27272A] text-white'
-                }`}
-              >
-                <span>Devam Et: Profil ve İletişim Tercihi</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                {isEditingExistingProfile && (
+                  <button
+                    type="button"
+                    disabled={isSealingVault}
+                    onClick={handleCompleteRegistrationAndStartQuestions}
+                    className="flex-1 py-3.5 px-5 rounded-md bg-[#B91C3C] hover:bg-[#9F1239] disabled:opacity-55 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <span>
+                      {isSealingVault
+                        ? 'Kaydediliyor...'
+                        : 'Değişiklikleri Kaydet'}
+                    </span>
+                    <Check className="w-4 h-4 shrink-0" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleNextToSubStep2}
+                  className={`flex-1 py-3.5 px-6 rounded-md text-sm font-semibold flex items-center justify-center gap-2 transition-colors ${
+                    !isEditingExistingProfile && isSubStep1Done
+                      ? 'bg-[#B91C3C] hover:bg-[#9F1239] text-white'
+                      : 'bg-[#111113] hover:bg-[#27272A] text-white'
+                  }`}
+                >
+                  <span>Devam Et: Profil ve İletişim Tercihi</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           )}
 
@@ -1030,32 +1103,42 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
 
               {/* Cinsiyet */}
               <div>
-                <label className="block text-xs font-semibold text-[#111113] mb-2">
-                  Cinsiyetin{' '}
-                  <span className="font-normal text-[#B91C3C]">(Zorunlu)</span>
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <label className="block text-xs font-semibold text-[#111113]">
+                    Cinsiyetin{' '}
+                    <span className="font-normal text-[#B91C3C]">(Zorunlu)</span>
+                  </label>
+                  {isEditingExistingProfile && (
+                    <span className="text-[11px] text-[#71717A] inline-flex items-center gap-1">
+                      <Lock className="w-3 h-3" />
+                      <span>Kayıt sonrası güvenlik nedeniyle kilitlidir</span>
+                    </span>
+                  )}
+                </div>
                 <div className="grid grid-cols-2 gap-3">
                   {[
                     { val: 'erkek' as const, label: 'Erkek', sub: 'Kadın adaylarla eşleş' },
                     { val: 'kadin' as const, label: 'Kadın', sub: 'Erkek adaylarla eşleş' },
                   ].map((g) => {
-                    const active = profile.gender === g.val;
+                    const active = formProfile.gender === g.val;
                     return (
                       <button
                         key={g.val}
                         type="button"
-                        onClick={() =>
-                          onUpdateProfile({
-                            ...profile,
+                        disabled={isEditingExistingProfile}
+                        onClick={() => {
+                          if (isEditingExistingProfile) return;
+                          updateFormProfile((prev) => ({
+                            ...prev,
                             gender: g.val,
                             lookingFor: g.val === 'erkek' ? 'kadin' : 'erkek',
-                          })
-                        }
+                          }));
+                        }}
                         className={`p-3.5 rounded-md border text-left transition-colors ${
                           active
                             ? 'border-[#111113] bg-[#111113] text-white'
                             : 'border-[#D4D4D8] bg-[#F8F8FA] text-[#111113] hover:border-[#111113]'
-                        }`}
+                        } ${isEditingExistingProfile ? 'opacity-75 cursor-not-allowed' : ''}`}
                       >
                         <div className="text-sm font-semibold">{g.label}</div>
                         <div
@@ -1079,16 +1162,17 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     <span className="font-normal text-[#B91C3C]">(Zorunlu)</span>
                   </label>
                   <select
-                    value={profile.city}
+                    value={formProfile.city}
                     onChange={(e) => {
                       setValidationError(null);
-                      onUpdateProfile({
-                        ...profile,
-                        city: e.target.value,
+                      const nextCity = e.target.value;
+                      updateFormProfile((prev) => ({
+                        ...prev,
+                        city: nextCity,
                         registrationCompleted: keepRegFlag,
-                      });
+                      }));
                     }}
-                    className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4D4D8] bg-[#F8F8FA] text-[#111113] focus:outline-none focus:border-[#111113] focus:bg-white"
+                    className="w-full px-3.5 py-2.5 text-base sm:text-sm rounded-md border border-[#D4D4D8] bg-[#F8F8FA] text-[#111113] focus:outline-none focus:border-[#111113] focus:bg-white"
                   >
                     <option value="">Şehir seçiniz...</option>
                     {TURKIYE_ILLER.map((il) => (
@@ -1105,16 +1189,17 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     <span className="font-normal text-[#B91C3C]">(Zorunlu)</span>
                   </label>
                   <select
-                    value={profile.hometown}
+                    value={formProfile.hometown}
                     onChange={(e) => {
                       setValidationError(null);
-                      onUpdateProfile({
-                        ...profile,
-                        hometown: e.target.value,
+                      const nextHome = e.target.value;
+                      updateFormProfile((prev) => ({
+                        ...prev,
+                        hometown: nextHome,
                         registrationCompleted: keepRegFlag,
-                      });
+                      }));
                     }}
-                    className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4D4D8] bg-[#F8F8FA] text-[#111113] focus:outline-none focus:border-[#111113] focus:bg-white"
+                    className="w-full px-3.5 py-2.5 text-base sm:text-sm rounded-md border border-[#D4D4D8] bg-[#F8F8FA] text-[#111113] focus:outline-none focus:border-[#111113] focus:bg-white"
                   >
                     <option value="">Memleket seçiniz...</option>
                     {TURKIYE_ILLER.map((il) => (
@@ -1132,20 +1217,21 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                   <div className="flex items-center justify-between mb-1.5">
                     <label className="text-xs font-semibold text-[#111113]">Boyun</label>
                     <span className="font-mono text-xs font-semibold text-[#B91C3C]">
-                      {profile.heightCm} cm
+                      {formProfile.heightCm} cm
                     </span>
                   </div>
                   <input
                     type="range"
                     min={145}
                     max={215}
-                    value={profile.heightCm}
-                    onChange={(e) =>
-                      onUpdateProfile({
-                        ...profile,
-                        heightCm: Number(e.target.value),
-                      })
-                    }
+                    value={formProfile.heightCm}
+                    onChange={(e) => {
+                      const nextH = Number(e.target.value);
+                      updateFormProfile((prev) => ({
+                        ...prev,
+                        heightCm: nextH,
+                      }));
+                    }}
                     className="w-full accent-[#B91C3C] cursor-pointer"
                   />
                   <div className="flex justify-between text-[10px] text-[#71717A] mt-0.5 font-mono">
@@ -1161,12 +1247,12 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                   </label>
                   <div className="flex flex-wrap gap-2">
                     {AVAILABLE_BODY_TYPES.map((bt) => {
-                      const active = profile.bodyType === bt;
+                      const active = formProfile.bodyType === bt;
                       return (
                         <button
                           key={bt}
                           type="button"
-                          onClick={() => onUpdateProfile({ ...profile, bodyType: bt })}
+                          onClick={() => updateFormProfile((prev) => ({ ...prev, bodyType: bt }))}
                           className={`px-3.5 py-2 rounded-md text-xs font-medium border transition-colors ${
                             active
                               ? 'border-[#111113] bg-[#111113] text-white'
@@ -1199,7 +1285,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     { id: 'email' as const, label: 'E-posta', icon: Mail },
                   ].map((ch) => {
                     const Icon = ch.icon;
-                    const selected = profile.preferredContactPlatform === ch.id;
+                    const selected = formProfile.preferredContactPlatform === ch.id;
                     return (
                       <button
                         key={ch.id}
@@ -1218,7 +1304,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                   })}
                 </div>
 
-                {profile.preferredContactPlatform === 'whatsapp' && (
+                {formProfile.preferredContactPlatform === 'whatsapp' && (
                   <div>
                     <label className="block text-xs font-semibold text-[#3F3F46] mb-1">
                       WhatsApp / Cep Telefonu Numaran{' '}
@@ -1229,23 +1315,23 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                       inputMode="tel"
                       maxLength={16}
                       autoComplete="tel"
-                      value={profile.phoneNumber}
+                      value={formProfile.phoneNumber}
                       onChange={(e) => {
                         setValidationError(null);
                         const formatted = formatTurkishMobileInput(e.target.value);
-                        onUpdateProfile({
-                          ...profile,
+                        updateFormProfile((prev) => ({
+                          ...prev,
                           phoneNumber: formatted,
                           whatsappNumber: formatted,
-                        });
+                        }));
                       }}
                       placeholder="0532 123 45 67"
-                      className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4D4D8] bg-white font-mono font-medium text-[#111113] focus:outline-none focus:border-[#111113]"
+                      className="w-full px-3.5 py-2.5 text-base sm:text-sm rounded-md border border-[#D4D4D8] bg-white font-mono font-medium text-[#111113] focus:outline-none focus:border-[#111113]"
                     />
                   </div>
                 )}
 
-                {profile.preferredContactPlatform === 'instagram' && (
+                {formProfile.preferredContactPlatform === 'instagram' && (
                   <div>
                     <label className="block text-xs font-semibold text-[#3F3F46] mb-1">
                       Instagram Kullanıcı Adın{' '}
@@ -1254,24 +1340,25 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     <input
                       type="text"
                       maxLength={35}
-                      value={profile.instagramHandle}
+                      value={formProfile.instagramHandle}
                       onChange={(e) => {
                         setValidationError(null);
-                        onUpdateProfile({
-                          ...profile,
-                          instagramHandle: sanitizeInstagramHandle(e.target.value),
-                        });
+                        const cleanIg = sanitizeInstagramHandle(e.target.value);
+                        updateFormProfile((prev) => ({
+                          ...prev,
+                          instagramHandle: cleanIg,
+                        }));
                       }}
                       placeholder="kullanici_adin"
-                      className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4D4D8] bg-white text-[#111113] focus:outline-none focus:border-[#111113]"
+                      className="w-full px-3.5 py-2.5 text-base sm:text-sm rounded-md border border-[#D4D4D8] bg-white text-[#111113] focus:outline-none focus:border-[#111113]"
                     />
                   </div>
                 )}
 
-                {profile.preferredContactPlatform === 'email' && (
+                {formProfile.preferredContactPlatform === 'email' && (
                   <div className="px-3.5 py-2.5 rounded-md bg-white border border-[#D4D4D8] text-xs text-[#3F3F46]">
                     Karşılıklı eşleşmede doğruladığın e-posta adresin paylaşılır:{' '}
-                    <strong className="text-[#111113]">{profile.email}</strong>
+                    <strong className="text-[#111113]">{formProfile.email}</strong>
                   </div>
                 )}
               </div>
@@ -1284,12 +1371,12 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     <span className="font-normal text-[#B91C3C]">(Zorunlu)</span>
                   </label>
                   <span className="text-[11px] text-[#71717A]">
-                    {profile.characterTraits.length} seçildi (en az 2)
+                    {formProfile.characterTraits.length} seçildi (en az 2)
                   </span>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {AVAILABLE_CHARACTER_TRAITS.map((trait) => {
-                    const selected = profile.characterTraits.includes(trait);
+                    const selected = formProfile.characterTraits.includes(trait);
                     return (
                       <button
                         key={trait}
@@ -1316,12 +1403,12 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     <span className="font-normal text-[#B91C3C]">(Zorunlu)</span>
                   </label>
                   <span className="text-[11px] text-[#B91C3C] font-medium">
-                    {profile.interests.length} seçildi (en az 2)
+                    {formProfile.interests.length} seçildi (en az 2)
                   </span>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {AVAILABLE_INTERESTS.map((interest) => {
-                    const selected = profile.interests.includes(interest);
+                    const selected = formProfile.interests.includes(interest);
                     return (
                       <button
                         key={interest}
@@ -1351,23 +1438,24 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     <span className="font-normal text-[#71717A]">(Zorunlu Değil)</span>
                   </label>
                   <span className="font-mono text-[11px] text-[#71717A] shrink-0">
-                    {profile.bio.length} / 240
+                    {formProfile.bio.length} / 240
                   </span>
                 </div>
                 <textarea
                   id="profile-bio-optional"
                   rows={3}
                   maxLength={240}
-                  value={profile.bio}
+                  value={formProfile.bio}
                   onChange={(e) => {
                     setValidationError(null);
-                    onUpdateProfile({
-                      ...profile,
-                      bio: sanitizeUserText(e.target.value, 240),
-                    });
+                    const nextBio = sanitizeUserText(e.target.value, 240, true);
+                    updateFormProfile((prev) => ({
+                      ...prev,
+                      bio: nextBio,
+                    }));
                   }}
                   placeholder="İsteğe bağlı: Günlük yaşamından, değerlerinden veya seni mutlu eden şeylerden kısaca bahsedebilirsin..."
-                  className="w-full px-3.5 py-2.5 text-sm rounded-md border border-[#D4D4D8] bg-[#F8F8FA] text-[#111113] focus:outline-none focus:border-[#111113] focus:bg-white transition-colors resize-none"
+                  className="w-full px-3.5 py-2.5 text-base sm:text-sm rounded-md border border-[#D4D4D8] bg-[#F8F8FA] text-[#111113] focus:outline-none focus:border-[#111113] focus:bg-white transition-colors resize-none"
                 />
                 <p className="text-[11px] text-[#71717A] mt-1">
                   Boş bırakabilirsin. Yazarsan aday kartında kısa tanıtım olarak görünür; gizliliğin için telefon, e-posta veya Instagram yazma.
@@ -1401,7 +1489,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                   {alreadyRegisteredConflict && (
                     <button
                       type="button"
-                      onClick={() => onGoToLogin(profile.email)}
+                      onClick={() => onGoToLogin(formProfile.email)}
                       className="px-3.5 py-2 rounded-md bg-[#111113] text-white text-xs font-semibold"
                     >
                       Giriş Yap Ekranına Geç →
@@ -1431,11 +1519,11 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                 >
                   <span>
                     {isSealingVault
-                      ? profile.serverSessionToken
+                      ? isEditingExistingProfile
                         ? 'Profilin Güncelleniyor...'
                         : 'Hesabın Oluşturuluyor...'
-                      : profile.serverSessionToken
-                      ? 'Değişiklikleri Kaydet ve Sorulara Geç'
+                      : isEditingExistingProfile
+                      ? 'Değişiklikleri Kaydet'
                       : 'Kaydı Tamamla ve 9 Soruya Başla'}
                   </span>
                   <ArrowRight className="w-4 h-4 shrink-0" />
@@ -1606,7 +1694,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                       })
                     }
                     placeholder="Kendi cevabını yaz..."
-                    className="w-full px-3.5 py-2.5 rounded-md border border-[#D4D4D8] bg-[#F8F8FA] text-sm text-[#111113] focus:outline-none focus:border-[#111113] focus:bg-white"
+                    className="w-full px-3.5 py-2.5 rounded-md border border-[#D4D4D8] bg-[#F8F8FA] text-base sm:text-sm text-[#111113] focus:outline-none focus:border-[#111113] focus:bg-white"
                   />
                 </div>
               )}
@@ -1637,12 +1725,12 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                       {isRedMode ? (
                         <>
                           {fBlock.title.replace(
-                            'kesinlikle birlikte olmazsınız?',
+                            'kesinlikle birlikte olmazsın?',
                             ''
                           )}{' '}
-                          {fBlock.title.includes('kesinlikle birlikte olmazsınız?') && (
+                          {fBlock.title.includes('kesinlikle birlikte olmazsın?') && (
                             <span className="text-[#991B1B]">
-                              kesinlikle birlikte olmazsınız?
+                              kesinlikle birlikte olmazsın?
                             </span>
                           )}
                         </>
@@ -1825,7 +1913,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                           })
                         }
                         placeholder="Kendi cevabını yaz..."
-                        className="w-full px-3.5 py-2.5 rounded-md border border-[#D4D4D8] bg-[#F8F8FA] text-sm text-[#111113] focus:outline-none focus:border-[#111113] focus:bg-white"
+                        className="w-full px-3.5 py-2.5 rounded-md border border-[#D4D4D8] bg-[#F8F8FA] text-base sm:text-sm text-[#111113] focus:outline-none focus:border-[#111113] focus:bg-white"
                       />
                     </div>
                   )}
@@ -1864,8 +1952,8 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                   {isSavingAnswers
                     ? 'Cevaplar Kaydediliyor...'
                     : currentIndex === QUESTIONS.length - 1
-                    ? '9 Soruyu Bitir · Adayları Gör'
-                    : `Sonraki Soru (${currentIndex + 2}/9)`}
+                    ? `${QUESTIONS.length} Soruyu Bitir · Adayları Gör`
+                    : `Sonraki Soru (${currentIndex + 2}/${QUESTIONS.length})`}
                 </span>
                 <ArrowRight className="w-4 h-4 shrink-0" />
               </button>

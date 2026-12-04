@@ -1,8 +1,9 @@
 # =============================================================================
 # BUDEVİR (budevir.com) — %100 TÜRKİYE SUNUCUSU DOCKER COMPOSE MİMARİSİ
 # Özellikler:
-#   - PostgreSQL 16 veritabanı İNTERNETE KAPALIDIR (port 5432 dışarı açılmaz)
-#   - API servisi non-root ("node"), read_only: true, cap_drop: ALL, bellek/PID sınırlı
+#   - PostgreSQL 16 veritabanı İNTERNETE %100 KAPALIDIR (internal: true ağı + port kapalı)
+#   - API servisi non-root ("node"), read_only: true, tmpfs /tmp, cap_drop: ALL, bellek/PID sınırlı
+#   - Log rotasyonu (max-size 10m x 5) ile disk dolma koruması
 # =============================================================================
 
 services:
@@ -11,8 +12,15 @@ services:
     container_name: mizan_postgres_tr
     restart: always
     mem_limit: 1g
+    pids_limit: 120
+    shm_size: 256m
     security_opt:
       - no-new-privileges:true
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
     environment:
       POSTGRES_DB: mizan_tr_vault
       POSTGRES_USER: mizan_app
@@ -22,7 +30,7 @@ services:
       - pgdata_tr:/var/lib/postgresql/data
       - ../database/turkiye_kvkk_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
     networks:
-      - mizan_private_tr
+      - mizan_db_internal
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U mizan_app -d mizan_tr_vault"]
       interval: 10s
@@ -36,12 +44,19 @@ services:
     container_name: mizan_api_tr
     restart: always
     read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
     mem_limit: 512m
     pids_limit: 100
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
     depends_on:
       postgres-tr:
         condition: service_healthy
@@ -51,7 +66,11 @@ services:
       BIND_HOST: 0.0.0.0
       SERVER_REGION: TR-ISTANBUL-DC1
       ALLOWED_ORIGIN: ${ALLOWED_ORIGIN:?ALLOWED_ORIGIN ornek https://budevir.com,https://www.budevir.com}
-      DATABASE_URL: postgres://mizan_app:${POSTGRES_PASSWORD}@postgres-tr:5432/mizan_tr_vault
+      PGHOST: postgres-tr
+      PGPORT: 5432
+      PGUSER: mizan_app
+      PGPASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD zorunludur}
+      PGDATABASE: mizan_tr_vault
       DATABASE_SSL: "false"
       VAULT_MASTER_KEY_HEX: ${VAULT_MASTER_KEY_HEX:?64 karakter hex master key zorunludur}
       VAULT_RSA_PUBLIC_KEY_B64: ${VAULT_RSA_PUBLIC_KEY_B64:-}
@@ -68,6 +87,8 @@ services:
       SMTP_FROM: ${SMTP_FROM:-}
       EMAIL_OTP_GLOBAL_HOURLY_CAP: ${EMAIL_OTP_GLOBAL_HOURLY_CAP:-60}
       EMAIL_OTP_GLOBAL_DAILY_CAP: ${EMAIL_OTP_GLOBAL_DAILY_CAP:-300}
+      EMAIL_OTP_REGISTER_HOURLY_CAP: ${EMAIL_OTP_REGISTER_HOURLY_CAP:-40}
+      EMAIL_OTP_REGISTER_DAILY_CAP: ${EMAIL_OTP_REGISTER_DAILY_CAP:-200}
       SMS_GLOBAL_HOURLY_CAP: ${SMS_GLOBAL_HOURLY_CAP:-40}
       SMS_GLOBAL_DAILY_CAP: ${SMS_GLOBAL_DAILY_CAP:-200}
       NETGSM_USERCODE: ${NETGSM_USERCODE:-}
@@ -77,12 +98,22 @@ services:
     ports:
       - "127.0.0.1:4000:4000"
     networks:
-      - mizan_private_tr
+      - mizan_db_internal
+      - mizan_egress
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:4000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
 
 volumes:
   pgdata_tr:
     driver: local
 
 networks:
-  mizan_private_tr:
+  mizan_db_internal:
+    driver: bridge
+    internal: true
+  mizan_egress:
     driver: bridge

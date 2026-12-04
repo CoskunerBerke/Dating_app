@@ -264,23 +264,41 @@ export const VALID_FOLLOWUP_OPTIONS = new Map([
   ['red_yasam_cizgisi', new Set(['no_restriction', 'prefer_not_to_say'])],
 ]);
 
+export const VALID_FOLLOWUPS_BY_QUESTION = new Map([
+  ['q_iliski_amaci', new Set(['f_aile_cocuk'])],
+  ['q_haftasonu_enerji', new Set(['f_sosyal_tempo'])],
+  ['q_iletisim_tarzi', new Set(['f_mesajlasma_sikligi'])],
+  ['q_aliskanliklar', new Set(['f_sigara_durumu', 'red_aliskanliklar'])],
+  ['q_kariyer_paylasim', new Set(['f_sehir_yasam'])],
+  ['q_hobi_kultur', new Set(['f_evcil_hayvan'])],
+  ['q_iliski_sinirlari', new Set(['red_iliski_davranislari'])],
+  ['q_giyim_estetik', new Set(['f_karsi_giyim_beklentisi'])],
+  ['q_yasam_dunya', new Set(['f_dunya_gorusu', 'red_yasam_cizgisi'])],
+]);
+
+export const VALID_REDS_BY_QUESTION = new Map([
+  ['q_aliskanliklar', new Set(['alis_sigara', 'alk_sosyal', 'alk_gece_hayati', 'alk_kesin_yok'])],
+  [
+    'q_iliski_sinirlari',
+    new Set(['sin_kati', 'sin_ozgur', 'am_arkadaslik', 'aile_cocuk_yok', 'pet_var']),
+  ],
+  ['q_yasam_dunya', new Set(['yas_muhafazakar', 'yas_geleneksel', 'yas_sekuler', 'dg_ayni_cizgi'])],
+]);
+
 export const VALID_RED_EXCLUSION_IDS = new Set([
   'alis_sigara',
   'alk_sosyal',
   'alk_gece_hayati',
-  'alis_nargile',
-  'alis_sans_oyunu',
   'alk_kesin_yok',
-  'dav_eski_sevgili',
-  'dav_telefon_gizleme',
   'sin_kati',
   'sin_ozgur',
-  'dav_aile_mudahalesi',
-  'dav_sosyal_medya_ifsa',
+  'am_arkadaslik',
+  'aile_cocuk_yok',
+  'pet_var',
   'yas_muhafazakar',
   'yas_geleneksel',
   'yas_sekuler',
-  'yas_kati_gundem',
+  'dg_ayni_cizgi',
 ]);
 
 const CATEGORY_LABELS = {
@@ -385,6 +403,32 @@ export function isMutuallyBlockedByRedFilter(userAnswerRows, candAnswerRows) {
   );
 }
 
+function scoreClothingExpectationAgainstPartnerStyle(expectationId, partnerStyleId) {
+  if (
+    !expectationId ||
+    expectationId === 'prefer_not_to_say' ||
+    expectationId === 'other_custom' ||
+    !partnerStyleId ||
+    partnerStyleId === 'prefer_not_to_say' ||
+    partnerStyleId === 'other_custom'
+  ) {
+    return 28;
+  }
+  if (expectationId === 'kb_karismam') return 35;
+  if (expectationId === 'kb_dengeli') return 32;
+  if (expectationId === 'kb_olculu') {
+    if (partnerStyleId === 'giy_sade_olculu' || partnerStyleId === 'giy_tesettur') return 35;
+    if (partnerStyleId === 'giy_klasik_sik' || partnerStyleId === 'giy_spor_rahat') return 30;
+    return 15;
+  }
+  if (expectationId === 'kb_tesettur') {
+    if (partnerStyleId === 'giy_tesettur') return 35;
+    if (partnerStyleId === 'giy_sade_olculu') return 24;
+    return 12;
+  }
+  return 28;
+}
+
 export function scoreLiveCandidateServerSide(
   userProfile,
   userAnswerRows,
@@ -409,8 +453,8 @@ export function scoreLiveCandidateServerSide(
 
   const matchedSet = new Set();
   const differingSet = new Set();
-  let evaluatedCriteriaCount =
-    userB.redExcludedIds.size + candB.redExcludedIds.size;
+  // Yalnızca kullanıcının kendi kırmızı çizgi sayısı dahil edilir (adayın gizli red sayısı sızdırılmaz)
+  let evaluatedCriteriaCount = userB.redExcludedIds.size;
 
   for (const q of QUESTION_META) {
     const bucket = categoryMap[q.category];
@@ -424,16 +468,15 @@ export function scoreLiveCandidateServerSide(
 
     if (!uOpt || !cOpt) {
       bucket.points += 72;
-      continue;
-    }
-
-    if (uOpt === 'prefer_not_to_say' || cOpt === 'prefer_not_to_say') {
+    } else if (
+      uOpt === 'prefer_not_to_say' ||
+      cOpt === 'prefer_not_to_say' ||
+      uOpt === 'other_custom' ||
+      cOpt === 'other_custom'
+    ) {
       bucket.points += 76;
       matchedSet.add(q.mainTopic);
-      continue;
-    }
-
-    if (uOpt === cOpt && uOpt !== 'other_custom') {
+    } else if (uOpt === cOpt) {
       bucket.points += 100;
       matchedSet.add(q.mainTopic);
       q.subTopics.forEach((t) => matchedSet.add(t));
@@ -466,22 +509,46 @@ export function scoreLiveCandidateServerSide(
 
     const uFollow = uAns?.follow_up_answers || {};
     const cFollow = cAns?.follow_up_answers || {};
-    for (const [fKey, uSubVal] of Object.entries(uFollow)) {
-      if (
-        String(fKey).startsWith('red_') ||
-        !uSubVal ||
-        uSubVal === 'prefer_not_to_say' ||
-        uSubVal === 'other_custom' ||
-        uSubVal === 'no_restriction'
-      ) {
+    const allowedFu = VALID_FOLLOWUPS_BY_QUESTION.get(q.id) || new Set();
+    const unionKeys = new Set([
+      ...Object.keys(uFollow),
+      ...Object.keys(cFollow),
+    ]);
+
+    for (const fKey of unionKeys) {
+      if (String(fKey).startsWith('red_') || !allowedFu.has(fKey)) continue;
+      const uSubVal = uFollow[fKey];
+      const cSubVal = cFollow[fKey];
+      const uActive =
+        Boolean(uSubVal) &&
+        uSubVal !== 'prefer_not_to_say' &&
+        uSubVal !== 'other_custom' &&
+        uSubVal !== 'no_restriction';
+      const cActive =
+        Boolean(cSubVal) &&
+        cSubVal !== 'prefer_not_to_say' &&
+        cSubVal !== 'other_custom' &&
+        cSubVal !== 'no_restriction';
+
+      if (!uActive && !cActive) continue;
+
+      if (fKey === 'f_karsi_giyim_beklentisi') {
+        bucket.maxPoints += 35;
+        evaluatedCriteriaCount += 1;
+        const s1 = scoreClothingExpectationAgainstPartnerStyle(uSubVal, cOpt);
+        const s2 = scoreClothingExpectationAgainstPartnerStyle(cSubVal, uOpt);
+        bucket.points += Math.round((s1 + s2) / 2);
         continue;
       }
+
       bucket.maxPoints += 35;
       evaluatedCriteriaCount += 1;
-      const cSubVal = cFollow[fKey];
-      if (cSubVal && cSubVal === uSubVal) {
+      if (!uActive || !cActive) {
+        // Bir taraf "Bahsetmek istemiyorum" veya "Diğer" seçtiyse ceza verme, nötr puanla
+        bucket.points += 28;
+      } else if (cSubVal === uSubVal) {
         bucket.points += 35;
-      } else if (NEUTRAL_FOLLOWUP_IDS.has(uSubVal) || (cSubVal && NEUTRAL_FOLLOWUP_IDS.has(cSubVal))) {
+      } else if (NEUTRAL_FOLLOWUP_IDS.has(uSubVal) || NEUTRAL_FOLLOWUP_IDS.has(cSubVal)) {
         bucket.points += 30;
       } else {
         bucket.points += 15;

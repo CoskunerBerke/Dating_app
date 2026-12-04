@@ -6,7 +6,7 @@ RUN npm ci --omit=dev --no-audit --no-fund
 
 COPY server/crypto.mjs server/matching.mjs server/mailer.mjs server/index.mjs ./
 
-RUN chown -R node:node /app
+RUN chmod -R a-w /app
 USER node
 
 EXPOSE 4000

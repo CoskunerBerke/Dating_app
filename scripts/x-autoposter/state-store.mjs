@@ -2,6 +2,7 @@
 // BUDEVİR — ORTAK ORTAM YÜKLEYİCİ, DOĞRULAMA & ATOMİK DURUM DEPOSU
 // =============================================================================
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,6 +28,11 @@ export function loadEnvFileIfPresent(filePath = process.env.X_ENV_FILE || DEFAUL
       (val.startsWith("'") && val.endsWith("'"))
     ) {
       val = val.slice(1, -1);
+    } else {
+      const commentIdx = val.search(/\s+#/);
+      if (commentIdx !== -1) {
+        val = val.slice(0, commentIdx).trim();
+      }
     }
     if (!(key in process.env) || !process.env[key]) {
       process.env[key] = val;
@@ -62,9 +68,10 @@ export function getIstanbulHour(date = new Date()) {
   const h = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Europe/Istanbul',
     hour: '2-digit',
-    hour12: false,
+    hourCycle: 'h23',
   }).format(date);
-  return Number(h) || 12;
+  const n = Number(h);
+  return Number.isFinite(n) ? n % 24 : 12;
 }
 
 export function validatePostItem(item) {
@@ -84,6 +91,9 @@ export function validatePostItem(item) {
   }
   if (/\p{Extended_Pictographic}/u.test(text)) {
     errors.push(`${id}: Emoji tespit edildi`);
+  }
+  if (/(?:https?:\/\/|www\.)/i.test(text)) {
+    errors.push(`${id}: Ana metin içinde URL bulunmamalı (link alt yanıtta verilir)`);
   }
   if (item.replyText) {
     const rText = String(item.replyText).trim();
@@ -132,38 +142,69 @@ function emptyState() {
   };
 }
 
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === 'EPERM';
+  }
+}
+
 export function readState() {
   const statePath = getStatePath();
-  if (!fs.existsSync(statePath)) return emptyState();
+  let raw;
   try {
-    const parsed = JSON.parse(fs.readFileSync(statePath, 'utf8'));
-    return {
-      postedIds: Array.isArray(parsed.postedIds) ? parsed.postedIds : [],
-      approvedQueue: Array.isArray(parsed.approvedQueue) ? parsed.approvedQueue : [],
-      pendingDrafts:
-        parsed.pendingDrafts && typeof parsed.pendingDrafts === 'object'
-          ? parsed.pendingDrafts
-          : {},
-      dailyCounts:
-        parsed.dailyCounts && typeof parsed.dailyCounts === 'object'
-          ? parsed.dailyCounts
-          : {},
-      lastPostedAt: parsed.lastPostedAt || null,
-      lastBriefDate: parsed.lastBriefDate || null,
-      telegramUpdateOffset: Number(parsed.telegramUpdateOffset || 0),
-      oauth2Tokens:
-        parsed.oauth2Tokens && typeof parsed.oauth2Tokens === 'object'
-          ? parsed.oauth2Tokens
-          : null,
-      oauth2Pending:
-        parsed.oauth2Pending && typeof parsed.oauth2Pending === 'object'
-          ? parsed.oauth2Pending
-          : null,
-      history: Array.isArray(parsed.history) ? parsed.history : [],
-    };
-  } catch {
-    return emptyState();
+    raw = fs.readFileSync(statePath, 'utf8');
+  } catch (err) {
+    if (err?.code === 'ENOENT') return emptyState();
+    throw err;
   }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('state.json kök nesnesi geçersiz');
+    }
+  } catch (parseErr) {
+    try {
+      const backupPath = `${statePath}.corrupt.${Date.now()}`;
+      fs.copyFileSync(statePath, backupPath);
+      fs.chmodSync(backupPath, 0o600);
+    } catch {
+      // Yedekleme başarısız olsa bile sessiz sıfırlama YAPMA
+    }
+    throw new Error(
+      `state.json bozulmuş olduğu için fail-closed durduruldu (mevcut dosya yedeklendi): ${parseErr.message}`
+    );
+  }
+
+  return {
+    postedIds: Array.isArray(parsed.postedIds) ? parsed.postedIds : [],
+    approvedQueue: Array.isArray(parsed.approvedQueue) ? parsed.approvedQueue : [],
+    pendingDrafts:
+      parsed.pendingDrafts && typeof parsed.pendingDrafts === 'object'
+        ? parsed.pendingDrafts
+        : {},
+    dailyCounts:
+      parsed.dailyCounts && typeof parsed.dailyCounts === 'object'
+        ? parsed.dailyCounts
+        : {},
+    lastPostedAt: parsed.lastPostedAt || null,
+    lastBriefDate: parsed.lastBriefDate || null,
+    telegramUpdateOffset: Number(parsed.telegramUpdateOffset || 0),
+    oauth2Tokens:
+      parsed.oauth2Tokens && typeof parsed.oauth2Tokens === 'object'
+        ? parsed.oauth2Tokens
+        : null,
+    oauth2Pending:
+      parsed.oauth2Pending && typeof parsed.oauth2Pending === 'object'
+        ? parsed.oauth2Pending
+        : null,
+    history: Array.isArray(parsed.history) ? parsed.history : [],
+  };
 }
 
 export function saveStateAtomic(state) {
@@ -195,16 +236,26 @@ export function mutateStateLocked(mutatorFn) {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   }
 
+  const ownerToken = `${process.pid}:${crypto.randomUUID()}`;
   let acquired = false;
   const deadline = Date.now() + 8_000;
   while (Date.now() < deadline) {
     try {
       if (fs.existsSync(lockPath)) {
-        const ageMs = Date.now() - fs.statSync(lockPath).mtimeMs;
-        if (ageMs > 30_000) fs.unlinkSync(lockPath);
+        try {
+          const stat = fs.statSync(lockPath);
+          const lockRaw = fs.readFileSync(lockPath, 'utf8');
+          const lockPid = Number(String(lockRaw).split(/[:\s]+/)[0]);
+          const ageMs = Date.now() - stat.mtimeMs;
+          if (ageMs > 30_000 || (Number.isInteger(lockPid) && !isPidAlive(lockPid))) {
+            fs.unlinkSync(lockPath);
+          }
+        } catch {
+          // Eşzamanlı süreç silmiş olabilir
+        }
       }
       const fd = fs.openSync(lockPath, 'wx', 0o600);
-      fs.writeFileSync(fd, `${process.pid}\n`);
+      fs.writeFileSync(fd, `${ownerToken}\n`);
       fs.closeSync(fd);
       acquired = true;
       break;
@@ -224,7 +275,12 @@ export function mutateStateLocked(mutatorFn) {
     return { state, result };
   } finally {
     try {
-      if (fs.existsSync(lockPath)) fs.unlinkSync(lockPath);
+      if (fs.existsSync(lockPath)) {
+        const current = fs.readFileSync(lockPath, 'utf8').trim();
+        if (current === ownerToken) {
+          fs.unlinkSync(lockPath);
+        }
+      }
     } catch {
       // Sessiz geç
     }
