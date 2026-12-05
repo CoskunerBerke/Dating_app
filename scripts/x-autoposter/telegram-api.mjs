@@ -9,22 +9,31 @@ export function escapeTelegramHtml(str) {
     .replace(/>/g, '&gt;');
 }
 
+function scrubBotToken(text) {
+  return String(text || '').replace(/bot\d+:[A-Za-z0-9_-]+/g, 'bot[REDACTED]');
+}
+
 async function callTelegram(token, method, payload = {}, timeoutMs = 15_000, abortSignal = null) {
   const url = `https://api.telegram.org/bot${token}/${method}`;
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
   const combinedSignal = abortSignal
     ? AbortSignal.any([timeoutSignal, abortSignal])
     : timeoutSignal;
-  const resp = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-    signal: combinedSignal,
-  });
+  let resp;
+  try {
+    resp = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: combinedSignal,
+    });
+  } catch (err) {
+    throw new Error(`Telegram ağ hatası (${method}): ${scrubBotToken(err?.message || 'bağlantı hatası')}`);
+  }
   const data = await resp.json().catch(() => null);
   if (!resp.ok || !data?.ok) {
     throw new Error(
-      `Telegram API hatası (${method} · HTTP ${resp.status}): ${data?.description || 'Bilinmeyen hata'}`
+      `Telegram API hatası (${method} · HTTP ${resp.status}): ${scrubBotToken(data?.description || 'Bilinmeyen hata')}`
     );
   }
   return data.result;

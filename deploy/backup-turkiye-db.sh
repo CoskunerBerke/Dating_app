@@ -37,7 +37,7 @@ read_env_key() {
       v="${line#*=}"
       v="${v#"${v%%[![:space:]]*}"}"
       v="${v%"${v##*[![:space:]]}"}"
-      if [[ ( "$v" == \"*\" && "$v" == *\" ) || ( "$v" == \'*\' && "$v" == *\' ) ]]; then
+      if (( ${#v} >= 2 )) && [[ ( "$v" == \"*\" && "$v" == *\" ) || ( "$v" == \'*\' && "$v" == *\' ) ]]; then
         v="${v:1:${#v}-2}"
       fi
       printf '%s' "$v"
@@ -58,8 +58,12 @@ RSA_PUB_B64="${OWNER_RSA_PUB:-${VAULT_RSA_PUB}}"
 TMP_GZ=""
 TMP_OUT=""
 cleanup() {
-  [[ -n "$TMP_GZ" && -f "$TMP_GZ" ]] && rm -f "$TMP_GZ"
-  [[ -n "$TMP_OUT" && -f "$TMP_OUT" ]] && rm -f "$TMP_OUT"
+  if [[ -n "$TMP_GZ" && -f "$TMP_GZ" ]]; then
+    rm -f "$TMP_GZ"
+  fi
+  if [[ -n "$TMP_OUT" && -f "$TMP_OUT" ]]; then
+    rm -f "$TMP_OUT"
+  fi
 }
 trap cleanup EXIT
 
@@ -69,7 +73,15 @@ if [[ -n "$RSA_PUB_B64" ]] && command -v node >/dev/null 2>&1 && [[ -f "${APP_DI
   TMP_OUT="${OUT_FILE}.tmp"
 
   docker exec mizan_postgres_tr pg_dump --clean --if-exists -U mizan_app -d mizan_tr_vault | gzip -9 > "$TMP_GZ"
-  RSA_ENCRYPT_PUB_B64="$RSA_PUB_B64" node "${APP_DIR}/scripts/rsa2048-vault.mjs" encrypt-file "$RSA_PUB_B64" "$TMP_GZ" "$TMP_OUT"
+  if [[ ! -s "$TMP_GZ" ]]; then
+    echo "HATA: Veritabanı dökümü boş oluştu." >&2
+    exit 1
+  fi
+  node "${APP_DIR}/scripts/rsa2048-vault.mjs" encrypt-file "$RSA_PUB_B64" "$TMP_GZ" "$TMP_OUT"
+  if [[ ! -s "$TMP_OUT" ]]; then
+    echo "HATA: Şifreli yedek dosyası boş oluştu." >&2
+    exit 1
+  fi
   mv "$TMP_OUT" "$OUT_FILE"
   TMP_OUT=""
   rm -f "$TMP_GZ"
@@ -88,11 +100,16 @@ else
     | gzip -9 \
     | openssl enc -aes-256-cbc -salt -pbkdf2 -iter 200000 -pass env:OPENSSL_BACKUP_KEY -out "$TMP_OUT"
   unset OPENSSL_BACKUP_KEY
+  if [[ ! -s "$TMP_OUT" ]]; then
+    echo "HATA: AES-256 şifreli yedek dosyası boş oluştu." >&2
+    exit 1
+  fi
   mv "$TMP_OUT" "$OUT_FILE"
   TMP_OUT=""
   chmod 600 "$OUT_FILE"
   echo "[$(date -Iseconds)] AES-256 şifreli yedek oluşturuldu: ${OUT_FILE}"
 fi
 
-# 14 günden eski şifreli yedekleri kalıcı olarak sil (TCK 138 saklama süresi sınırı)
+# 14 günden eski şifreli yedekleri kalıcı olarak sil (TCK 138 saklama süresi sınırı) ve yarım kalmış .tmp dosyalarını temizle
 find "$BACKUP_DIR" -type f \( -name "*.enc" -o -name "*.bdr2" \) -mtime +14 -delete
+find "$BACKUP_DIR" -type f -name "*.tmp" -mtime +1 -delete

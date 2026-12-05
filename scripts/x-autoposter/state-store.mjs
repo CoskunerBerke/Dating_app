@@ -21,11 +21,13 @@ export function loadEnvFileIfPresent(filePath = process.env.X_ENV_FILE || DEFAUL
     if (!line || line.startsWith('#')) continue;
     const eqIdx = line.indexOf('=');
     if (eqIdx <= 0) continue;
-    const key = line.slice(0, eqIdx).trim();
+    const key = line.slice(0, eqIdx).trim().replace(/^export\s+/, '');
+    if (!key) continue;
     let val = line.slice(eqIdx + 1).trim();
     if (
-      (val.startsWith('"') && val.endsWith('"')) ||
-      (val.startsWith("'") && val.endsWith("'"))
+      val.length >= 2 &&
+      ((val.startsWith('"') && val.endsWith('"')) ||
+        (val.startsWith("'") && val.endsWith("'")))
     ) {
       val = val.slice(1, -1);
     } else {
@@ -213,12 +215,21 @@ export function saveStateAtomic(state) {
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   }
-  const tmpPath = `${statePath}.tmp.${process.pid}.${Date.now()}`;
-  fs.writeFileSync(tmpPath, `${JSON.stringify(state, null, 2)}\n`, {
-    encoding: 'utf8',
-    mode: 0o600,
-  });
-  fs.renameSync(tmpPath, statePath);
+  const tmpPath = `${statePath}.tmp.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}`;
+  try {
+    fs.writeFileSync(tmpPath, `${JSON.stringify(state, null, 2)}\n`, {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+    fs.renameSync(tmpPath, statePath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // Geçici dosya temizliği başarısız olsa bile asıl hatayı fırlat
+    }
+    throw err;
+  }
 }
 
 function sleepSync(ms) {
@@ -247,7 +258,10 @@ export function mutateStateLocked(mutatorFn) {
           const lockRaw = fs.readFileSync(lockPath, 'utf8');
           const lockPid = Number(String(lockRaw).split(/[:\s]+/)[0]);
           const ageMs = Date.now() - stat.mtimeMs;
-          if (ageMs > 30_000 || (Number.isInteger(lockPid) && !isPidAlive(lockPid))) {
+          if (
+            ageMs > 30_000 ||
+            (ageMs > 1_000 && Number.isInteger(lockPid) && lockPid > 0 && !isPidAlive(lockPid))
+          ) {
             fs.unlinkSync(lockPath);
           }
         } catch {
@@ -255,11 +269,17 @@ export function mutateStateLocked(mutatorFn) {
         }
       }
       const fd = fs.openSync(lockPath, 'wx', 0o600);
-      fs.writeFileSync(fd, `${ownerToken}\n`);
-      fs.closeSync(fd);
+      try {
+        fs.writeFileSync(fd, `${ownerToken}\n`);
+      } finally {
+        fs.closeSync(fd);
+      }
       acquired = true;
       break;
-    } catch {
+    } catch (err) {
+      if (err?.code !== 'EEXIST') {
+        throw err;
+      }
       sleepSync(60);
     }
   }

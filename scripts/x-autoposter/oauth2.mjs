@@ -94,12 +94,13 @@ export async function exchangeCodeForTokens({
     throw new Error(`X OAuth 2.0 token alımı başarısız: ${detail}`);
   }
 
-  const expiresInSec = Number(data.expires_in || 7200);
+  const rawExpires = Number(data.expires_in);
+  const expiresInSec = Number.isFinite(rawExpires) && rawExpires > 0 ? rawExpires : 7200;
   return {
     accessToken: String(data.access_token),
     refreshToken: data.refresh_token ? String(data.refresh_token) : '',
     scope: String(data.scope || X_SCOPES),
-    expiresAt: Date.now() + Math.max(300, expiresInSec - 120) * 1000,
+    expiresAt: Date.now() + Math.max(60, expiresInSec - 120) * 1000,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -126,12 +127,13 @@ export async function refreshOAuth2Tokens({ refreshToken, clientId, clientSecret
     throw new Error(`X OAuth 2.0 token yenileme başarısız: ${detail}`);
   }
 
-  const expiresInSec = Number(data.expires_in || 7200);
+  const rawExpires = Number(data.expires_in);
+  const expiresInSec = Number.isFinite(rawExpires) && rawExpires > 0 ? rawExpires : 7200;
   return {
     accessToken: String(data.access_token),
     refreshToken: data.refresh_token ? String(data.refresh_token) : refreshToken,
     scope: String(data.scope || X_SCOPES),
-    expiresAt: Date.now() + Math.max(300, expiresInSec - 120) * 1000,
+    expiresAt: Date.now() + Math.max(60, expiresInSec - 120) * 1000,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -166,7 +168,11 @@ async function withOAuth2RefreshLock(fn) {
           const stat = fs.statSync(lockPath);
           const raw = fs.readFileSync(lockPath, 'utf8');
           const lockPid = Number(String(raw).split(/[:\s]+/)[0]);
-          if (Date.now() - stat.mtimeMs > 45_000 || (Number.isInteger(lockPid) && !isPidAlive(lockPid))) {
+          const ageMs = Date.now() - stat.mtimeMs;
+          if (
+            ageMs > 45_000 ||
+            (ageMs > 1_000 && Number.isInteger(lockPid) && lockPid > 0 && !isPidAlive(lockPid))
+          ) {
             fs.unlinkSync(lockPath);
           }
         } catch {
@@ -174,11 +180,17 @@ async function withOAuth2RefreshLock(fn) {
         }
       }
       const fd = fs.openSync(lockPath, 'wx', 0o600);
-      fs.writeFileSync(fd, `${ownerToken}\n`);
-      fs.closeSync(fd);
+      try {
+        fs.writeFileSync(fd, `${ownerToken}\n`);
+      } finally {
+        fs.closeSync(fd);
+      }
       acquired = true;
       break;
-    } catch {
+    } catch (err) {
+      if (err?.code !== 'EEXIST') {
+        throw err;
+      }
       await sleepAsync(100);
     }
   }
@@ -198,7 +210,10 @@ async function withOAuth2RefreshLock(fn) {
   }
 }
 
-export async function getValidOAuth2AccessToken({ forceRefresh = false } = {}) {
+export async function getValidOAuth2AccessToken({
+  forceRefresh = false,
+  failedAccessToken = null,
+} = {}) {
   const { clientId, clientSecret } = getOAuth2ClientConfig();
   if (!clientId) {
     throw new Error('X_OAUTH2_CLIENT_ID tanımlı değil (/etc/budevir-x.env).');
@@ -223,6 +238,15 @@ export async function getValidOAuth2AccessToken({ forceRefresh = false } = {}) {
       throw new Error('X OAuth 2.0 token kaydı bulunamadı.');
     }
     if (!forceRefresh && Number(freshTokens.expiresAt || 0) > Date.now() + 5 * 60_000) {
+      return freshTokens.accessToken;
+    }
+    if (
+      forceRefresh &&
+      failedAccessToken &&
+      freshTokens.accessToken !== failedAccessToken &&
+      Number(freshTokens.expiresAt || 0) > Date.now() + 60_000
+    ) {
+      // Başka bir süreç biz beklerken token'ı zaten yenilemiş
       return freshTokens.accessToken;
     }
     if (!freshTokens.refreshToken) {
@@ -251,8 +275,13 @@ export async function postTweetV2OAuth2({ text, replyToTweetId = null }) {
     ? { text, reply: { in_reply_to_tweet_id: String(replyToTweetId) } }
     : { text };
 
+  let lastAccessToken = null;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const accessToken = await getValidOAuth2AccessToken({ forceRefresh: attempt === 1 });
+    const accessToken = await getValidOAuth2AccessToken({
+      forceRefresh: attempt === 1,
+      failedAccessToken: attempt === 1 ? lastAccessToken : null,
+    });
+    lastAccessToken = accessToken;
     const resp = await fetch(endpoint, {
       method: 'POST',
       headers: {

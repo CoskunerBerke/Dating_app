@@ -32,7 +32,7 @@ services:
     networks:
       - mizan_db_internal
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U mizan_app -d mizan_tr_vault"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U mizan_app -d mizan_tr_vault"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -71,7 +71,7 @@ services:
       PGUSER: mizan_app
       PGPASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD zorunludur}
       PGDATABASE: mizan_tr_vault
-      DATABASE_SSL: "false"
+      DATABASE_SSL: ${DATABASE_SSL:-false}
       VAULT_MASTER_KEY_HEX: ${VAULT_MASTER_KEY_HEX:?64 karakter hex master key zorunludur}
       VAULT_RSA_PUBLIC_KEY_B64: ${VAULT_RSA_PUBLIC_KEY_B64:-}
       VAULT_RSA_PRIVATE_KEY_B64: ${VAULT_RSA_PRIVATE_KEY_B64:-}
@@ -101,7 +101,7 @@ services:
       - mizan_db_internal
       - mizan_egress
     healthcheck:
-      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:4000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:4000/api/health',{signal:AbortSignal.timeout(4000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
       interval: 20s
       timeout: 5s
       retries: 3

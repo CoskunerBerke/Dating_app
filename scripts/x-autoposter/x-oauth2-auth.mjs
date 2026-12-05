@@ -53,8 +53,8 @@ async function main() {
     console.log('\n1) Bu linki BuDevir X hesabının açık olduğu tarayıcıda aç ve "Authorize app" de:\n');
     console.log(url);
     console.log('\n2) Onayladıktan sonra tarayıcı seni https://budevir.com/?state=...&code=... adresine yönlendirecek.');
-    console.log('   Adres çubuğundaki TAM linki kopyalayıp şu komutla yapıştır:\n');
-    console.log('   sudo node /var/www/mizan/scripts/x-autoposter/x-oauth2-auth.mjs --finish "YAPIŞTIRILAN_LINK"\n');
+    console.log('   Adres çubuğundaki TAM linki kopyalayıp budevir-x kullanıcısıyla şu komutla yapıştır:\n');
+    console.log('   sudo -u budevir-x node /var/www/mizan/scripts/x-autoposter/x-oauth2-auth.mjs --finish "YAPIŞTIRILAN_LINK"\n');
     return;
   }
 
@@ -82,6 +82,11 @@ async function main() {
     let code = rawInput;
     if (rawInput.startsWith('http://') || rawInput.startsWith('https://')) {
       const parsed = new URL(rawInput);
+      const oauthErr = parsed.searchParams.get('error');
+      if (oauthErr) {
+        const errDesc = parsed.searchParams.get('error_description') || oauthErr;
+        throw new Error(`X OAuth 2.0 yetkilendirmesi reddedildi: ${errDesc}`);
+      }
       code = parsed.searchParams.get('code') || '';
       const returnedState = parsed.searchParams.get('state') || '';
       const expectedBuf = Buffer.from(String(pending.state), 'utf8');
@@ -118,9 +123,9 @@ async function main() {
     return;
   }
 
-  console.log('Kullanım:');
-  console.log('  node scripts/x-autoposter/x-oauth2-auth.mjs --start');
-  console.log('  node scripts/x-autoposter/x-oauth2-auth.mjs --finish "https://budevir.com/?state=...&code=..."');
+  console.log('Kullanım (sunucuda state.json sahipliği için budevir-x kullanıcısıyla çalıştırın):');
+  console.log('  sudo -u budevir-x node /var/www/mizan/scripts/x-autoposter/x-oauth2-auth.mjs --start');
+  console.log('  sudo -u budevir-x node /var/www/mizan/scripts/x-autoposter/x-oauth2-auth.mjs --finish "https://budevir.com/?state=...&code=..."');
 }
 
 main().catch((err) => {

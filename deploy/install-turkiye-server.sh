@@ -29,17 +29,22 @@ read -rp "4) SMTP Kullanıcı Adı (Örn: dogrulama@budevir.com): " SMTP_USER
 read -rsp "5) SMTP Şifresi: " SMTP_PASS
 echo ""
 
+DOMAIN_NAME="$(printf '%s' "$DOMAIN_NAME" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
 DOMAIN_NAME="${DOMAIN_NAME#https://}"
 DOMAIN_NAME="${DOMAIN_NAME#http://}"
 DOMAIN_NAME="${DOMAIN_NAME#www.}"
-DOMAIN_NAME="${DOMAIN_NAME%/}"
+DOMAIN_NAME="${DOMAIN_NAME%%/*}"
+DOMAIN_NAME="${DOMAIN_NAME%%:*}"
+SSL_EMAIL="$(printf '%s' "$SSL_EMAIL" | tr -d '[:space:]')"
+SMTP_HOST="$(printf '%s' "$SMTP_HOST" | tr -d '[:space:]')"
+SMTP_USER="$(printf '%s' "$SMTP_USER" | tr -d '[:space:]')"
 
 if [[ -z "$DOMAIN_NAME" || -z "$SSL_EMAIL" ]]; then
   echo "HATA: Alan adı ve e-posta adresi zorunludur."
   exit 1
 fi
 
-if [[ ! "$DOMAIN_NAME" =~ ^[a-zA-Z0-9.-]+$ ]]; then
+if [[ ! "$DOMAIN_NAME" =~ ^[a-z0-9.-]+$ ]]; then
   echo "HATA: Geçersiz alan adı formatı: $DOMAIN_NAME"
   exit 1
 fi
@@ -75,11 +80,13 @@ if [[ "$NODE_MAJOR" -lt 22 ]]; then
 fi
 
 echo "[2/7] UFW Güvenlik Duvarı ve servisler kilitleniyor..."
-SSH_PORT="$(sshd -T 2>/dev/null | awk '$1=="port"{print $2; exit}' || echo 22)"
-SSH_PORT="${SSH_PORT:-22}"
+SSH_PORTS="$(sshd -T 2>/dev/null | awk '$1=="port"{print $2}' | sort -nu || true)"
+SSH_PORTS="${SSH_PORTS:-22}"
 ufw default deny incoming
 ufw default allow outgoing
-ufw allow "${SSH_PORT}/tcp"
+for ssh_p in $SSH_PORTS; do
+  ufw allow "${ssh_p}/tcp"
+done
 ufw allow 80/tcp
 ufw allow 443/tcp
 ufw --force enable
@@ -93,13 +100,25 @@ echo "[3/7] Arayüz derleniyor ve kriptografik 256-bit anahtarlar üretiliyor...
 APP_DIR="/var/www/mizan"
 mkdir -p "$APP_DIR"
 
-if [[ "$(pwd)" != "$APP_DIR" ]]; then
+if [[ "$(realpath .)" != "$(realpath "$APP_DIR")" ]]; then
   cp -a . "$APP_DIR/"
 fi
 
 cd "$APP_DIR"
 npm ci --no-audit --no-fund
 npm run build
+
+format_env_value() {
+  local val="$1"
+  if [[ "$val" != *"'"* ]]; then
+    printf "'%s'" "$val"
+  else
+    val="${val//\\/\\\\}"
+    val="${val//\"/\\\"}"
+    val="${val//\$/\\\$}"
+    printf '"%s"' "$val"
+  fi
+}
 
 # Mevcut .env varsa anahtarları koru, yoksa umask 077 ile taze 256-bit anahtar üret
 if [[ ! -f "$APP_DIR/deploy/.env" ]]; then
@@ -108,6 +127,9 @@ if [[ ! -f "$APP_DIR/deploy/.env" ]]; then
   SMS_HMAC_SECRET="$(openssl rand -hex 32)"
   BACKUP_PASSPHRASE="$(openssl rand -hex 32)"
   SMTP_FROM_ADDR="${SMTP_USER:-dogrulama@${DOMAIN_NAME}}"
+  SMTP_HOST_Q="$(format_env_value "$SMTP_HOST")"
+  SMTP_USER_Q="$(format_env_value "$SMTP_USER")"
+  SMTP_PASS_Q="$(format_env_value "$SMTP_PASS")"
 
   (
     umask 077
@@ -119,11 +141,11 @@ SMS_HMAC_SECRET=${SMS_HMAC_SECRET}
 OTP_SANDBOX_MODE=false
 SMS_SANDBOX_MODE=false
 SMS_AUTH_ENABLED=false
-SMTP_HOST=${SMTP_HOST}
+SMTP_HOST=${SMTP_HOST_Q}
 SMTP_PORT=465
 SMTP_SECURE=true
-SMTP_USER=${SMTP_USER}
-SMTP_PASS=${SMTP_PASS}
+SMTP_USER=${SMTP_USER_Q}
+SMTP_PASS=${SMTP_PASS_Q}
 SMTP_FROM="BuDevir <${SMTP_FROM_ADDR}>"
 BACKUP_PASSPHRASE=${BACKUP_PASSPHRASE}
 EOF
@@ -165,17 +187,17 @@ server {
 }
 EOF
 ln -sf /etc/nginx/sites-available/mizan.conf /etc/nginx/sites-enabled/mizan.conf
-nginx -t && systemctl reload nginx
+nginx -t && systemctl reload-or-restart nginx
 
-# 5B. Certbot SSL sertifikasını deploy-hook ile al; başarılı olursa sertleştirilmiş TLS 1.3 Nginx + WAF kur
-if certbot certonly --webroot -w /var/www/certbot -d "${DOMAIN_NAME}" -d "www.${DOMAIN_NAME}" --deploy-hook "systemctl reload nginx" --non-interactive --agree-tos -m "${SSL_EMAIL}"; then
-  DOMAIN_NAME="${DOMAIN_NAME}" bash "$APP_DIR/deploy/update-budevir.sh"
+# 5B. Certbot SSL sertifikasını al (deploy-hook dosyası zaten kuruldu); başarılı olursa sertleştirilmiş TLS 1.3 Nginx + WAF kur
+if certbot certonly --webroot -w /var/www/certbot -d "${DOMAIN_NAME}" -d "www.${DOMAIN_NAME}" --non-interactive --agree-tos -m "${SSL_EMAIL}"; then
+  DOMAIN_NAME="${DOMAIN_NAME}" bash "$APP_DIR/deploy/update-budevir.sh" --no-pull
   echo "TLS 1.3 SSL sertifikası ve tam sertleştirilmiş Nginx/Fail2Ban aktif edildi!"
 else
   echo "UYARI: SSL alınamadı (DNS henüz bu sunucu IP'sine tam oturmamış olabilir)."
   echo "5 dakika sonra şu 2 komutu çalıştırarak HTTPS ve tüm güvenlik kalkanlarını açın:"
-  echo "  sudo certbot certonly --webroot -w /var/www/certbot -d ${DOMAIN_NAME} -d www.${DOMAIN_NAME} --deploy-hook 'systemctl reload nginx' --agree-tos -m ${SSL_EMAIL}"
-  echo "  sudo DOMAIN_NAME=${DOMAIN_NAME} bash ${APP_DIR}/deploy/update-budevir.sh"
+  echo "  sudo certbot certonly --webroot -w /var/www/certbot -d ${DOMAIN_NAME} -d www.${DOMAIN_NAME} --agree-tos -m ${SSL_EMAIL}"
+  echo "  sudo DOMAIN_NAME=${DOMAIN_NAME} bash ${APP_DIR}/deploy/update-budevir.sh --no-pull"
 fi
 
 echo "[6/7] Günlük 03:00 (İstanbul) şifreli otomatik veritabanı yedekleme kuruluyor..."

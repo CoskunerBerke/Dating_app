@@ -9,6 +9,7 @@
 // =============================================================================
 
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { generateDraftWithAiOrFallback } from './ai-generator.mjs';
@@ -43,6 +44,10 @@ const CATEGORY_TITLES = {
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function sanitizeErrorText(err) {
+  return String(err?.message || 'Bilinmeyen hata').replace(/bot\d+:[A-Za-z0-9_-]+/g, 'bot[REDACTED]');
 }
 
 function encodeRfc3986(str) {
@@ -208,9 +213,15 @@ async function handleCallbackQuery(token, adminChatId, cq) {
   }
 
   if (action === 'reject') {
-    mutateStateLocked((s) => {
+    const { result: existed } = mutateStateLocked((s) => {
+      if (!s.pendingDrafts[draftId]) return false;
       delete s.pendingDrafts[draftId];
+      return true;
     });
+    if (!existed) {
+      await tgAnswerCallbackQuery(token, cq.id, 'Bu taslak zaten işlendi.');
+      return;
+    }
     await tgAnswerCallbackQuery(token, cq.id, 'Geçildi.');
     await safeEditMessageText(
       token,
@@ -224,11 +235,13 @@ async function handleCallbackQuery(token, adminChatId, cq) {
 
   if (action === 'done') {
     const todayKey = getIstanbulDateKey();
-    mutateStateLocked((s) => {
+    const { result: committed } = mutateStateLocked((s) => {
+      const liveDraft = s.pendingDrafts[draftId];
+      if (!liveDraft) return null;
       delete s.pendingDrafts[draftId];
-      const trackId = draft.sourceId || draft.id;
-      if (draft.sourceId && !s.postedIds.includes(draft.sourceId)) {
-        s.postedIds.push(draft.sourceId);
+      const trackId = liveDraft.sourceId || liveDraft.id;
+      if (liveDraft.sourceId && !s.postedIds.includes(liveDraft.sourceId)) {
+        s.postedIds.push(liveDraft.sourceId);
       }
       s.dailyCounts[todayKey] = Number(s.dailyCounts[todayKey] || 0) + 1;
       const dateKeys = Object.keys(s.dailyCounts).sort();
@@ -239,19 +252,24 @@ async function handleCallbackQuery(token, adminChatId, cq) {
       s.lastPostedAt = new Date().toISOString();
       s.history.push({
         id: trackId,
-        text: draft.text,
+        text: liveDraft.text,
         origin: 'manual_copy',
         postedAt: s.lastPostedAt,
       });
       if (s.history.length > 200) s.history = s.history.slice(-200);
+      return liveDraft;
     });
+    if (!committed) {
+      await tgAnswerCallbackQuery(token, cq.id, 'Bu taslak zaten işlendi.');
+      return;
+    }
     await tgAnswerCallbackQuery(token, cq.id, 'Kaydedildi, bir daha tekrar edilmez.');
     await safeEditMessageText(
       token,
       adminChatId,
       messageId,
       `<b>Paylaşıldı olarak işaretlendi</b> (tekrar üretilmeyecek).\n\n<code>${escapeTelegramHtml(
-        draft.text
+        committed.text
       )}</code>`,
       { parseMode: 'HTML' }
     );
@@ -261,14 +279,29 @@ async function handleCallbackQuery(token, adminChatId, cq) {
   if (action === 'regen') {
     await tgAnswerCallbackQuery(token, cq.id, 'Yeni taslak yazılıyor...');
     try {
+      const prevSeen = Array.isArray(draft.seenSourceIds) ? draft.seenSourceIds : [];
+      const excludeSet = new Set([...prevSeen, draft.sourceId].filter(Boolean));
       const nextDraft = await generateDraftWithAiOrFallback(readState(), {
         preferredCategory: draft.customTopic ? null : draft.category === 'ozel' ? null : draft.category,
         customTopic: draft.customTopic || null,
-        excludeIds: new Set([draft.sourceId].filter(Boolean)),
+        excludeIds: excludeSet,
       });
       nextDraft.id = draftId;
       if (draft.customTopic) nextDraft.customTopic = draft.customTopic;
-      savePendingDraft(nextDraft);
+      nextDraft.seenSourceIds = Array.from(
+        new Set([...excludeSet, nextDraft.sourceId].filter(Boolean))
+      ).slice(-15);
+
+      const { result: saved } = mutateStateLocked((s) => {
+        if (!s.pendingDrafts[draftId]) return false;
+        s.pendingDrafts[draftId] = nextDraft;
+        return true;
+      });
+      if (!saved) {
+        // Üretim sırasında kullanıcı taslağı zaten 'Paylaştım' veya 'Geç' ile kapattıysa üzerine yazma
+        return;
+      }
+
       await safeEditMessageText(
         token,
         adminChatId,
@@ -280,7 +313,7 @@ async function handleCallbackQuery(token, adminChatId, cq) {
         }
       );
     } catch (err) {
-      await tgSendMessage(token, adminChatId, `Yeni taslak üretilemedi: ${err.message}`);
+      await tgSendMessage(token, adminChatId, `Yeni taslak üretilemedi: ${sanitizeErrorText(err)}`);
     }
   }
 }
@@ -306,7 +339,7 @@ async function handleTextMessage(token, adminChatId, msg) {
   if (!text) return;
 
   try {
-    if (/^\/(start|yardim|help)(?:@\w+)?$/i.test(text)) {
+    if (/^\/(start|yard[iı]m|help)(?:@\w+)?$/i.test(text)) {
       await tgSendMessage(token, adminChatId, HELP_HTML_MESSAGE, { parseMode: 'HTML' });
       return;
     }
@@ -354,11 +387,12 @@ async function handleTextMessage(token, adminChatId, msg) {
       });
     }
   } catch (err) {
-    console.error('[BUDEVİR TG] Komut işleme hatası:', err.message);
+    const safeMsg = sanitizeErrorText(err);
+    console.error('[BUDEVİR TG] Komut işleme hatası:', safeMsg);
     await tgSendMessage(
       token,
       adminChatId,
-      `İşlem tamamlanamadı: ${err.message}`
+      `İşlem tamamlanamadı: ${safeMsg}`
     ).catch(() => {});
   }
 }
@@ -483,8 +517,16 @@ async function main() {
   await runPollingLoop();
 }
 
+function resolveRealPathSafe(p) {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
+}
+
 const isDirectRun =
-  process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename);
+  Boolean(process.argv[1]) && resolveRealPathSafe(process.argv[1]) === resolveRealPathSafe(__filename);
 if (isDirectRun) {
   main().catch((err) => {
     console.error('[BUDEVİR TG HATA]', err.message);

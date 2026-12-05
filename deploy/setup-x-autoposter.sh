@@ -44,6 +44,11 @@ touch "$BOT_LOG_FILE"
 chown "${BOT_USER}:${BOT_USER}" "$BOT_LOG_FILE"
 chmod 640 "$BOT_LOG_FILE"
 
+if [[ -d "$APP_DIR/scripts/x-autoposter" ]]; then
+  chmod a+rx "$APP_DIR" "$APP_DIR/scripts" "$APP_DIR/scripts/x-autoposter"
+  chmod a+r "$APP_DIR/scripts/x-autoposter/"*
+fi
+
 if [[ ! -f "$ENV_FILE" ]]; then
   (
     umask 077
@@ -85,7 +90,7 @@ read_env_key() {
       v="${line#*=}"
       v="${v#"${v%%[![:space:]]*}"}"
       v="${v%"${v##*[![:space:]]}"}"
-      if [[ ( "$v" == \"*\" && "$v" == *\" ) || ( "$v" == \'*\' && "$v" == *\' ) ]]; then
+      if (( ${#v} >= 2 )) && [[ ( "$v" == \"*\" && "$v" == *\" ) || ( "$v" == \'*\' && "$v" == *\' ) ]]; then
         v="${v:1:${#v}-2}"
       fi
       printf '%s' "$v"
@@ -100,7 +105,7 @@ TG_ADMIN="$(read_env_key "TELEGRAM_ADMIN_CHAT_ID")"
 
 if [[ -n "$TG_TOKEN" && -z "$TG_ADMIN" ]]; then
   echo "TELEGRAM_ADMIN_CHAT_ID henüz boş — bota gelen son mesajlardan Chat ID okunuyor..."
-  su -s /bin/sh "$BOT_USER" -c "TELEGRAM_BOT_TOKEN='$TG_TOKEN' $NODE_BIN $APP_DIR/scripts/x-autoposter/telegram-bot.mjs --whoami" || true
+  runuser -u "$BOT_USER" -- "$NODE_BIN" "$APP_DIR/scripts/x-autoposter/telegram-bot.mjs" --whoami || true
   echo "Yukarıdaki TELEGRAM_ADMIN_CHAT_ID değerini 'sudo nano $ENV_FILE' içine ekleyip bu scripti tekrar çalıştırın."
   exit 0
 fi
@@ -130,7 +135,7 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
-ReadWritePaths=$STATE_DIR /var/log
+ReadWritePaths=$STATE_DIR $BOT_LOG_FILE
 StandardOutput=append:$BOT_LOG_FILE
 StandardError=append:$BOT_LOG_FILE
 
@@ -145,11 +150,12 @@ systemctl restart budevir-x-bot.service
 # 2. Günde 3 Kez (10:30, 16:30, 21:30 İstanbul) Taze Taslak Bildirimi (yetkisiz kullanıcıyla)
 cat << EOF > "$CRON_FILE"
 SHELL=/bin/bash
+HOME=$STATE_DIR
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
-30 10 * * * $BOT_USER $NODE_BIN $APP_DIR/scripts/x-autoposter/telegram-bot.mjs --send-slot >> $BOT_LOG_FILE 2>&1
-30 16 * * * $BOT_USER $NODE_BIN $APP_DIR/scripts/x-autoposter/telegram-bot.mjs --send-slot >> $BOT_LOG_FILE 2>&1
-30 21 * * * $BOT_USER $NODE_BIN $APP_DIR/scripts/x-autoposter/telegram-bot.mjs --send-slot >> $BOT_LOG_FILE 2>&1
+30 10 * * * $BOT_USER cd $APP_DIR && $NODE_BIN $APP_DIR/scripts/x-autoposter/telegram-bot.mjs --send-slot >> $BOT_LOG_FILE 2>&1
+30 16 * * * $BOT_USER cd $APP_DIR && $NODE_BIN $APP_DIR/scripts/x-autoposter/telegram-bot.mjs --send-slot >> $BOT_LOG_FILE 2>&1
+30 21 * * * $BOT_USER cd $APP_DIR && $NODE_BIN $APP_DIR/scripts/x-autoposter/telegram-bot.mjs --send-slot >> $BOT_LOG_FILE 2>&1
 EOF
 chmod 644 "$CRON_FILE"
 

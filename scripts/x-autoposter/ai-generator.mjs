@@ -83,8 +83,8 @@ function cleanAiText(raw, category) {
   // Markdown kod bloğu veya dış tırnakları temizle
   s = s.replace(/^```[\s\S]*?\n/, '').replace(/```$/, '').trim();
   s = s.replace(/^["'«“]+|["'»”]+$/g, '').trim();
-  // Emojileri ve aşırı ünlemleri sil
-  s = s.replace(/\p{Extended_Pictographic}/gu, '');
+  // Emojileri, görünmez varyasyon/ZWJ seçicilerini ve aşırı ünlemleri sil
+  s = s.replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, '');
   s = s.replace(/!!+/g, '.');
 
   // Satır yapısını koruyarak temizle (son satırda hashtag olabilir)
@@ -117,7 +117,9 @@ function cleanAiText(raw, category) {
   if (foundTags.length > 0) {
     const tagLine = foundTags.join(' ');
     const full = `${body}\n\n${tagLine}`;
-    return full.length <= 280 ? full : body;
+    if (full.length <= 280) return full;
+    const oneTag = `${body}\n\n${foundTags[0]}`;
+    return oneTag.length <= 280 ? oneTag : body;
   }
 
   return appendNaturalHashtagsIfMissing(body, category);
@@ -244,8 +246,11 @@ export async function generateDraftWithAiOrFallback(
     '3) yaş biraz ilerleyince heyecandan çok huzur aramaya başlıyorsun. yanında telefonu kapatıp rahatça susabildiğin biri varsa olay bitmiştir.\n\n#hayat #budevir',
   ].join('\n');
 
-  const directive = customTopic
-    ? `Kullanıcının istediği özel konu: "${customTopic}". Bu konu üzerine tamamen doğal, insan ağzıyla kısa bir X postu yaz.`
+  const safeTopic = customTopic
+    ? String(customTopic).replace(/[\r\n\t]+/g, ' ').replace(/"/g, "'").trim().slice(0, 120)
+    : '';
+  const directive = safeTopic
+    ? `Kullanıcının istediği özel konu: "${safeTopic}". Bu konu üzerine tamamen doğal, insan ağzıyla kısa bir X postu yaz.`
     : `Kategori: ${category}\nYönerge: ${CATEGORY_HINTS[category]}`;
 
   const userPrompt = [
@@ -292,6 +297,11 @@ export async function generateDraftWithAiOrFallback(
       }
 
       const firstCandidate = data?.candidates?.[0];
+      if (!firstCandidate) {
+        const blockReason = data?.promptFeedback?.blockReason || 'Boş aday yanıtı';
+        lastError = new Error(`Gemini yanıt üretmedi (${blockReason})`);
+        continue;
+      }
       if (firstCandidate?.finishReason && firstCandidate.finishReason !== 'STOP') {
         lastError = new Error(`Gemini yanıtı tamamlanmadı (${firstCandidate.finishReason})`);
         continue;

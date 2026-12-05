@@ -79,8 +79,9 @@ function acquirePublishLock() {
       const stat = fs.statSync(lockPath);
       const raw = fs.readFileSync(lockPath, 'utf8');
       const ownerPid = Number(String(raw).split(/\s+/)[0]);
-      const expired = Date.now() - stat.mtimeMs > 90 * 60_000;
-      if (expired || (Number.isInteger(ownerPid) && !isPidAlive(ownerPid))) {
+      const ageMs = Date.now() - stat.mtimeMs;
+      const expired = ageMs > 90 * 60_000;
+      if (expired || (ageMs > 1_000 && Number.isInteger(ownerPid) && ownerPid > 0 && !isPidAlive(ownerPid))) {
         fs.unlinkSync(lockPath);
       }
     } catch {
@@ -89,8 +90,11 @@ function acquirePublishLock() {
   }
   const token = `${process.pid}:${crypto.randomUUID()}`;
   const fd = fs.openSync(lockPath, 'wx', 0o600);
-  fs.writeFileSync(fd, `${process.pid}\n${token}\n${new Date().toISOString()}\n`);
-  fs.closeSync(fd);
+  try {
+    fs.writeFileSync(fd, `${process.pid}\n${token}\n${new Date().toISOString()}\n`);
+  } finally {
+    fs.closeSync(fd);
+  }
   activePublishLockToken = token;
 }
 
@@ -191,9 +195,12 @@ async function main() {
 
   try {
     acquirePublishLock();
-  } catch {
-    console.log('[BUDEVİR X] Başka bir paylaşım süreci zaten çalışıyor, bu tur atlandı.');
-    return;
+  } catch (err) {
+    if (err?.code === 'EEXIST') {
+      console.log('[BUDEVİR X] Başka bir paylaşım süreci zaten çalışıyor, bu tur atlandı.');
+      return;
+    }
+    throw err;
   }
 
   const onTermSignal = () => {
@@ -247,12 +254,21 @@ async function main() {
       }
     }
 
-    // Bekleme bittikten sonra taze durumu oku (bu sırada Telegram'dan yeni onay gelmiş olabilir!)
+    // Bekleme bittikten sonra taze durumu oku (bu sırada Telegram'dan yeni onay veya manuel paylaşım gelmiş olabilir!)
     const freshState = readState();
     const freshTodayKey = getIstanbulDateKey();
     if (!isImmediate && Number(freshState.dailyCounts?.[freshTodayKey] || 0) >= MAX_PER_DAY) {
       console.log('[BUDEVİR X] Bekleme sırasında günlük sınır dolmuş, atlandı.');
       return;
+    }
+    if (!isImmediate && freshState.lastPostedAt) {
+      const freshElapsedMin = (Date.now() - Date.parse(freshState.lastPostedAt)) / 60_000;
+      if (Number.isFinite(freshElapsedMin) && freshElapsedMin < MIN_GAP_MINUTES) {
+        console.log(
+          `[BUDEVİR X] Bekleme sırasında yeni paylaşım yapılmış (${Math.round(freshElapsedMin)} dk önce), bu tur atlandı.`
+        );
+        return;
+      }
     }
 
     const picked = peekNextCandidate(freshState, fallbackQueue);
@@ -328,8 +344,16 @@ async function main() {
   }
 }
 
+function resolveRealPathSafe(p) {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
+}
+
 const isDirectRun =
-  process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename);
+  Boolean(process.argv[1]) && resolveRealPathSafe(process.argv[1]) === resolveRealPathSafe(__filename);
 if (isDirectRun) {
   main().catch((err) => {
     console.error('[BUDEVİR X HATA]', err.message);
