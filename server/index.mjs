@@ -1,4 +1,5 @@
 import http from 'node:http';
+import net from 'node:net';
 import pg from 'pg';
 import {
   assertCryptoKeysReady,
@@ -10,9 +11,11 @@ import {
   hmacSha256Hex,
   isBufferRsa2048Envelope,
   isRsa2048VaultActive,
+  purgeExpiredDekCache,
   signToken,
   timingSafeEqualStr,
   verifyToken,
+  zeroizeDekCache,
 } from './crypto.mjs';
 import {
   VALID_FOLLOWUPS_BY_QUESTION,
@@ -64,6 +67,11 @@ function parseBoundedIntEnv(name, fallback, min, max) {
 const PORT = parseBoundedIntEnv('PORT', 4000, 1, 65535);
 const BIND_HOST = process.env.BIND_HOST || '127.0.0.1';
 const ALLOWED_ORIGIN = String(process.env.ALLOWED_ORIGIN || '').trim();
+const ALLOWED_ORIGIN_LIST = ALLOWED_ORIGIN
+  ? ALLOWED_ORIGIN.split(',')
+      .map((s) => s.trim().toLowerCase().replace(/\/+$/, ''))
+      .filter(Boolean)
+  : [];
 const SERVER_REGION = process.env.SERVER_REGION || 'TR-ISTANBUL-DC1';
 const SMS_AUTH_ENABLED = process.env.SMS_AUTH_ENABLED === 'true';
 const EMAIL_OTP_LOGIN_HOURLY_CAP = parseBoundedIntEnv('EMAIL_OTP_GLOBAL_HOURLY_CAP', 60, 10, 5000);
@@ -144,6 +152,17 @@ async function ensureSchemaMigrations() {
     `);
 
     await client.query(`
+      ALTER TABLE kvkk_acik_riza_kayitlari ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE kvkk_acik_riza_kayitlari FORCE ROW LEVEL SECURITY;
+      ALTER TABLE kullanici_profilleri ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE kullanici_profilleri FORCE ROW LEVEL SECURITY;
+      ALTER TABLE kullanici_cevaplari ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE kullanici_cevaplari FORCE ROW LEVEL SECURITY;
+      ALTER TABLE adli_sicil_dogrulamalari ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE adli_sicil_dogrulamalari FORCE ROW LEVEL SECURITY;
+      ALTER TABLE eslesme_ve_iletisim_onaylari ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE eslesme_ve_iletisim_onaylari FORCE ROW LEVEL SECURITY;
+
       DROP POLICY IF EXISTS rls_own_profile_isolation ON kullanici_profilleri;
       CREATE POLICY rls_own_profile_isolation ON kullanici_profilleri
         FOR ALL
@@ -215,10 +234,23 @@ async function ensureSchemaMigrations() {
 
     // Değiştirilemezlik (Append-Only) tetikleyicileri & performans indeksleri
     await client.query(`
+      CREATE OR REPLACE FUNCTION prevent_audit_mutation() RETURNS trigger AS $$
+      BEGIN
+        RAISE EXCEPTION 'KVKK 2018/10 & TCK 138: Denetim, açık rıza ve imha kayıtları değiştirilemez veya silinemez!';
+      END;
+      $$ LANGUAGE plpgsql;
+      DROP TRIGGER IF EXISTS trg_immutable_access_log ON erisim_denetim_loglari;
+      CREATE TRIGGER trg_immutable_access_log
+        BEFORE UPDATE OR DELETE ON erisim_denetim_loglari
+        FOR EACH ROW EXECUTE FUNCTION prevent_audit_mutation();
       DROP TRIGGER IF EXISTS trg_immutable_access_log_truncate ON erisim_denetim_loglari;
       CREATE TRIGGER trg_immutable_access_log_truncate
         BEFORE TRUNCATE ON erisim_denetim_loglari
         FOR EACH STATEMENT EXECUTE FUNCTION prevent_audit_mutation();
+      DROP TRIGGER IF EXISTS trg_immutable_destruction_log ON imha_denetim_kayitlari;
+      CREATE TRIGGER trg_immutable_destruction_log
+        BEFORE UPDATE OR DELETE ON imha_denetim_kayitlari
+        FOR EACH ROW EXECUTE FUNCTION prevent_audit_mutation();
       DROP TRIGGER IF EXISTS trg_immutable_destruction_log_truncate ON imha_denetim_kayitlari;
       CREATE TRIGGER trg_immutable_destruction_log_truncate
         BEFORE TRUNCATE ON imha_denetim_kayitlari
@@ -247,8 +279,15 @@ async function ensureSchemaMigrations() {
       BEGIN
         IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'budevir_runtime') THEN
           CREATE ROLE budevir_runtime NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
-        ELSE
+        ELSIF EXISTS (
+          SELECT 1 FROM pg_roles
+          WHERE rolname = 'budevir_runtime'
+            AND (rolcanlogin OR rolsuper OR rolcreatedb OR rolcreaterole OR rolbypassrls)
+        ) THEN
           ALTER ROLE budevir_runtime NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+        END IF;
+        IF NOT pg_has_role(current_user, 'budevir_runtime', 'MEMBER') THEN
+          EXECUTE format('GRANT budevir_runtime TO %I', current_user);
         END IF;
       END
       $$;
@@ -268,18 +307,32 @@ async function ensureSchemaMigrations() {
 
     // Fail-closed RSA-2048 kontrolü: Veritabanında BDR2 satırı varken RSA anahtarları eksikse sunucuyu AÇMA
     if (!isRsa2048VaultActive()) {
-      const bdr2Check = await client.query(`
-        SELECT 1 FROM kullanici_profilleri
-        WHERE substring(encrypted_email from 1 for 4) = decode('42445232', 'hex')
-        LIMIT 1
-      `);
-      const bdr2AnsCheck = await client.query(`
-        SELECT 1 FROM kullanici_cevaplari
-        WHERE encrypted_payload IS NOT NULL
-          AND substring(encrypted_payload from 1 for 4) = decode('42445232', 'hex')
-        LIMIT 1
-      `);
-      if (bdr2Check.rows.length > 0 || bdr2AnsCheck.rows.length > 0) {
+      await client.query('BEGIN');
+      let hasBdr2 = false;
+      try {
+        await client.query(`SELECT set_config('app.server_query_scope', 'match_engine_read', true)`);
+        const bdr2Check = await client.query(`
+          SELECT 1 FROM kullanici_profilleri
+          WHERE substring(encrypted_email from 1 for 4) = decode('42445232', 'hex')
+             OR substring(encrypted_last_name from 1 for 4) = decode('42445232', 'hex')
+             OR substring(encrypted_phone_number from 1 for 4) = decode('42445232', 'hex')
+             OR substring(encrypted_birth_date from 1 for 4) = decode('42445232', 'hex')
+             OR (encrypted_instagram IS NOT NULL AND substring(encrypted_instagram from 1 for 4) = decode('42445232', 'hex'))
+          LIMIT 1
+        `);
+        const bdr2AnsCheck = await client.query(`
+          SELECT 1 FROM kullanici_cevaplari
+          WHERE encrypted_payload IS NOT NULL
+            AND substring(encrypted_payload from 1 for 4) = decode('42445232', 'hex')
+          LIMIT 1
+        `);
+        hasBdr2 = bdr2Check.rows.length > 0 || bdr2AnsCheck.rows.length > 0;
+        await client.query('COMMIT');
+      } catch (checkErr) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw checkErr;
+      }
+      if (hasBdr2) {
         throw new Error(
           'KRİTİK GÜVENLİK HATASI: Veritabanında RSA-2048 (BDR2) şifreli kayıtlar var ancak VAULT_RSA_* anahtarları tanımlı değil. Sunucu fail-closed durduruldu.'
         );
@@ -388,13 +441,21 @@ async function ensureSchemaMigrations() {
               continue;
             }
 
-            const decLast = decryptFieldAes256Gcm(pRow.encrypted_last_name);
-            const decPhone = decryptFieldAes256Gcm(pRow.encrypted_phone_number);
-            const decEmail = decryptFieldAes256Gcm(pRow.encrypted_email);
-            const decBirth = decryptFieldAes256Gcm(pRow.encrypted_birth_date);
-            const decIg = pRow.encrypted_instagram
-              ? decryptFieldAes256Gcm(pRow.encrypted_instagram)
-              : null;
+            const upgradeRequiredCol = (buf, fallbackIfEmpty = null) => {
+              if (!buf || isBufferRsa2048Envelope(buf)) return buf;
+              const plain = decryptFieldAes256Gcm(buf);
+              if (plain === null) return buf;
+              if (!plain) {
+                return fallbackIfEmpty !== null ? encryptFieldAes256Gcm(fallbackIfEmpty) : buf;
+              }
+              return encryptFieldAes256Gcm(plain);
+            };
+            const upgradeOptionalCol = (buf) => {
+              if (!buf || isBufferRsa2048Envelope(buf)) return buf;
+              const plain = decryptFieldAes256Gcm(buf);
+              if (plain === null) return buf;
+              return plain ? encryptFieldAes256Gcm(plain) : null;
+            };
 
             await client.query(`SELECT set_config('app.current_blind_user_token', $1, true)`, [
               pRow.blind_user_token,
@@ -409,13 +470,11 @@ async function ensureSchemaMigrations() {
                WHERE id = $1`,
               [
                 pRow.id,
-                decLast !== null ? encryptFieldAes256Gcm(decLast) : pRow.encrypted_last_name,
-                decPhone !== null
-                  ? encryptFieldAes256Gcm(decPhone || 'BELIRTILMEDI')
-                  : pRow.encrypted_phone_number,
-                decEmail !== null ? encryptFieldAes256Gcm(decEmail) : pRow.encrypted_email,
-                decBirth !== null ? encryptFieldAes256Gcm(decBirth) : pRow.encrypted_birth_date,
-                decIg !== null ? encryptFieldAes256Gcm(decIg) : pRow.encrypted_instagram,
+                upgradeRequiredCol(pRow.encrypted_last_name),
+                upgradeRequiredCol(pRow.encrypted_phone_number, 'BELIRTILMEDI'),
+                upgradeRequiredCol(pRow.encrypted_email),
+                upgradeRequiredCol(pRow.encrypted_birth_date),
+                upgradeOptionalCol(pRow.encrypted_instagram),
               ]
             );
             await client.query('RELEASE SAVEPOINT sp_rsa_prof');
@@ -463,8 +522,12 @@ async function ensureSchemaMigrations() {
         }
       }
       await client.query('COMMIT');
-    } catch {
+    } catch (err) {
       await client.query('ROLLBACK').catch(() => {});
+      console.error(
+        '[BUDEVİR TR-API] Veri göçü uyarısı:',
+        err && typeof err === 'object' && 'code' in err ? String(err.code) : 'MIGRATION_WARN'
+      );
     }
   } finally {
     client.release();
@@ -489,9 +552,24 @@ const ipAuthRate = createRateStore();
 const sessionMatchReadRate = createRateStore();
 const sessionMatchActionRate = createRateStore();
 const sessionWriteRate = createRateStore();
+const sessionCompletedAnswerEditRate = createRateStore();
+
+const ALL_RATE_STORES = [
+  ipGlobalRate,
+  ipEmailOtpSendRate,
+  emailOtpRate,
+  ipSmsSendRate,
+  phoneSmsRate,
+  ipAuthRate,
+  sessionMatchReadRate,
+  sessionMatchActionRate,
+  sessionWriteRate,
+  sessionCompletedAnswerEditRate,
+];
 
 const otpChallengeMap = new Map();
 const activeEmailChallengeByHash = new Map();
+const activeSmsChallengeByHash = new Map();
 let lastOtpSweepAt = 0;
 
 // Ayrıştırılmış Küresel E-posta OTP Devre Kesicileri (Kayıt spam'i mevcut üye girişlerini kilitleyemez)
@@ -558,6 +636,11 @@ function allowGlobalSmsCircuit() {
   return true;
 }
 
+function refundGlobalSmsCircuit() {
+  if (smsHourlyWindow.count > 0) smsHourlyWindow.count -= 1;
+  if (smsDailyWindow.count > 0) smsDailyWindow.count -= 1;
+}
+
 function allowRate(store, key, limit, windowMs) {
   const now = Date.now();
   if (store.map.size >= MAX_RATE_MAP_SIZE) {
@@ -574,6 +657,7 @@ function allowRate(store, key, limit, windowMs) {
   }
   const entry = store.map.get(key);
   if (!entry || now > entry.resetAt) {
+    if (entry) store.map.delete(key);
     store.map.set(key, { count: 1, resetAt: now + windowMs });
     return true;
   }
@@ -582,19 +666,33 @@ function allowRate(store, key, limit, windowMs) {
   return true;
 }
 
-function sweepOtpChallenges() {
+function sweepOtpChallenges(force = false) {
   const now = Date.now();
-  if (otpChallengeMap.size < 200 && now - lastOtpSweepAt < 30_000) return;
+  if (!force && otpChallengeMap.size < 200 && now - lastOtpSweepAt < 30_000) return;
   lastOtpSweepAt = now;
   for (const [k, v] of otpChallengeMap.entries()) {
     if (now > v.expiresAt) otpChallengeMap.delete(k);
   }
+  while (otpChallengeMap.size > 1000) {
+    const oldest = otpChallengeMap.keys().next().value;
+    if (oldest === undefined) break;
+    otpChallengeMap.delete(oldest);
+  }
   for (const [eh, cid] of activeEmailChallengeByHash.entries()) {
     if (!otpChallengeMap.has(cid)) activeEmailChallengeByHash.delete(eh);
   }
-  if (otpChallengeMap.size > 1000) {
-    const oldest = otpChallengeMap.keys().next().value;
-    if (oldest !== undefined) otpChallengeMap.delete(oldest);
+  for (const [ph, cid] of activeSmsChallengeByHash.entries()) {
+    if (!otpChallengeMap.has(cid)) activeSmsChallengeByHash.delete(ph);
+  }
+}
+
+function sweepAllRateStores() {
+  const now = Date.now();
+  for (const store of ALL_RATE_STORES) {
+    store.lastSweepAt = now;
+    for (const [k, v] of store.map.entries()) {
+      if (now > v.resetAt) store.map.delete(k);
+    }
   }
 }
 
@@ -606,7 +704,9 @@ const localRevokedCache = new Map();
 function cacheRevokedLocally(tokenKey, expMs) {
   const now = Date.now();
   const safeExp = Math.max(now + 15 * 60_000, Number(expMs) || 0);
-  if (localRevokedCache.size >= 4000) {
+  if (localRevokedCache.has(tokenKey)) {
+    localRevokedCache.delete(tokenKey);
+  } else if (localRevokedCache.size >= 4000) {
     for (const [k, v] of localRevokedCache.entries()) {
       if (now > v) localRevokedCache.delete(k);
     }
@@ -640,7 +740,6 @@ async function checkTokenBlacklistStatus(tokenKey) {
 async function blacklistToken(tokenKey, tokenType, expMs, clientOverride = null) {
   if (!tokenKey) return;
   const safeExp = Math.max(Date.now() + 15 * 60_000, Number(expMs) || 0);
-  cacheRevokedLocally(tokenKey, safeExp);
   const runner = clientOverride || dbPool;
   await runner.query(
     `INSERT INTO guvenlik_iptal_kayitlari (token_key, token_type, expires_at)
@@ -648,6 +747,10 @@ async function blacklistToken(tokenKey, tokenType, expMs, clientOverride = null)
      ON CONFLICT (token_key) DO UPDATE SET expires_at = GREATEST(guvenlik_iptal_kayitlari.expires_at, EXCLUDED.expires_at)`,
     [tokenKey, String(tokenType || 'revoked').slice(0, 24), safeExp]
   );
+  // İşlemsiz (oto-commit) çağrılarda hemen önbellekle; işlemli çağrılarda COMMIT sonrası önbelleklenir
+  if (!clientOverride) {
+    cacheRevokedLocally(tokenKey, safeExp);
+  }
 }
 
 async function consumeProofAtomically(client, tokenKey, tokenType, expMs) {
@@ -659,9 +762,7 @@ async function consumeProofAtomically(client, tokenKey, tokenType, expMs) {
      RETURNING token_key`,
     [tokenKey, String(tokenType || 'proof').slice(0, 24), safeExp]
   );
-  if (ins.rows.length === 0) return false;
-  cacheRevokedLocally(tokenKey, safeExp);
-  return true;
+  return ins.rows.length > 0;
 }
 
 async function purgeExpiredBlacklists() {
@@ -669,6 +770,9 @@ async function purgeExpiredBlacklists() {
   for (const [k, exp] of localRevokedCache.entries()) {
     if (now > exp) localRevokedCache.delete(k);
   }
+  sweepAllRateStores();
+  sweepOtpChallenges(true);
+  purgeExpiredDekCache();
   try {
     await dbPool.query(`DELETE FROM guvenlik_iptal_kayitlari WHERE expires_at < NOW()`);
   } catch {
@@ -686,9 +790,12 @@ const SESSION_TTL_SEC = 7 * 24 * 60 * 60; // 7 gün
 const SESSION_TTL_MS = SESSION_TTL_SEC * 1000;
 
 function isSecureRequest(req) {
-  const xfProto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
+  const xfProto = String(req.headers['x-forwarded-proto'] || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
   if (xfProto === 'https') return true;
-  if (ALLOWED_ORIGIN.toLowerCase().startsWith('https://')) return true;
+  if (ALLOWED_ORIGIN_LIST.some((o) => o.startsWith('https://'))) return true;
   return process.env.NODE_ENV === 'production';
 }
 
@@ -749,14 +856,28 @@ function sendJson(res, statusCode, payload, extraHeaders = {}) {
   res.end(body);
 }
 
-// Yalnızca Nginx'in üzerine yazdığı X-Real-IP veya soket IP'sine güven (X-Forwarded-For spoofing kapalı)
+// Yalnızca yerel Nginx/Docker ters vekilinden gelen geçerli X-Real-IP veya soket IP'sine güven
+function isTrustedProxyPeer(remoteAddr) {
+  const raw = String(remoteAddr || '').trim().toLowerCase();
+  if (!raw) return false;
+  const ip = raw.startsWith('::ffff:') ? raw.slice(7) : raw;
+  if (ip === '127.0.0.1' || ip === '::1') return true;
+  if (ip.startsWith('10.') || ip.startsWith('192.168.')) return true;
+  if (ip.startsWith('172.')) {
+    const second = Number(ip.split('.')[1]);
+    if (Number.isInteger(second) && second >= 16 && second <= 31) return true;
+  }
+  if (ip.startsWith('fc') || ip.startsWith('fd')) return true;
+  return false;
+}
+
 function getClientIp(req) {
-  const xRealIp = req.headers['x-real-ip'];
-  const raw =
-    (typeof xRealIp === 'string' && xRealIp.trim()) ||
-    req.socket?.remoteAddress ||
-    '127.0.0.1';
-  return String(raw).trim().slice(0, 64);
+  const peerAddr = req.socket?.remoteAddress || '127.0.0.1';
+  const xRealIp = typeof req.headers['x-real-ip'] === 'string' ? req.headers['x-real-ip'].trim() : '';
+  if (xRealIp && isTrustedProxyPeer(peerAddr) && net.isIP(xRealIp) !== 0) {
+    return xRealIp.slice(0, 64);
+  }
+  return String(peerAddr).trim().slice(0, 64);
 }
 
 function checkOriginAndClientCsrf(req, method) {
@@ -770,15 +891,12 @@ function checkOriginAndClientCsrf(req, method) {
     return false;
   }
 
-  const origin = String(req.headers.origin || '').trim();
+  const origin = String(req.headers.origin || '').trim().replace(/\/+$/, '');
   const isStateChanging = method === 'POST' || method === 'DELETE';
 
-  if (ALLOWED_ORIGIN) {
-    const allowedList = ALLOWED_ORIGIN.split(',')
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean);
+  if (ALLOWED_ORIGIN_LIST.length > 0) {
     if (isStateChanging && !origin) return false;
-    if (origin && !allowedList.includes(origin.toLowerCase())) return false;
+    if (origin && !ALLOWED_ORIGIN_LIST.includes(origin.toLowerCase())) return false;
     return true;
   }
 
@@ -822,6 +940,12 @@ function assertSafeJsonTree(node, depth = 0, counter = { nodes: 0 }) {
 
 function readJsonBody(req, maxBytes = 16_384) {
   return new Promise((resolve, reject) => {
+    const contentLength = Number(req.headers['content-length']);
+    if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+      req.pause();
+      reject({ status: 413, message: 'İstek boyutu güvenlik sınırını aştı.' });
+      return;
+    }
     const chunks = [];
     let total = 0;
     let settled = false;
@@ -863,28 +987,20 @@ function readJsonBody(req, maxBytes = 16_384) {
   });
 }
 
-function cleanSafeText(raw, maxLen = 64) {
-  return String(raw || '')
-    .normalize('NFC')
-    .replace(/[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069<>`]/g, '')
-    .trim()
-    .slice(0, maxLen);
-}
-
-function cleanStringArray(arr, maxItems = 15, maxLen = 40) {
-  if (!Array.isArray(arr)) return [];
-  const out = [];
-  const seen = new Set();
-  for (const item of arr.slice(0, maxItems * 2)) {
-    const cleaned = cleanSafeText(item, maxLen);
-    if (!cleaned) continue;
-    const key = cleaned.toLocaleLowerCase('tr-TR');
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(cleaned);
-    if (out.length >= maxItems) break;
+function cleanSafeText(raw, maxLen = 64, allowNewlines = false) {
+  let s = String(raw || '').normalize('NFC');
+  if (allowNewlines) {
+    s = s
+      .replace(/\r\n?/g, '\n')
+      .replace(/\t+/g, ' ')
+      .replace(/[\u0000-\u0009\u000B-\u001F\u007F\u202A-\u202E\u2066-\u2069<>`]/g, '')
+      .replace(/\n{3,}/g, '\n\n');
+  } else {
+    s = s
+      .replace(/[\r\n\t]+/g, ' ')
+      .replace(/[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069<>`]/g, '');
   }
-  return out;
+  return s.trim().slice(0, maxLen);
 }
 
 function normalizeTrPhone(raw) {
@@ -911,7 +1027,7 @@ function isValidInstagramHandleServer(handle) {
 function calculateVerifiedAdultAge(birthDateIso) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(birthDateIso || ''))) return null;
   const [y, m, d] = String(birthDateIso).split('-').map(Number);
-  if (y < 1936 || m < 1 || m > 12 || d < 1 || d > 31) return null;
+  if (y < 1900 || m < 1 || m > 12 || d < 1 || d > 31) return null;
   const parsed = new Date(Date.UTC(y, m - 1, d));
   if (
     parsed.getUTCFullYear() !== y ||
@@ -997,13 +1113,183 @@ function decryptChosenContact(profileRow) {
   return { platform: 'whatsapp', value: val && val !== 'BELIRTILMEDI' ? val : '' };
 }
 
+const VALID_TURKIYE_ILLER = new Set(
+  [
+    'İstanbul', 'Ankara', 'İzmir', 'Bursa', 'Antalya', 'Adana', 'Konya', 'Gaziantep', 'Kocaeli',
+    'Mersin', 'Kayseri', 'Eskişehir', 'Samsun', 'Trabzon', 'Diyarbakır', 'Sakarya', 'Tekirdağ',
+    'Muğla', 'Aydın', 'Balıkesir', 'Manisa', 'Denizli', 'Hatay', 'Şanlıurfa', 'Malatya', 'Erzurum',
+    'Sivas', 'Kahramanmaraş', 'Van', 'Elazığ', 'Ordu', 'Giresun', 'Rize', 'Çanakkale', 'Edirne',
+    'Kırklareli', 'Zonguldak', 'Bolu', 'Düzce', 'Afyonkarahisar', 'Kütahya', 'Uşak', 'Isparta',
+    'Burdur', 'Aksaray', 'Nevşehir', 'Niğde', 'Kırıkkale', 'Kırşehir', 'Yozgat', 'Çorum', 'Amasya',
+    'Tokat', 'Sinop', 'Kastamonu', 'Çankırı', 'Karabük', 'Bartın', 'Artvin', 'Gümüşhane', 'Bayburt',
+    'Erzincan', 'Tunceli', 'Bingöl', 'Muş', 'Bitlis', 'Hakkâri', 'Şırnak', 'Mardin', 'Batman',
+    'Siirt', 'Adıyaman', 'Osmaniye', 'Kilis', 'Karaman', 'Yalova', 'Bilecik', 'Ağrı', 'Kars',
+    'Iğdır', 'Ardahan',
+  ].map((s) => s.normalize('NFC'))
+);
+
+const VALID_BODY_TYPES = new Set(
+  [
+    'Orta yapılı',
+    'Atletik / Fit',
+    'İnce yapılı',
+    'Yapılı / Sportif',
+    'Dolgun / Balık etli',
+  ].map((s) => s.normalize('NFC'))
+);
+
+const VALID_CHARACTER_TRAITS = new Set(
+  [
+    'Aile bağlarına düşkün',
+    'Özgürlükçü ve esnek',
+    'Bağımsız',
+    'Açık sözlü',
+    'Sabırlı',
+    'Titiz ve bakımlı',
+    'Düzenli',
+    'Sakin mizaçlı',
+    'Anlayışlı',
+    'Esprili ve neşeli',
+    'Planlı ve net',
+    'Romantik ve ilgili',
+    'Girişken ve sosyal',
+    'Sadık ve güvenilir',
+  ].map((s) => s.normalize('NFC'))
+);
+
+const VALID_INTERESTS = new Set(
+  [
+    'Film / dizi',
+    'Seyahat',
+    'Tarih / müze gezmek',
+    'Arkadaşlarla sohbet',
+    'Kahve & yeni mekanlar',
+    'Spor / antrenman',
+    'Kitap / edebiyat',
+    'Kamp / doğa yürüyüşü',
+    'Konser / tiyatro',
+    'Mutfak / yemek yapmak',
+    'Teknoloji / girişim',
+    'Sanat / fotoğrafçılık',
+    'Oyun / e-spor',
+    'Evcil hayvanlar',
+  ].map((s) => s.normalize('NFC'))
+);
+
+const MANDATORY_SINGLE_FOLLOWUPS_BY_QUESTION = new Map([
+  ['q_iliski_amaci', ['f_aile_cocuk']],
+  ['q_haftasonu_enerji', ['f_sosyal_tempo']],
+  ['q_iletisim_tarzi', ['f_mesajlasma_sikligi']],
+  ['q_aliskanliklar', ['f_sigara_durumu']],
+  ['q_kariyer_paylasim', ['f_sehir_yasam']],
+  ['q_hobi_kultur', ['f_evcil_hayvan']],
+  ['q_iliski_sinirlari', []],
+  ['q_giyim_estetik', ['f_karsi_giyim_beklentisi']],
+  ['q_yasam_dunya', ['f_dunya_gorusu']],
+]);
+
+function isValidPersonNameServer(name) {
+  if (!name || typeof name !== 'string') return false;
+  const trimmed = name.normalize('NFC').trim();
+  if (trimmed.length < 2 || trimmed.length > 40) return false;
+  if (!/^[a-zA-ZçÇğĞıİöÖşŞüÜâÂîÎûÛ\s'-]+$/.test(trimmed)) return false;
+  const letterCount = trimmed.replace(/[^a-zA-ZçÇğĞıİöÖşŞüÜâÂîÎûÛ]/g, '').length;
+  return letterCount >= 2;
+}
+
+function filterWhitelistedStrings(arr, whitelistSet, maxItems = 15) {
+  if (!Array.isArray(arr)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of arr.slice(0, maxItems * 2)) {
+    if (typeof item !== 'string') continue;
+    const cleaned = cleanSafeText(item, 48);
+    if (!cleaned || !whitelistSet.has(cleaned) || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    out.push(cleaned);
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+
+function normalizeContactPlatform(raw, fallback = 'email') {
+  return ['whatsapp', 'instagram', 'email'].includes(raw) ? raw : fallback;
+}
+
+function logSafeRouteError(routeLabel, err) {
+  const code =
+    err && typeof err === 'object' && 'code' in err && err.code
+      ? String(err.code).slice(0, 32)
+      : 'INTERNAL';
+  console.error(`[BUDEVİR TR-API] ${routeLabel} hatası:`, code);
+}
+
+function sanitizeDecodedAnswerRow(rawObj) {
+  const qId = String(rawObj?.question_id || '');
+  const allowedOpts = VALID_OPTIONS_BY_QUESTION.get(qId);
+  const rawOpt = String(rawObj?.selected_option_id || '');
+  const optId = allowedOpts && allowedOpts.has(rawOpt) ? rawOpt : '';
+  const allowedFollowUpsForQ = VALID_FOLLOWUPS_BY_QUESTION.get(qId) || new Set();
+  const allowedRedsForQ = VALID_REDS_BY_QUESTION.get(qId) || new Set();
+
+  const safeFollowUps = {};
+  let hasRedNeutralMode = false;
+  if (rawObj?.follow_up_answers && typeof rawObj.follow_up_answers === 'object') {
+    for (const [k, v] of Object.entries(rawObj.follow_up_answers)) {
+      const fk = String(k);
+      if (!allowedFollowUpsForQ.has(fk)) continue;
+      const isRedKey = fk.startsWith('red_');
+      if (optId === 'prefer_not_to_say' && !isRedKey) continue;
+      const allowedFu = VALID_FOLLOWUP_OPTIONS.get(fk);
+      const fv = String(v || '').trim();
+      if (allowedFu && allowedFu.has(fv)) {
+        safeFollowUps[fk] = fv;
+        if (isRedKey && (fv === 'no_restriction' || fv === 'prefer_not_to_say')) {
+          hasRedNeutralMode = true;
+        }
+      }
+    }
+  }
+
+  const safeFollowUpCustomTexts = {};
+  if (rawObj?.follow_up_custom_texts && typeof rawObj.follow_up_custom_texts === 'object') {
+    for (const [k, v] of Object.entries(rawObj.follow_up_custom_texts)) {
+      const fk = String(k);
+      if (safeFollowUps[fk] === 'other_custom') {
+        const cleaned = cleanSafeText(v, 140);
+        if (cleaned) safeFollowUpCustomTexts[fk] = cleaned;
+      }
+    }
+  }
+
+  const safeRedIds =
+    !hasRedNeutralMode && Array.isArray(rawObj?.excluded_red_ids)
+      ? Array.from(
+          new Set(
+            rawObj.excluded_red_ids
+              .map((r) => String(r || '').trim())
+              .filter((r) => allowedRedsForQ.has(r))
+          )
+        )
+      : [];
+
+  return {
+    question_id: qId,
+    selected_option_id: optId,
+    custom_text: optId === 'other_custom' ? cleanSafeText(rawObj?.custom_text || '', 140) : '',
+    follow_up_answers: safeFollowUps,
+    follow_up_custom_texts: safeFollowUpCustomTexts,
+    excluded_red_ids: safeRedIds,
+  };
+}
+
 function decodeStoredAnswerRow(row) {
   if (row && row.encrypted_payload) {
     try {
       const plainJson = decryptFieldAes256Gcm(row.encrypted_payload);
       if (plainJson) {
         const parsed = JSON.parse(plainJson);
-        return {
+        return sanitizeDecodedAnswerRow({
           question_id: row.question_id,
           selected_option_id: String(parsed.selectedOptionId || ''),
           custom_text: String(parsed.customOtherText || ''),
@@ -1016,7 +1302,7 @@ function decodeStoredAnswerRow(row) {
               ? parsed.followUpCustomTexts
               : {},
           excluded_red_ids: Array.isArray(parsed.excludedRedIds) ? parsed.excludedRedIds : [],
-        };
+        });
       }
     } catch {
       // Çözülemeyen bozuk satırda güvenli boş nesneye düş
@@ -1030,20 +1316,42 @@ function decodeStoredAnswerRow(row) {
       excluded_red_ids: [],
     };
   }
-  return {
+  return sanitizeDecodedAnswerRow({
     question_id: row.question_id,
     selected_option_id: row.selected_option_id === 'ENC_AES256_GCM' ? '' : row.selected_option_id || '',
     custom_text: row.custom_text || '',
     follow_up_answers: row.follow_up_answers || {},
     follow_up_custom_texts: {},
     excluded_red_ids: Array.isArray(row.excluded_red_ids) ? row.excluded_red_ids : [],
-  };
+  });
 }
 
-function isActiveValidAnswer(a) {
+function isBasicValidAnswer(a) {
   if (!a || !a.question_id) return false;
   const allowedOpts = VALID_OPTIONS_BY_QUESTION.get(a.question_id);
   return Boolean(allowedOpts && allowedOpts.has(a.selected_option_id));
+}
+
+// Arayüzdeki isSingleQuestionValid ile %100 eşdeğer tam yanıt doğrulaması (9 soru kapısı)
+function isActiveValidAnswer(a) {
+  if (!isBasicValidAnswer(a)) return false;
+  if (a.selected_option_id === 'other_custom' && !String(a.custom_text || '').trim()) {
+    return false;
+  }
+  if (a.selected_option_id !== 'prefer_not_to_say') {
+    const mandatoryFollowUps = MANDATORY_SINGLE_FOLLOWUPS_BY_QUESTION.get(a.question_id) || [];
+    for (const fuId of mandatoryFollowUps) {
+      const subVal = a.follow_up_answers?.[fuId];
+      const allowedFu = VALID_FOLLOWUP_OPTIONS.get(fuId);
+      if (!subVal || !allowedFu || !allowedFu.has(subVal)) {
+        return false;
+      }
+      if (subVal === 'other_custom' && !String(a.follow_up_custom_texts?.[fuId] || '').trim()) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 function extractPreferNotToSayTopics(answerRows) {
@@ -1082,10 +1390,24 @@ async function handleApiRequest(req, res) {
     });
   }
 
-  // 1. Sağlık Kontrolü (Yerel izleme için origin başlığı gerektirmez)
-  if (method === 'GET' && path === '/api/health') {
+  // 1. Sağlık Kontrolü (Yerel/dış uptime izleme için GET ve HEAD destekler, origin gerektirmez)
+  if ((method === 'GET' || method === 'HEAD') && path === '/api/health') {
+    const healthHeaders = {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+      Pragma: 'no-cache',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'Referrer-Policy': 'no-referrer',
+      'Cross-Origin-Resource-Policy': 'same-origin',
+    };
     try {
       await dbPool.query('SELECT 1');
+      if (method === 'HEAD') {
+        res.writeHead(200, healthHeaders);
+        res.end();
+        return;
+      }
       return sendJson(res, 200, {
         ok: true,
         region: SERVER_REGION,
@@ -1093,6 +1415,11 @@ async function handleApiRequest(req, res) {
         kvkkResidency: 'TURKIYE',
       });
     } catch {
+      if (method === 'HEAD') {
+        res.writeHead(503, healthHeaders);
+        res.end();
+        return;
+      }
       return sendJson(res, 503, {
         ok: false,
         region: SERVER_REGION,
@@ -1147,24 +1474,38 @@ async function handleApiRequest(req, res) {
       }
 
       const row = userRes.rows[0];
-      const [ansRes, consentRes] = await Promise.all([
-        client.query(
-          `SELECT question_id, selected_option_id, custom_text, follow_up_answers, excluded_red_ids, encrypted_payload
-           FROM kullanici_cevaplari WHERE blind_user_token = $1`,
-          [row.blind_user_token]
-        ),
-        client.query(
-          `SELECT consent_code, approved_at FROM kvkk_acik_riza_kayitlari
-           WHERE blind_user_token = $1 ORDER BY approved_at DESC LIMIT 1`,
-          [row.blind_user_token]
-        ),
-      ]);
+      const ansRes = await client.query(
+        `SELECT question_id, selected_option_id, custom_text, follow_up_answers, excluded_red_ids, encrypted_payload
+         FROM kullanici_cevaplari WHERE blind_user_token = $1`,
+        [row.blind_user_token]
+      );
+      const consentRes = await client.query(
+        `SELECT consent_code, approved_at FROM kvkk_acik_riza_kayitlari
+         WHERE blind_user_token = $1 ORDER BY approved_at DESC LIMIT 1`,
+        [row.blind_user_token]
+      );
+
+      const decryptedPhoneRaw = decryptFieldAes256Gcm(row.encrypted_phone_number) || '';
+      const decryptedPhone = decryptedPhoneRaw === 'BELIRTILMEDI' ? '' : decryptedPhoneRaw;
+      const decryptedEmail = decryptFieldAes256Gcm(row.encrypted_email) || '';
+      const decryptedLastName = decryptFieldAes256Gcm(row.encrypted_last_name) || '';
+      const decryptedBirthDate = decryptFieldAes256Gcm(row.encrypted_birth_date) || '';
+      const decryptedInstagram = decryptFieldAes256Gcm(row.encrypted_instagram) || '';
+      const liveAge = calculateVerifiedAdultAge(decryptedBirthDate) ?? row.age;
+
+      // Doğum günü geçtiyse veritabanındaki saklı yaşı tazele (böylece /api/matches birth_date çözmeden güncel yaş kullanır)
+      if (liveAge !== Number(row.age) && liveAge >= 18 && liveAge <= 99) {
+        await client.query(
+          `UPDATE kullanici_profilleri SET age = $1 WHERE blind_user_token = $2 AND alias_code = $3`,
+          [liveAge, row.blind_user_token, row.alias_code]
+        );
+      }
       await client.query('COMMIT');
 
       const answersMap = {};
       for (const rawAns of ansRes.rows) {
         const a = decodeStoredAnswerRow(rawAns);
-        if (!isActiveValidAnswer(a)) continue;
+        if (!isBasicValidAnswer(a)) continue;
         answersMap[a.question_id] = {
           questionId: a.question_id,
           selectedOptionId: a.selected_option_id,
@@ -1174,14 +1515,6 @@ async function handleApiRequest(req, res) {
           excludedRedIds: a.excluded_red_ids || [],
         };
       }
-
-      const decryptedPhoneRaw = decryptFieldAes256Gcm(row.encrypted_phone_number) || '';
-      const decryptedPhone = decryptedPhoneRaw === 'BELIRTILMEDI' ? '' : decryptedPhoneRaw;
-      const decryptedEmail = decryptFieldAes256Gcm(row.encrypted_email) || '';
-      const decryptedLastName = decryptFieldAes256Gcm(row.encrypted_last_name) || '';
-      const decryptedBirthDate = decryptFieldAes256Gcm(row.encrypted_birth_date) || '';
-      const decryptedInstagram = decryptFieldAes256Gcm(row.encrypted_instagram) || '';
-      const liveAge = calculateVerifiedAdultAge(decryptedBirthDate) ?? row.age;
 
       return sendJson(res, 200, {
         ok: true,
@@ -1211,7 +1544,7 @@ async function handleApiRequest(req, res) {
           characterTraits: row.character_traits || [],
           interests: row.interests || [],
           bio: row.bio || '',
-          preferredContactPlatform: row.preferred_contact_platform || 'email',
+          preferredContactPlatform: normalizeContactPlatform(row.preferred_contact_platform, 'email'),
           emailVerified: true,
           smsVerified: true,
           registrationCompleted: true,
@@ -1219,8 +1552,9 @@ async function handleApiRequest(req, res) {
         },
         answers: answersMap,
       });
-    } catch {
+    } catch (err) {
       await client.query('ROLLBACK').catch(() => {});
+      logSafeRouteError('GET /api/me', err);
       return sendJson(res, 500, { ok: false, error: 'Oturum bilgisi okunamadı.' });
     } finally {
       client.release();
@@ -1291,7 +1625,7 @@ async function handleApiRequest(req, res) {
       const candRes = await client.query(
         `SELECT
            p.alias_code, p.blind_user_token, p.first_name, p.gender, p.age,
-           p.encrypted_birth_date, p.height_cm, p.body_type, p.city, p.hometown,
+           p.height_cm, p.body_type, p.city, p.hometown,
            p.character_traits, p.interests, p.bio, p.preferred_contact_platform,
            p.encrypted_phone_number, p.encrypted_instagram, p.encrypted_email
          FROM kullanici_profilleri p
@@ -1396,10 +1730,7 @@ async function handleApiRequest(req, res) {
           ? extractPreferNotToSayTopics(candAnswers)
           : undefined;
 
-        const candBirthDate = row.encrypted_birth_date
-          ? decryptFieldAes256Gcm(row.encrypted_birth_date) || ''
-          : '';
-        const candLiveAge = calculateVerifiedAdultAge(candBirthDate) ?? row.age;
+        const candLiveAge = Number(row.age) || 18;
 
         const candidate = {
           id: row.alias_code,
@@ -1421,7 +1752,8 @@ async function handleApiRequest(req, res) {
           characterTraits: row.character_traits || [],
           interests: row.interests || [],
           favoriteVibe: '',
-          preferredContactPlatform: row.preferred_contact_platform || 'whatsapp',
+          preferredContactPlatform:
+            unlockedContact?.platform || normalizeContactPlatform(row.preferred_contact_platform, 'whatsapp'),
           whatsappNumber: unlockedContact?.platform === 'whatsapp' ? unlockedContact.value : '',
           instagramHandle: unlockedContact?.platform === 'instagram' ? unlockedContact.value : '',
           emailAddress: unlockedContact?.platform === 'email' ? unlockedContact.value : '',
@@ -1453,8 +1785,9 @@ async function handleApiRequest(req, res) {
 
       await client.query('COMMIT');
       return sendJson(res, 200, { ok: true, matches });
-    } catch {
+    } catch (err) {
       await client.query('ROLLBACK').catch(() => {});
+      logSafeRouteError('GET /api/matches', err);
       return sendJson(res, 500, { ok: false, error: 'Aday listesi yüklenemedi.' });
     } finally {
       client.release();
@@ -1475,7 +1808,13 @@ async function handleApiRequest(req, res) {
     try {
       body = await readJsonBody(req);
     } catch (e) {
-      return sendJson(res, e.status || 400, { ok: false, error: e.message });
+      const status = e.status || 400;
+      return sendJson(
+        res,
+        status,
+        { ok: false, error: e.message },
+        status === 413 ? { Connection: 'close' } : {}
+      );
     }
   }
 
@@ -1573,6 +1912,7 @@ async function handleApiRequest(req, res) {
       }
 
       if (!allowRate(emailOtpRate, emailBlindHash, 3, 10 * 60_000)) {
+        refundRate(ipEmailOtpSendRate, ipHash);
         return sendJson(res, 429, {
           ok: false,
           error: 'Bu e-posta adresi için çok fazla kod istendi. Lütfen 10 dakika bekleyin.',
@@ -1587,6 +1927,7 @@ async function handleApiRequest(req, res) {
         process.env.OTP_SANDBOX_MODE === 'true';
 
       if (!hasSmtp && !allowSandbox) {
+        refundRate(ipEmailOtpSendRate, ipHash);
         refundRate(emailOtpRate, emailBlindHash);
         return sendJson(res, 503, {
           ok: false,
@@ -1595,6 +1936,7 @@ async function handleApiRequest(req, res) {
       }
 
       if (!allowGlobalEmailOtpCircuit(purpose)) {
+        refundRate(ipEmailOtpSendRate, ipHash);
         refundRate(emailOtpRate, emailBlindHash);
         return sendJson(res, 429, {
           ok: false,
@@ -1607,9 +1949,25 @@ async function handleApiRequest(req, res) {
       const salt = generateSecureHex(16);
       const otpCode = generateCsprngCode6();
       const commitment = hmacSha256Hex('OTP-EMAIL-COMMIT-V1', `${salt}|${emailBlindHash}|${otpCode}`);
-      const exp = Date.now() + 120_000;
 
-      // Aynı e-postanın önceki kullanılmamış doğrulama kodunu geçersiz kıl (paralel kod yığılmasını önle)
+      if (hasSmtp) {
+        try {
+          await sendBuDevirOtpEmail(email, otpCode);
+        } catch (err) {
+          refundRate(ipEmailOtpSendRate, ipHash);
+          refundRate(emailOtpRate, emailBlindHash);
+          refundGlobalEmailOtpCircuit(purpose);
+          const errCode = err && typeof err === 'object' && 'code' in err ? String(err.code) : 'SMTP_ERR';
+          console.error('[BUDEVİR TR-API] E-posta OTP gönderim hatası:', errCode);
+          return sendJson(res, 502, {
+            ok: false,
+            error: 'Doğrulama e-postası gönderilemedi. E-posta adresini kontrol edip tekrar deneyin.',
+          });
+        }
+      }
+
+      const exp = Date.now() + 120_000;
+      // Önceki kullanılmamış kodu YALNIZCA yeni e-posta başarıyla iletildikten sonra geçersiz kıl
       const prevCid = activeEmailChallengeByHash.get(emailBlindHash);
       if (prevCid) {
         const prevState = otpChallengeMap.get(prevCid);
@@ -1627,25 +1985,6 @@ async function handleApiRequest(req, res) {
         c: commitment,
         exp,
       });
-
-      if (hasSmtp) {
-        try {
-          await sendBuDevirOtpEmail(email, otpCode);
-        } catch (err) {
-          otpChallengeMap.delete(cid);
-          if (activeEmailChallengeByHash.get(emailBlindHash) === cid) {
-            activeEmailChallengeByHash.delete(emailBlindHash);
-          }
-          refundRate(emailOtpRate, emailBlindHash);
-          refundGlobalEmailOtpCircuit(purpose);
-          const errCode = err && typeof err === 'object' && 'code' in err ? String(err.code) : 'SMTP_ERR';
-          console.error('[BUDEVİR TR-API] E-posta OTP gönderim hatası:', errCode);
-          return sendJson(res, 502, {
-            ok: false,
-            error: 'Doğrulama e-postası gönderilemedi. E-posta adresini kontrol edip tekrar deneyin.',
-          });
-        }
-      }
 
       return sendJson(res, 200, {
         ok: true,
@@ -1672,7 +2011,12 @@ async function handleApiRequest(req, res) {
         });
       }
       const decoded = verifyToken(String(body.challengeToken || ''));
-      if (!decoded || decoded.typ !== 'email_challenge' || !decoded.cid) {
+      if (
+        !decoded ||
+        decoded.typ !== 'email_challenge' ||
+        (decoded.purpose !== 'login' && decoded.purpose !== 'register') ||
+        !decoded.cid
+      ) {
         return sendJson(res, 400, {
           ok: false,
           lockedOut: true,
@@ -1712,13 +2056,39 @@ async function handleApiRequest(req, res) {
         });
       }
 
+      // Eşzamanlı çift doğrulama yarışını (race) engellemek için await öncesinde tüketildi işaretle
       st.consumed = true;
       otpChallengeMap.set(decoded.cid, st);
       if (activeEmailChallengeByHash.get(emailBlindHash) === decoded.cid) {
         activeEmailChallengeByHash.delete(emailBlindHash);
       }
 
-      const proofPurpose = decoded.purpose === 'login' ? 'login' : 'register';
+      const existsCheck = await isEmailRegisteredInDb(emailBlindHash);
+      if (existsCheck === null) {
+        if (Date.now() <= st.expiresAt) {
+          st.consumed = false;
+          otpChallengeMap.set(decoded.cid, st);
+          if (!activeEmailChallengeByHash.has(emailBlindHash)) {
+            activeEmailChallengeByHash.set(emailBlindHash, decoded.cid);
+          }
+        }
+        return sendJson(res, 503, {
+          ok: false,
+          error: 'Hesap kontrolü şu an yapılamadı. Lütfen birkaç saniye sonra tekrar deneyin.',
+        });
+      }
+
+      const alreadyRegistered = existsCheck === true;
+      const proofPurpose = decoded.purpose;
+      if (proofPurpose === 'register' && alreadyRegistered) {
+        return sendJson(res, 200, {
+          ok: true,
+          verified: true,
+          alreadyRegistered: true,
+          verificationId: decoded.cid,
+        });
+      }
+
       const verificationProof = signToken({
         typ: 'email_proof',
         purpose: proofPurpose,
@@ -1726,8 +2096,6 @@ async function handleApiRequest(req, res) {
         eh: emailBlindHash,
         exp: Date.now() + 30 * 60_000,
       });
-
-      const alreadyRegistered = (await isEmailRegisteredInDb(emailBlindHash)) === true;
 
       return sendJson(res, 200, {
         ok: true,
@@ -1766,15 +2134,10 @@ async function handleApiRequest(req, res) {
         });
       }
       if (!allowRate(phoneSmsRate, phoneHash, 3, 10 * 60_000)) {
+        refundRate(ipSmsSendRate, ipHash);
         return sendJson(res, 429, {
           ok: false,
           error: 'Bu numara için çok fazla SMS istendi. Lütfen 10 dakika bekleyin.',
-        });
-      }
-      if (!allowGlobalSmsCircuit()) {
-        return sendJson(res, 429, {
-          ok: false,
-          error: 'Sistem yoğunluğu nedeniyle SMS doğrulaması geçici olarak sınırlandı. Lütfen daha sonra tekrar deneyin.',
         });
       }
 
@@ -1787,9 +2150,20 @@ async function handleApiRequest(req, res) {
         process.env.SMS_SANDBOX_MODE === 'true';
 
       if (!hasNetgsm && !allowSandbox) {
+        refundRate(ipSmsSendRate, ipHash);
+        refundRate(phoneSmsRate, phoneHash);
         return sendJson(res, 503, {
           ok: false,
           error: 'SMS doğrulama servisi şu an yapılandırılmamış.',
+        });
+      }
+
+      if (!allowGlobalSmsCircuit()) {
+        refundRate(ipSmsSendRate, ipHash);
+        refundRate(phoneSmsRate, phoneHash);
+        return sendJson(res, 429, {
+          ok: false,
+          error: 'Sistem yoğunluğu nedeniyle SMS doğrulaması geçici olarak sınırlandı. Lütfen daha sonra tekrar deneyin.',
         });
       }
 
@@ -1798,17 +2172,6 @@ async function handleApiRequest(req, res) {
       const salt = generateSecureHex(16);
       const otpCode = generateCsprngCode6();
       const commitment = hmacSha256Hex('OTP-COMMIT-V2', `${salt}|${phoneHash}|${otpCode}`);
-      const exp = Date.now() + 120_000;
-
-      otpChallengeMap.set(cid, { attempts: 0, consumed: false, expiresAt: exp });
-      const challengeToken = signToken({
-        typ: 'sms_challenge',
-        cid,
-        ph: phoneHash,
-        s: salt,
-        c: commitment,
-        exp,
-      });
 
       if (hasNetgsm) {
         try {
@@ -1826,7 +2189,9 @@ async function handleApiRequest(req, res) {
           );
           const netgsmBody = (await netgsmResp.text()).trim();
           if (!netgsmResp.ok || !netgsmBody.startsWith('00')) {
-            otpChallengeMap.delete(cid);
+            refundRate(ipSmsSendRate, ipHash);
+            refundRate(phoneSmsRate, phoneHash);
+            refundGlobalSmsCircuit();
             console.error('[BUDEVİR TR-API] Netgsm gönderim reddedildi, kod:', netgsmBody.slice(0, 12));
             return sendJson(res, 502, {
               ok: false,
@@ -1834,10 +2199,30 @@ async function handleApiRequest(req, res) {
             });
           }
         } catch {
-          otpChallengeMap.delete(cid);
+          refundRate(ipSmsSendRate, ipHash);
+          refundRate(phoneSmsRate, phoneHash);
+          refundGlobalSmsCircuit();
           return sendJson(res, 502, { ok: false, error: 'Türkiye SMS operatörüne ulaşılamadı.' });
         }
       }
+
+      const exp = Date.now() + 120_000;
+      const prevSmsCid = activeSmsChallengeByHash.get(phoneHash);
+      if (prevSmsCid) {
+        const prevState = otpChallengeMap.get(prevSmsCid);
+        if (prevState) prevState.consumed = true;
+      }
+
+      otpChallengeMap.set(cid, { attempts: 0, consumed: false, expiresAt: exp });
+      activeSmsChallengeByHash.set(phoneHash, cid);
+      const challengeToken = signToken({
+        typ: 'sms_challenge',
+        cid,
+        ph: phoneHash,
+        s: salt,
+        c: commitment,
+        exp,
+      });
 
       return sendJson(res, 200, {
         ok: true,
@@ -1891,6 +2276,9 @@ async function handleApiRequest(req, res) {
 
       st.consumed = true;
       otpChallengeMap.set(decoded.cid, st);
+      if (activeSmsChallengeByHash.get(phoneHash) === decoded.cid) {
+        activeSmsChallengeByHash.delete(phoneHash);
+      }
 
       const verificationProof = signToken({
         typ: 'sms_proof',
@@ -1976,22 +2364,36 @@ async function handleApiRequest(req, res) {
       }
 
       const row = userRes.rows[0];
+      await client.query(`SELECT set_config('app.server_query_scope', '', true)`);
       await client.query(`SELECT set_config('app.current_blind_user_token', $1, true)`, [
         row.blind_user_token,
       ]);
 
-      const [ansRes, consentRes] = await Promise.all([
-        client.query(
-          `SELECT question_id, selected_option_id, custom_text, follow_up_answers, excluded_red_ids, encrypted_payload
-           FROM kullanici_cevaplari WHERE blind_user_token = $1`,
-          [row.blind_user_token]
-        ),
-        client.query(
-          `SELECT consent_code, approved_at FROM kvkk_acik_riza_kayitlari
-           WHERE blind_user_token = $1 ORDER BY approved_at DESC LIMIT 1`,
-          [row.blind_user_token]
-        ),
-      ]);
+      const ansRes = await client.query(
+        `SELECT question_id, selected_option_id, custom_text, follow_up_answers, excluded_red_ids, encrypted_payload
+         FROM kullanici_cevaplari WHERE blind_user_token = $1`,
+        [row.blind_user_token]
+      );
+      const consentRes = await client.query(
+        `SELECT consent_code, approved_at FROM kvkk_acik_riza_kayitlari
+         WHERE blind_user_token = $1 ORDER BY approved_at DESC LIMIT 1`,
+        [row.blind_user_token]
+      );
+
+      const decryptedPhoneRaw = decryptFieldAes256Gcm(row.encrypted_phone_number) || '';
+      const decryptedPhone = decryptedPhoneRaw === 'BELIRTILMEDI' ? '' : decryptedPhoneRaw;
+      const decryptedEmail = decryptFieldAes256Gcm(row.encrypted_email) || email;
+      const decryptedLastName = decryptFieldAes256Gcm(row.encrypted_last_name) || '';
+      const decryptedBirthDate = decryptFieldAes256Gcm(row.encrypted_birth_date) || '';
+      const decryptedInstagram = decryptFieldAes256Gcm(row.encrypted_instagram) || '';
+      const liveAge = calculateVerifiedAdultAge(decryptedBirthDate) ?? row.age;
+
+      if (liveAge !== Number(row.age) && liveAge >= 18 && liveAge <= 99) {
+        await client.query(
+          `UPDATE kullanici_profilleri SET age = $1 WHERE blind_user_token = $2 AND alias_code = $3`,
+          [liveAge, row.blind_user_token, row.alias_code]
+        );
+      }
 
       await writeAuditLog(client, row.blind_user_token, 'USER_LOGGED_IN_EMAIL', ipHash);
       await client.query('COMMIT');
@@ -2007,7 +2409,7 @@ async function handleApiRequest(req, res) {
       const answersMap = {};
       for (const rawAns of ansRes.rows) {
         const a = decodeStoredAnswerRow(rawAns);
-        if (!isActiveValidAnswer(a)) continue;
+        if (!isBasicValidAnswer(a)) continue;
         answersMap[a.question_id] = {
           questionId: a.question_id,
           selectedOptionId: a.selected_option_id,
@@ -2017,14 +2419,6 @@ async function handleApiRequest(req, res) {
           excludedRedIds: a.excluded_red_ids || [],
         };
       }
-
-      const decryptedPhoneRaw = decryptFieldAes256Gcm(row.encrypted_phone_number) || '';
-      const decryptedPhone = decryptedPhoneRaw === 'BELIRTILMEDI' ? '' : decryptedPhoneRaw;
-      const decryptedEmail = decryptFieldAes256Gcm(row.encrypted_email) || email;
-      const decryptedLastName = decryptFieldAes256Gcm(row.encrypted_last_name) || '';
-      const decryptedBirthDate = decryptFieldAes256Gcm(row.encrypted_birth_date) || '';
-      const decryptedInstagram = decryptFieldAes256Gcm(row.encrypted_instagram) || '';
-      const liveAge = calculateVerifiedAdultAge(decryptedBirthDate) ?? row.age;
 
       return sendJson(
         res,
@@ -2057,7 +2451,7 @@ async function handleApiRequest(req, res) {
             characterTraits: row.character_traits || [],
             interests: row.interests || [],
             bio: row.bio || '',
-            preferredContactPlatform: row.preferred_contact_platform || 'email',
+            preferredContactPlatform: normalizeContactPlatform(row.preferred_contact_platform, 'email'),
             emailVerified: true,
             emailVerificationId: emailProof.cid,
             smsVerified: true,
@@ -2069,8 +2463,9 @@ async function handleApiRequest(req, res) {
         },
         { 'Set-Cookie': buildSessionCookieHeader(req, sessionToken) }
       );
-    } catch {
+    } catch (err) {
       await client.query('ROLLBACK').catch(() => {});
+      logSafeRouteError('POST /api/login', err);
       return sendJson(res, 500, { ok: false, error: 'Giriş işlemi sırasında hata oluştu.' });
     } finally {
       client.release();
@@ -2092,10 +2487,10 @@ async function handleApiRequest(req, res) {
     if (
       !emailProof ||
       emailProof.typ !== 'email_proof' ||
-      (emailProof.purpose !== 'register' && emailProof.purpose !== 'login') ||
+      emailProof.purpose !== 'register' ||
       !emailProof.cid
     ) {
-      return sendJson(res, 401, { ok: false, error: 'Geçerli e-posta doğrulama kanıtı zorunludur.' });
+      return sendJson(res, 401, { ok: false, error: 'Geçerli kayıt e-posta doğrulama kanıtı zorunludur.' });
     }
 
     const email = normalizeEmailInput(body.email);
@@ -2121,22 +2516,41 @@ async function handleApiRequest(req, res) {
       ? Math.max(145, Math.min(220, Math.round(rawHeight)))
       : 175;
 
-    const firstName = cleanSafeText(body.firstName, 35);
-    const lastName = cleanSafeText(body.lastName, 40);
+    const firstName = cleanSafeText(body.firstName, 35)
+      .replace(/[\u2018\u2019]/g, "'")
+      .replace(/\s{2,}/g, ' ');
+    const lastName = cleanSafeText(body.lastName, 40)
+      .replace(/[\u2018\u2019]/g, "'")
+      .replace(/\s{2,}/g, ' ');
     const birthDate = cleanSafeText(body.birthDate, 10);
     const verifiedAge = calculateVerifiedAdultAge(birthDate);
     const hometown = cleanSafeText(body.hometown, 40);
     const city = cleanSafeText(body.city, 40);
+    const rawBodyType = cleanSafeText(body.bodyType, 40);
+    const safeBodyType = VALID_BODY_TYPES.has(rawBodyType) ? rawBodyType : 'Orta yapılı';
+    const safeCharacterTraits = filterWhitelistedStrings(
+      body.characterTraits,
+      VALID_CHARACTER_TRAITS,
+      15
+    );
+    const safeInterests = filterWhitelistedStrings(body.interests, VALID_INTERESTS, 15);
+    const safeBio = cleanSafeText(body.bio || '', 240, true);
     const instagramHandle = cleanSafeText(body.instagramHandle, 35).replace(/^@+/, '');
 
-    if (firstName.length < 2 || lastName.length < 2) {
+    if (!isValidPersonNameServer(firstName) || !isValidPersonNameServer(lastName)) {
       return sendJson(res, 400, { ok: false, error: 'Geçerli ad ve soyad zorunludur.' });
     }
     if (verifiedAge === null) {
       return sendJson(res, 400, { ok: false, error: 'Geçerli doğum tarihi (18 yaş ve üzeri) zorunludur.' });
     }
-    if (city.length < 2 || hometown.length < 2) {
-      return sendJson(res, 400, { ok: false, error: 'Şehir ve memleket bilgisi zorunludur.' });
+    if (!VALID_TURKIYE_ILLER.has(city) || !VALID_TURKIYE_ILLER.has(hometown)) {
+      return sendJson(res, 400, { ok: false, error: 'Geçerli Türkiye ili (şehir ve memleket) seçimi zorunludur.' });
+    }
+    if (safeCharacterTraits.length < 2 || safeInterests.length < 2) {
+      return sendJson(res, 400, {
+        ok: false,
+        error: 'En az 2 kişisel özellik ve 2 ilgi alanı seçimi zorunludur.',
+      });
     }
 
     const preferredContact = ['whatsapp', 'instagram', 'email'].includes(body.preferredContactPlatform)
@@ -2259,10 +2673,10 @@ async function handleApiRequest(req, res) {
           safeLookingFor,
           verifiedAge,
           safeHeightCm,
-          cleanSafeText(body.bodyType || 'Orta yapılı', 40),
-          cleanStringArray(body.characterTraits, 15, 40),
-          cleanStringArray(body.interests, 15, 40),
-          cleanSafeText(body.bio || '', 240),
+          safeBodyType,
+          safeCharacterTraits,
+          safeInterests,
+          safeBio,
           preferredContact,
           String(emailProof.cid),
         ]
@@ -2310,6 +2724,7 @@ async function handleApiRequest(req, res) {
           });
         }
       }
+      logSafeRouteError('POST /api/register', err);
       return sendJson(res, 500, { ok: false, error: 'Kayıt işlemi Türkiye sunucusunda tamamlanamadı.' });
     } finally {
       client.release();
@@ -2332,26 +2747,45 @@ async function handleApiRequest(req, res) {
       return sendJson(res, 429, { ok: false, error: 'Çok sık profil güncellemesi yapıldı. Lütfen bekleyin.' });
     }
 
-    const firstName = cleanSafeText(body.firstName, 35);
-    const lastName = cleanSafeText(body.lastName, 40);
+    const firstName = cleanSafeText(body.firstName, 35)
+      .replace(/[\u2018\u2019]/g, "'")
+      .replace(/\s{2,}/g, ' ');
+    const lastName = cleanSafeText(body.lastName, 40)
+      .replace(/[\u2018\u2019]/g, "'")
+      .replace(/\s{2,}/g, ' ');
     const birthDate = cleanSafeText(body.birthDate, 10);
     const verifiedAge = calculateVerifiedAdultAge(birthDate);
     const hometown = cleanSafeText(body.hometown, 40);
     const city = cleanSafeText(body.city, 40);
+    const rawBodyType = cleanSafeText(body.bodyType, 40);
+    const safeBodyType = VALID_BODY_TYPES.has(rawBodyType) ? rawBodyType : 'Orta yapılı';
+    const safeCharacterTraits = filterWhitelistedStrings(
+      body.characterTraits,
+      VALID_CHARACTER_TRAITS,
+      15
+    );
+    const safeInterests = filterWhitelistedStrings(body.interests, VALID_INTERESTS, 15);
+    const safeBio = cleanSafeText(body.bio || '', 240, true);
     const instagramHandle = cleanSafeText(body.instagramHandle, 35).replace(/^@+/, '');
     const rawHeight = Number(body.heightCm);
     const safeHeightCm = Number.isFinite(rawHeight)
       ? Math.max(145, Math.min(220, Math.round(rawHeight)))
       : 175;
 
-    if (firstName.length < 2 || lastName.length < 2) {
+    if (!isValidPersonNameServer(firstName) || !isValidPersonNameServer(lastName)) {
       return sendJson(res, 400, { ok: false, error: 'Geçerli ad ve soyad zorunludur.' });
     }
     if (verifiedAge === null) {
       return sendJson(res, 400, { ok: false, error: 'Geçerli doğum tarihi (18 yaş ve üzeri) zorunludur.' });
     }
-    if (city.length < 2 || hometown.length < 2) {
-      return sendJson(res, 400, { ok: false, error: 'Şehir ve memleket bilgisi zorunludur.' });
+    if (!VALID_TURKIYE_ILLER.has(city) || !VALID_TURKIYE_ILLER.has(hometown)) {
+      return sendJson(res, 400, { ok: false, error: 'Geçerli Türkiye ili (şehir ve memleket) seçimi zorunludur.' });
+    }
+    if (safeCharacterTraits.length < 2 || safeInterests.length < 2) {
+      return sendJson(res, 400, {
+        ok: false,
+        error: 'En az 2 kişisel özellik ve 2 ilgi alanı seçimi zorunludur.',
+      });
     }
 
     const preferredContact = ['whatsapp', 'instagram', 'email'].includes(body.preferredContactPlatform)
@@ -2436,10 +2870,10 @@ async function handleApiRequest(req, res) {
           city,
           verifiedAge,
           safeHeightCm,
-          cleanSafeText(body.bodyType || 'Orta yapılı', 40),
-          cleanStringArray(body.characterTraits, 15, 40),
-          cleanStringArray(body.interests, 15, 40),
-          cleanSafeText(body.bio || '', 240),
+          safeBodyType,
+          safeCharacterTraits,
+          safeInterests,
+          safeBio,
           preferredContact,
           session.aliasCode,
         ]
@@ -2464,6 +2898,7 @@ async function handleApiRequest(req, res) {
           });
         }
       }
+      logSafeRouteError('POST /api/profile', err);
       return sendJson(res, 500, { ok: false, error: 'Profil güncellenemedi.' });
     } finally {
       client.release();
@@ -2486,56 +2921,55 @@ async function handleApiRequest(req, res) {
       return sendJson(res, 429, { ok: false, error: 'Çok sık yanıt kaydı yapıldı. Lütfen bekleyin.' });
     }
 
-    const answersList = Array.isArray(body.answers) ? body.answers.slice(0, 9) : [];
-    const client = await dbPool.connect();
-    try {
-      await client.query('BEGIN');
-      await client.query('SET LOCAL ROLE budevir_runtime');
-      await client.query(`SELECT set_config('app.current_blind_user_token', $1, true)`, [
-        session.blindUserToken,
-      ]);
+    const answersList = Array.isArray(body.answers) ? body.answers.slice(0, 18) : [];
+    const preparedItems = [];
+    const seenQuestionIds = new Set();
+    for (const item of answersList) {
+      if (!item || typeof item !== 'object') continue;
+      const qId = String(item.questionId || '');
+      if (seenQuestionIds.has(qId)) continue;
+      const allowedOpts = VALID_OPTIONS_BY_QUESTION.get(qId);
+      if (!allowedOpts) continue;
 
-      let savedCount = 0;
-      const seenQuestionIds = new Set();
-      for (const item of answersList) {
-        if (!item || typeof item !== 'object') continue;
-        const qId = String(item.questionId || '');
-        if (seenQuestionIds.has(qId)) continue;
-        const allowedOpts = VALID_OPTIONS_BY_QUESTION.get(qId);
-        if (!allowedOpts) continue;
+      const optId = String(item.selectedOptionId || '').trim();
+      if (!allowedOpts.has(optId)) continue;
+      seenQuestionIds.add(qId);
 
-        const optId = String(item.selectedOptionId || '').trim();
-        if (!allowedOpts.has(optId)) continue;
-        seenQuestionIds.add(qId);
+      const allowedFollowUpsForQ = VALID_FOLLOWUPS_BY_QUESTION.get(qId) || new Set();
+      const allowedRedsForQ = VALID_REDS_BY_QUESTION.get(qId) || new Set();
 
-        const allowedFollowUpsForQ = VALID_FOLLOWUPS_BY_QUESTION.get(qId) || new Set();
-        const allowedRedsForQ = VALID_REDS_BY_QUESTION.get(qId) || new Set();
-
-        const safeFollowUps = {};
-        if (item.followUpSingleAnswers && typeof item.followUpSingleAnswers === 'object') {
-          for (const [k, v] of Object.entries(item.followUpSingleAnswers).slice(0, 10)) {
-            const fk = String(k);
-            if (!allowedFollowUpsForQ.has(fk)) continue;
-            const allowedFu = VALID_FOLLOWUP_OPTIONS.get(fk);
-            const fv = String(v || '').trim();
-            if (allowedFu && allowedFu.has(fv)) {
-              safeFollowUps[fk] = fv;
+      const safeFollowUps = {};
+      let hasRedNeutralMode = false;
+      if (item.followUpSingleAnswers && typeof item.followUpSingleAnswers === 'object') {
+        for (const [k, v] of Object.entries(item.followUpSingleAnswers).slice(0, 10)) {
+          const fk = String(k);
+          if (!allowedFollowUpsForQ.has(fk)) continue;
+          const isRedKey = fk.startsWith('red_');
+          if (optId === 'prefer_not_to_say' && !isRedKey) continue;
+          const allowedFu = VALID_FOLLOWUP_OPTIONS.get(fk);
+          const fv = String(v || '').trim();
+          if (allowedFu && allowedFu.has(fv)) {
+            safeFollowUps[fk] = fv;
+            if (isRedKey && (fv === 'no_restriction' || fv === 'prefer_not_to_say')) {
+              hasRedNeutralMode = true;
             }
           }
         }
+      }
 
-        const safeFollowUpCustomTexts = {};
-        if (item.followUpCustomTexts && typeof item.followUpCustomTexts === 'object') {
-          for (const [k, v] of Object.entries(item.followUpCustomTexts).slice(0, 8)) {
-            const fk = String(k);
-            if (allowedFollowUpsForQ.has(fk) && VALID_FOLLOWUP_OPTIONS.has(fk)) {
-              const cleaned = cleanSafeText(v, 140);
-              if (cleaned) safeFollowUpCustomTexts[fk] = cleaned;
-            }
+      const safeFollowUpCustomTexts = {};
+      if (item.followUpCustomTexts && typeof item.followUpCustomTexts === 'object') {
+        for (const [k, v] of Object.entries(item.followUpCustomTexts).slice(0, 8)) {
+          const fk = String(k);
+          if (safeFollowUps[fk] === 'other_custom') {
+            const cleaned = cleanSafeText(v, 140);
+            if (cleaned) safeFollowUpCustomTexts[fk] = cleaned;
           }
         }
+      }
 
-        const safeRedIds = Array.isArray(item.excludedRedIds)
+      const safeRedIds =
+        !hasRedNeutralMode && Array.isArray(item.excludedRedIds)
           ? Array.from(
               new Set(
                 item.excludedRedIds
@@ -2546,16 +2980,65 @@ async function handleApiRequest(req, res) {
             )
           : [];
 
-        const safeCustomText = item.customOtherText ? cleanSafeText(item.customOtherText, 140) : '';
+      const safeCustomText =
+        optId === 'other_custom' && item.customOtherText ? cleanSafeText(item.customOtherText, 140) : '';
 
+      preparedItems.push({
+        qId,
+        optId,
+        safeCustomText,
+        safeFollowUps,
+        safeFollowUpCustomTexts,
+        safeRedIds,
+      });
+    }
+
+    if (preparedItems.length === 0) {
+      return sendJson(res, 400, { ok: false, error: 'Geçerli bir soru yanıtı bulunamadı.' });
+    }
+
+    // Deterministik kilit sırası: aynı üyenin eşzamanlı sekmelerindeki deadlock riskini sıfırlar
+    preparedItems.sort((a, b) => a.qId.localeCompare(b.qId));
+
+    const client = await dbPool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SET LOCAL ROLE budevir_runtime');
+      await client.query(`SELECT set_config('app.current_blind_user_token', $1, true)`, [
+        session.blindUserToken,
+      ]);
+
+      // 9 sorusu zaten tamamlanmış hesaplarda seri kırmızı çizgi taramasını (oracle probing) yavaşlat
+      const existingAnsRes = await client.query(
+        `SELECT question_id, selected_option_id, custom_text, follow_up_answers, excluded_red_ids, encrypted_payload
+         FROM kullanici_cevaplari WHERE blind_user_token = $1`,
+        [session.blindUserToken]
+      );
+      const existingCompleteCount = existingAnsRes.rows
+        .map(decodeStoredAnswerRow)
+        .filter(isActiveValidAnswer).length;
+
+      if (
+        existingCompleteCount >= 9 &&
+        !allowRate(sessionCompletedAnswerEditRate, session.aliasCode, 6, 15 * 60_000)
+      ) {
+        await client.query('ROLLBACK').catch(() => {});
+        return sendJson(res, 429, {
+          ok: false,
+          error: 'Yanıtlar kısa sürede çok sık değiştirildi. Lütfen birkaç dakika bekleyip tekrar deneyin.',
+        });
+      }
+
+      let savedCount = 0;
+      for (const pItem of preparedItems) {
         // KVKK Madde 6: Tüm özel nitelikli 9 soru + alt soru + kırmızı çizgi verisi diskte RSA-2048/AES-256-GCM şifreli tutulur
         const encryptedAnswerBuf = encryptFieldAes256Gcm(
           JSON.stringify({
-            selectedOptionId: optId,
-            customOtherText: safeCustomText,
-            followUpSingleAnswers: safeFollowUps,
-            followUpCustomTexts: safeFollowUpCustomTexts,
-            excludedRedIds: safeRedIds,
+            selectedOptionId: pItem.optId,
+            customOtherText: pItem.safeCustomText,
+            followUpSingleAnswers: pItem.safeFollowUps,
+            followUpCustomTexts: pItem.safeFollowUpCustomTexts,
+            excludedRedIds: pItem.safeRedIds,
           })
         );
 
@@ -2571,14 +3054,9 @@ async function handleApiRequest(req, res) {
             excluded_red_ids = '{}',
             encrypted_payload = EXCLUDED.encrypted_payload,
             updated_at = NOW()`,
-          [session.blindUserToken, qId, encryptedAnswerBuf]
+          [session.blindUserToken, pItem.qId, encryptedAnswerBuf]
         );
         savedCount += 1;
-      }
-
-      if (savedCount === 0) {
-        await client.query('ROLLBACK').catch(() => {});
-        return sendJson(res, 400, { ok: false, error: 'Geçerli bir soru yanıtı bulunamadı.' });
       }
 
       await client.query(
@@ -2591,8 +3069,9 @@ async function handleApiRequest(req, res) {
       await writeAuditLog(client, session.blindUserToken, 'SPECIAL_CATEGORY_ANSWERS_SAVED', ipHash);
       await client.query('COMMIT');
       return sendJson(res, 200, { ok: true, savedCount });
-    } catch {
+    } catch (err) {
       await client.query('ROLLBACK').catch(() => {});
+      logSafeRouteError('POST /api/answers', err);
       return sendJson(res, 500, { ok: false, error: 'Cevaplar kaydedilemedi.' });
     } finally {
       client.release();
@@ -2643,7 +3122,7 @@ async function handleApiRequest(req, res) {
 
       // Çift bazlı işlem kilidi: eşzamanlı engel/onay yarışlarını ve deadlock'u kesin olarak önler
       await client.query(
-        `SELECT pg_advisory_xact_lock(hashtextextended(LEAST($1, $2) || '|' || GREATEST($1, $2), 0))`,
+        `SELECT pg_advisory_xact_lock(hashtextextended(LEAST($1::text, $2::text) || '|' || GREATEST($1::text, $2::text), 0::bigint))`,
         [session.aliasCode, targetAlias]
       );
 
@@ -2677,7 +3156,7 @@ async function handleApiRequest(req, res) {
         );
         await client.query(
           `UPDATE eslesme_ve_iletisim_onaylari
-           SET mutual_contact_unlocked = FALSE
+           SET mutual_contact_unlocked = FALSE, unlocked_at = NULL
            WHERE (sender_alias = $1 AND receiver_alias = $2)
               OR (sender_alias = $2 AND receiver_alias = $1)`,
           [session.aliasCode, targetAlias]
@@ -2706,18 +3185,16 @@ async function handleApiRequest(req, res) {
         return sendJson(res, 403, { ok: false, error: 'Bu işlem şu an gerçekleştirilemiyor.' });
       }
 
-      const [selfAnsRes, targetAnsRes] = await Promise.all([
-        client.query(
-          `SELECT question_id, selected_option_id, follow_up_answers, excluded_red_ids, encrypted_payload
-           FROM kullanici_cevaplari WHERE blind_user_token = $1`,
-          [session.blindUserToken]
-        ),
-        client.query(
-          `SELECT question_id, selected_option_id, follow_up_answers, excluded_red_ids, encrypted_payload
-           FROM kullanici_cevaplari WHERE blind_user_token = $1`,
-          [targetProfileRes.rows[0].blind_user_token]
-        ),
-      ]);
+      const selfAnsRes = await client.query(
+        `SELECT question_id, selected_option_id, follow_up_answers, excluded_red_ids, encrypted_payload
+         FROM kullanici_cevaplari WHERE blind_user_token = $1`,
+        [session.blindUserToken]
+      );
+      const targetAnsRes = await client.query(
+        `SELECT question_id, selected_option_id, follow_up_answers, excluded_red_ids, encrypted_payload
+         FROM kullanici_cevaplari WHERE blind_user_token = $1`,
+        [targetProfileRes.rows[0].blind_user_token]
+      );
 
       const decodedSelfAnswers = selfAnsRes.rows
         .map(decodeStoredAnswerRow)
@@ -2768,7 +3245,7 @@ async function handleApiRequest(req, res) {
       if (actionStatus === 'passed') {
         await client.query(
           `UPDATE eslesme_ve_iletisim_onaylari
-           SET mutual_contact_unlocked = FALSE
+           SET mutual_contact_unlocked = FALSE, unlocked_at = NULL
            WHERE (sender_alias = $1 AND receiver_alias = $2)
               OR (sender_alias = $2 AND receiver_alias = $1)`,
           [session.aliasCode, targetAlias]
@@ -2790,7 +3267,7 @@ async function handleApiRequest(req, res) {
         if (reciprocal.rows.length > 0) {
           await client.query(
             `UPDATE eslesme_ve_iletisim_onaylari
-             SET mutual_contact_unlocked = TRUE, unlocked_at = NOW()
+             SET mutual_contact_unlocked = TRUE, unlocked_at = COALESCE(unlocked_at, NOW())
              WHERE action_status = 'interested'
                AND ((sender_alias = $1 AND receiver_alias = $2)
                  OR (sender_alias = $2 AND receiver_alias = $1))`,
@@ -2812,8 +3289,9 @@ async function handleApiRequest(req, res) {
         ...(unlockedContact ? { unlockedContact } : {}),
         ...(preferNotToSayTopics !== null ? { preferNotToSayTopics } : {}),
       });
-    } catch {
+    } catch (err) {
       await client.query('ROLLBACK').catch(() => {});
+      logSafeRouteError('POST /api/match-action', err);
       return sendJson(res, 500, { ok: false, error: 'Eşleşme işlemi kaydedilemedi.' });
     } finally {
       client.release();
@@ -2844,16 +3322,18 @@ async function handleApiRequest(req, res) {
         session.aliasCode,
       ]);
 
-      await client.query(
-        `DELETE FROM kullanici_profilleri WHERE blind_user_token = $1`,
-        [session.blindUserToken]
+      const deleteRes = await client.query(
+        `DELETE FROM kullanici_profilleri WHERE blind_user_token = $1 AND alias_code = $2`,
+        [session.blindUserToken, session.aliasCode]
       );
 
-      await client.query(
-        `INSERT INTO imha_denetim_kayitlari (destroyed_token_sha256, destruction_reason, client_ip_sha256)
-         VALUES ($1, 'USER_REQUESTED_TCK_138_ERASURE', $2)`,
-        [hmacSha256Hex('ERASED', session.blindUserToken), ipHash]
-      );
+      if (deleteRes.rowCount > 0) {
+        await client.query(
+          `INSERT INTO imha_denetim_kayitlari (destroyed_token_sha256, destruction_reason, client_ip_sha256)
+           VALUES ($1, 'USER_REQUESTED_TCK_138_ERASURE', $2)`,
+          [hmacSha256Hex('ERASED', session.blindUserToken), ipHash]
+        );
+      }
 
       // Kullanıcının TÜM cihazlardaki açık oturumlarını kalıcı olarak geçersiz kıl
       const revokeAllExp = Date.now() + SESSION_TTL_MS + 24 * 60 * 60_000;
@@ -2861,6 +3341,9 @@ async function handleApiRequest(req, res) {
       await blacklistToken(`user:${session.blindUserToken}`, 'account_erased_all', revokeAllExp, client);
 
       await client.query('COMMIT');
+      // Yerel RAM iptal önbelleğini YALNIZCA veritabanı COMMIT başarısından sonra güncelle
+      cacheRevokedLocally(`jti:${session.jti}`, revokeAllExp);
+      cacheRevokedLocally(`user:${session.blindUserToken}`, revokeAllExp);
 
       return sendJson(
         res,
@@ -2872,8 +3355,9 @@ async function handleApiRequest(req, res) {
         },
         { 'Set-Cookie': buildClearSessionCookieHeader(req) }
       );
-    } catch {
+    } catch (err) {
       await client.query('ROLLBACK').catch(() => {});
+      logSafeRouteError('DELETE /api/account', err);
       return sendJson(res, 500, { ok: false, error: 'Hesap imha işlemi başarısız oldu.' });
     } finally {
       client.release();
@@ -2898,6 +3382,7 @@ server.maxHeadersCount = 40;
 
 function gracefulShutdown() {
   clearInterval(cleanupInterval);
+  zeroizeDekCache();
   server.close(() => {
     void dbPool.end().finally(() => process.exit(0));
   });

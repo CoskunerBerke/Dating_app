@@ -140,23 +140,38 @@ ALTER TABLE adli_sicil_dogrulamalari FORCE ROW LEVEL SECURITY;
 ALTER TABLE eslesme_ve_iletisim_onaylari ENABLE ROW LEVEL SECURITY;
 ALTER TABLE eslesme_ve_iletisim_onaylari FORCE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS rls_own_profile_isolation ON kullanici_profilleri;
 CREATE POLICY rls_own_profile_isolation ON kullanici_profilleri
     FOR ALL
-    USING (blind_user_token = current_setting('app.current_blind_user_token', true));
+    USING (
+        blind_user_token = current_setting('app.current_blind_user_token', true)
+        OR current_setting('app.server_query_scope', true) IN ('login_lookup', 'match_engine_read')
+    )
+    WITH CHECK (blind_user_token = current_setting('app.current_blind_user_token', true));
 
+DROP POLICY IF EXISTS rls_own_answers_isolation ON kullanici_cevaplari;
 CREATE POLICY rls_own_answers_isolation ON kullanici_cevaplari
     FOR ALL
-    USING (blind_user_token = current_setting('app.current_blind_user_token', true));
+    USING (
+        blind_user_token = current_setting('app.current_blind_user_token', true)
+        OR current_setting('app.server_query_scope', true) = 'match_engine_read'
+    )
+    WITH CHECK (blind_user_token = current_setting('app.current_blind_user_token', true));
 
+DROP POLICY IF EXISTS rls_own_criminal_record_isolation ON adli_sicil_dogrulamalari;
 CREATE POLICY rls_own_criminal_record_isolation ON adli_sicil_dogrulamalari
     FOR ALL
-    USING (blind_user_token = current_setting('app.current_blind_user_token', true));
+    USING (blind_user_token = current_setting('app.current_blind_user_token', true))
+    WITH CHECK (blind_user_token = current_setting('app.current_blind_user_token', true));
 
+DROP POLICY IF EXISTS rls_own_kvkk_consent_isolation ON kvkk_acik_riza_kayitlari;
 CREATE POLICY rls_own_kvkk_consent_isolation ON kvkk_acik_riza_kayitlari
     FOR ALL
     USING (blind_user_token = current_setting('app.current_blind_user_token', true))
     WITH CHECK (blind_user_token = current_setting('app.current_blind_user_token', true));
 
+DROP POLICY IF EXISTS rls_matches_isolation ON eslesme_ve_iletisim_onaylari;
+DROP POLICY IF EXISTS rls_matches_select ON eslesme_ve_iletisim_onaylari;
 CREATE POLICY rls_matches_select ON eslesme_ve_iletisim_onaylari
     FOR SELECT
     USING (
@@ -165,10 +180,12 @@ CREATE POLICY rls_matches_select ON eslesme_ve_iletisim_onaylari
         OR current_setting('app.server_query_scope', true) = 'match_engine_read'
     );
 
+DROP POLICY IF EXISTS rls_matches_insert ON eslesme_ve_iletisim_onaylari;
 CREATE POLICY rls_matches_insert ON eslesme_ve_iletisim_onaylari
     FOR INSERT
     WITH CHECK (sender_alias = current_setting('app.current_alias_code', true));
 
+DROP POLICY IF EXISTS rls_matches_update ON eslesme_ve_iletisim_onaylari;
 CREATE POLICY rls_matches_update ON eslesme_ve_iletisim_onaylari
     FOR UPDATE
     USING (
@@ -180,6 +197,7 @@ CREATE POLICY rls_matches_update ON eslesme_ve_iletisim_onaylari
         OR receiver_alias = current_setting('app.current_alias_code', true)
     );
 
+DROP POLICY IF EXISTS rls_matches_delete ON eslesme_ve_iletisim_onaylari;
 CREATE POLICY rls_matches_delete ON eslesme_ve_iletisim_onaylari
     FOR DELETE
     USING (
@@ -261,3 +279,34 @@ CREATE INDEX IF NOT EXISTS idx_erisim_log_token_date
     ON erisim_denetim_loglari (blind_user_token, logged_at DESC);
 CREATE INDEX IF NOT EXISTS idx_kvkk_consent_token
     ON kvkk_acik_riza_kayitlari (blind_user_token);
+
+-- 10. GERÇEK RLS İZOLASYONU İÇİN SÜPER KULLANICI OLMAYAN ÇALIŞMA ROLÜ (Yedek geri yükleme uyumlu)
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'budevir_runtime') THEN
+        CREATE ROLE budevir_runtime NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+    ELSIF EXISTS (
+        SELECT 1 FROM pg_roles
+        WHERE rolname = 'budevir_runtime'
+          AND (rolcanlogin OR rolsuper OR rolcreatedb OR rolcreaterole OR rolbypassrls)
+    ) THEN
+        ALTER ROLE budevir_runtime NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+    END IF;
+    IF NOT pg_has_role(current_user, 'budevir_runtime', 'MEMBER') THEN
+        EXECUTE format('GRANT budevir_runtime TO %I', current_user);
+    END IF;
+END
+$$;
+
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM budevir_runtime;
+GRANT USAGE ON SCHEMA public TO budevir_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON
+    kullanici_profilleri,
+    kullanici_cevaplari,
+    eslesme_ve_iletisim_onaylari,
+    adli_sicil_dogrulamalari,
+    guvenlik_iptal_kayitlari
+TO budevir_runtime;
+GRANT SELECT, INSERT ON kvkk_acik_riza_kayitlari TO budevir_runtime;
+GRANT INSERT ON erisim_denetim_loglari, imha_denetim_kayitlari TO budevir_runtime;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO budevir_runtime;

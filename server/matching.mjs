@@ -354,17 +354,32 @@ function buildTraitBundle(answerRows) {
   const redExcludedIds = new Set();
 
   for (const row of answerRows || []) {
-    if (!VALID_OPTIONS_BY_QUESTION.has(row.question_id)) continue;
+    const allowedOpts = VALID_OPTIONS_BY_QUESTION.get(row?.question_id);
+    if (!allowedOpts) continue;
+    const opt = typeof row.selected_option_id === 'string' ? row.selected_option_id : '';
+    if (!allowedOpts.has(opt)) continue;
     byQuestion.set(row.question_id, row);
-    const opt = row.selected_option_id;
     if (opt && opt !== 'prefer_not_to_say' && opt !== 'other_custom') {
       traitIds.add(opt);
     }
+    const allowedFuForQ = VALID_FOLLOWUPS_BY_QUESTION.get(row.question_id) || new Set();
+    const allowedRedsForQ = VALID_REDS_BY_QUESTION.get(row.question_id) || new Set();
+    let hasRedNeutralMode = false;
+
     if (row.follow_up_answers && typeof row.follow_up_answers === 'object') {
       for (const [fKey, val] of Object.entries(row.follow_up_answers)) {
+        const keyStr = String(fKey);
+        if (!allowedFuForQ.has(keyStr)) continue;
+        const allowedFuOpts = VALID_FOLLOWUP_OPTIONS.get(keyStr);
+        if (typeof val !== 'string' || !allowedFuOpts || !allowedFuOpts.has(val)) continue;
+        if (keyStr.startsWith('red_')) {
+          if (val === 'no_restriction' || val === 'prefer_not_to_say') {
+            hasRedNeutralMode = true;
+          }
+          continue;
+        }
+        if (opt === 'prefer_not_to_say') continue;
         if (
-          !String(fKey).startsWith('red_') &&
-          typeof val === 'string' &&
           val &&
           val !== 'prefer_not_to_say' &&
           val !== 'other_custom' &&
@@ -374,9 +389,9 @@ function buildTraitBundle(answerRows) {
         }
       }
     }
-    if (Array.isArray(row.excluded_red_ids)) {
+    if (!hasRedNeutralMode && Array.isArray(row.excluded_red_ids)) {
       for (const rid of row.excluded_red_ids) {
-        if (typeof rid === 'string' && rid) redExcludedIds.add(rid);
+        if (typeof rid === 'string' && allowedRedsForQ.has(rid)) redExcludedIds.add(rid);
       }
     }
   }
@@ -517,8 +532,8 @@ export function scoreLiveCandidateServerSide(
 
     for (const fKey of unionKeys) {
       if (String(fKey).startsWith('red_') || !allowedFu.has(fKey)) continue;
-      const uSubVal = uFollow[fKey];
-      const cSubVal = cFollow[fKey];
+      const uSubVal = uOpt === 'prefer_not_to_say' ? undefined : uFollow[fKey];
+      const cSubVal = cOpt === 'prefer_not_to_say' ? undefined : cFollow[fKey];
       const uActive =
         Boolean(uSubVal) &&
         uSubVal !== 'prefer_not_to_say' &&
@@ -534,7 +549,8 @@ export function scoreLiveCandidateServerSide(
 
       if (fKey === 'f_karsi_giyim_beklentisi') {
         bucket.maxPoints += 35;
-        evaluatedCriteriaCount += 1;
+        // Adayın "Bahsetmek istemiyorum" sayısını sızdırmamak için yalnızca kullanıcının kendi aktif kriterini say
+        if (uActive) evaluatedCriteriaCount += 1;
         const s1 = scoreClothingExpectationAgainstPartnerStyle(uSubVal, cOpt);
         const s2 = scoreClothingExpectationAgainstPartnerStyle(cSubVal, uOpt);
         bucket.points += Math.round((s1 + s2) / 2);
@@ -542,7 +558,7 @@ export function scoreLiveCandidateServerSide(
       }
 
       bucket.maxPoints += 35;
-      evaluatedCriteriaCount += 1;
+      if (uActive) evaluatedCriteriaCount += 1;
       if (!uActive || !cActive) {
         // Bir taraf "Bahsetmek istemiyorum" veya "Diğer" seçtiyse ceza verme, nötr puanla
         bucket.points += 28;

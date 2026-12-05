@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import nodemailer from 'nodemailer';
 
 // =============================================================================
@@ -100,9 +101,13 @@ export function isValidStrictEmail(email) {
   if (
     local.startsWith('.') ||
     local.endsWith('.') ||
+    local.startsWith('+') ||
+    local.endsWith('+') ||
+    local.startsWith('-') ||
     domain.startsWith('.') ||
     domain.startsWith('-') ||
-    domain.endsWith('-')
+    domain.endsWith('-') ||
+    domain.split('.').some((label) => !label || label.startsWith('-') || label.endsWith('-'))
   ) {
     return false;
   }
@@ -133,6 +138,8 @@ export function canonicalizeEmailForBlindHash(rawEmail) {
 
   if (domain === 'googlemail.com') {
     domain = 'gmail.com';
+  } else if (domain === 'yandex.com.tr' || domain === 'yandex.ru' || domain === 'ya.ru') {
+    domain = 'yandex.com';
   }
   const plusIdx = local.indexOf('+');
   if (plusIdx > 0) {
@@ -157,12 +164,15 @@ let cachedKey = '';
 
 function getSmtpTransporter() {
   const host = String(process.env.SMTP_HOST || '').trim();
-  const port = Number(process.env.SMTP_PORT || 465);
+  const parsedPort = Number(process.env.SMTP_PORT || 465);
+  const port =
+    Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535 ? parsedPort : 465;
   const secureEnv = String(process.env.SMTP_SECURE || '').trim().toLowerCase();
   const secure = secureEnv ? secureEnv === 'true' : port === 465;
   const user = String(process.env.SMTP_USER || '').trim();
   const pass = String(process.env.SMTP_PASS || '').trim();
-  const key = `${host}|${port}|${secure}|${user}`;
+  const passHash = crypto.createHash('sha256').update(pass).digest('hex').slice(0, 16);
+  const key = `${host}|${port}|${secure}|${user}|${passHash}`;
 
   if (cachedTransporter && cachedKey === key) {
     return cachedTransporter;
@@ -197,9 +207,13 @@ export async function sendBuDevirOtpEmail(toEmail, otpCode) {
     throw new Error('INVALID_OTP_CODE');
   }
 
-  const smtpUser = String(process.env.SMTP_USER || '').trim();
-  const fromHeader =
-    String(process.env.SMTP_FROM || '').trim() || `BuDevir Doğrulama <${smtpUser}>`;
+  const smtpUser = String(process.env.SMTP_USER || '')
+    .replace(/[\r\n\u0000-\u001F\u007F]/g, '')
+    .trim();
+  const rawFrom = String(process.env.SMTP_FROM || '')
+    .replace(/[\r\n\u0000-\u001F\u007F]/g, '')
+    .trim();
+  const fromHeader = rawFrom || `BuDevir Doğrulama <${smtpUser}>`;
 
   const transporter = getSmtpTransporter();
 
@@ -253,7 +267,7 @@ export async function sendBuDevirOtpEmail(toEmail, otpCode) {
 </body>
 </html>`;
 
-  await transporter.sendMail({
+  const sendPromise = transporter.sendMail({
     from: fromHeader,
     to: cleanTo,
     subject: `BuDevir Doğrulama Kodunuz: ${cleanCode}`,
@@ -264,4 +278,25 @@ export async function sendBuDevirOtpEmail(toEmail, otpCode) {
       'X-Auto-Response-Suppress': 'All',
     },
   });
+
+  // Zaman aşımı yarışı kaybettiğinde geç gelen SMTP reddi unhandledRejection üretmesin
+  sendPromise.catch(() => {});
+
+  // Toplam SMTP beklemesini 15sn ile sınırla (yavaş/takılı SMTP oturumları API'yi kilitlerse kes)
+  let timeoutId = null;
+  try {
+    await Promise.race([
+      sendPromise,
+      new Promise((_, reject) => {
+        timeoutId = setTimeout(() => {
+          const err = new Error('SMTP_TOTAL_TIMEOUT');
+          err.code = 'ETIMEDOUT';
+          reject(err);
+        }, 15_000);
+        timeoutId.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timeoutId !== null) clearTimeout(timeoutId);
+  }
 }

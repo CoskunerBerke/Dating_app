@@ -13,14 +13,18 @@ import crypto from 'node:crypto';
 // =============================================================================
 
 const BDR2_MAGIC = Buffer.from('BDR2', 'ascii');
-const MAX_DEK_CACHE_SIZE = 2500;
+const MAX_DEK_CACHE_SIZE = 12000;
 const DEK_CACHE_TTL_MS = 5 * 60_000;
 
 function loadRequiredHexKey(envName, minHexLength = 64) {
   const val = String(process.env[envName] || '').trim();
-  if (!/^[0-9a-fA-F]+$/.test(val) || val.length < minHexLength) {
+  if (
+    !/^[0-9a-fA-F]+$/.test(val) ||
+    val.length < minHexLength ||
+    new Set(val.slice(0, 64).toLowerCase()).size < 4
+  ) {
     throw new Error(
-      `KRİTİK GÜVENLİK HATASI: ${envName} ortam değişkeni eksik veya zayıf (en az ${minHexLength} karakter hex olmalı). Sunucu güvenli modda durduruldu.`
+      `KRİTİK GÜVENLİK HATASI: ${envName} ortam değişkeni eksik veya zayıf (en az ${minHexLength} karakter yüksek entropili hex olmalı). Sunucu güvenli modda durduruldu.`
     );
   }
   return Buffer.from(val.slice(0, 64), 'hex');
@@ -43,6 +47,23 @@ let cachedRsaPrivateKey = null;
 // Sadece geçici RAM içinde (diske yazılmaz) son çözülen DEK'leri kısa süreli önbellekle
 const dekUnwrapCache = new Map();
 
+export function zeroizeDekCache() {
+  for (const v of dekUnwrapCache.values()) {
+    if (v && Buffer.isBuffer(v.dek)) v.dek.fill(0);
+  }
+  dekUnwrapCache.clear();
+}
+
+export function purgeExpiredDekCache() {
+  const now = Date.now();
+  for (const [k, v] of dekUnwrapCache.entries()) {
+    if (!v || now > v.exp) {
+      if (v && Buffer.isBuffer(v.dek)) v.dek.fill(0);
+      dekUnwrapCache.delete(k);
+    }
+  }
+}
+
 function loadOptionalRsa2048Keys() {
   const pubRaw = process.env.VAULT_RSA_PUBLIC_KEY_B64 || process.env.VAULT_RSA_PUBLIC_KEY_PEM || '';
   const privRaw = process.env.VAULT_RSA_PRIVATE_KEY_B64 || process.env.VAULT_RSA_PRIVATE_KEY_PEM || '';
@@ -52,6 +73,7 @@ function loadOptionalRsa2048Keys() {
   if (!hasPub && !hasPriv) {
     cachedRsaPublicKey = null;
     cachedRsaPrivateKey = null;
+    zeroizeDekCache();
     return;
   }
 
@@ -97,7 +119,7 @@ function loadOptionalRsa2048Keys() {
 
   cachedRsaPublicKey = pubKey;
   cachedRsaPrivateKey = privKey;
-  dekUnwrapCache.clear();
+  zeroizeDekCache();
 }
 
 export function assertCryptoKeysReady() {
@@ -113,7 +135,9 @@ export function isRsa2048VaultActive() {
 export function isBufferRsa2048Envelope(buf) {
   if (!buf) return false;
   const b = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
-  return b.length > 34 && b.subarray(0, 4).equals(BDR2_MAGIC);
+  if (b.length < 290 || !b.subarray(0, 4).equals(BDR2_MAGIC)) return false;
+  const wrappedLen = b.readUInt16BE(4);
+  return wrappedLen >= 256 && b.length >= 6 + wrappedLen + 28;
 }
 
 function getVaultKey() {
@@ -133,6 +157,9 @@ function unwrapRsa2048Dek(wrappedDekBuf) {
   const cached = dekUnwrapCache.get(cacheKey);
   if (cached) {
     if (now <= cached.exp) {
+      // Gerçek LRU yenileme: sık kullanılan DEK'ler FIFO yüzünden kovulmaz
+      dekUnwrapCache.delete(cacheKey);
+      dekUnwrapCache.set(cacheKey, cached);
       return cached.dek;
     }
     cached.dek.fill(0);
@@ -147,6 +174,11 @@ function unwrapRsa2048Dek(wrappedDekBuf) {
     },
     wrappedDekBuf
   );
+
+  if (dek.length !== 32) {
+    dek.fill(0);
+    return null;
+  }
 
   if (dekUnwrapCache.size >= MAX_DEK_CACHE_SIZE) {
     for (const [k, v] of dekUnwrapCache.entries()) {
@@ -183,26 +215,29 @@ export function encryptFieldAes256Gcm(plaintext) {
   if (cachedRsaPublicKey) {
     const dek = crypto.randomBytes(32);
     const iv = crypto.randomBytes(12);
-    const cipher = crypto.createCipheriv('aes-256-gcm', dek, iv);
-    cipher.setAAD(BDR2_MAGIC);
-    const ciphertext = Buffer.concat([
-      cipher.update(String(plaintext), 'utf8'),
-      cipher.final(),
-    ]);
-    const authTag = cipher.getAuthTag();
-    const wrappedDek = crypto.publicEncrypt(
-      {
-        key: cachedRsaPublicKey,
-        padding: crypto.constants.RSA_PKCS1_OAEP_PADDING,
-        oaepHash: 'sha256',
-      },
-      dek
-    );
-    dek.fill(0);
+    try {
+      const cipher = crypto.createCipheriv('aes-256-gcm', dek, iv);
+      cipher.setAAD(BDR2_MAGIC);
+      const ciphertext = Buffer.concat([
+        cipher.update(String(plaintext), 'utf8'),
+        cipher.final(),
+      ]);
+      const authTag = cipher.getAuthTag();
+      const wrappedDek = crypto.publicEncrypt(
+        {
+          key: cachedRsaPublicKey,
+          padding: crypto.constants.RSA_PKCS1_OAEP_PADDING,
+          oaepHash: 'sha256',
+        },
+        dek
+      );
 
-    const lenBuf = Buffer.alloc(2);
-    lenBuf.writeUInt16BE(wrappedDek.length, 0);
-    return Buffer.concat([BDR2_MAGIC, lenBuf, wrappedDek, iv, authTag, ciphertext]);
+      const lenBuf = Buffer.alloc(2);
+      lenBuf.writeUInt16BE(wrappedDek.length, 0);
+      return Buffer.concat([BDR2_MAGIC, lenBuf, wrappedDek, iv, authTag, ciphertext]);
+    } finally {
+      dek.fill(0);
+    }
   }
 
   const iv = crypto.randomBytes(12);

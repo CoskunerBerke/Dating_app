@@ -54,6 +54,9 @@ function decryptBdr2Buffer(privateKeyPem, packedBuf) {
   );
 
   try {
+    if (dek.length !== 32) {
+      throw new Error('Geçersiz DEK uzunluğu (256-bit bekleniyor).');
+    }
     const decipher = crypto.createDecipheriv('aes-256-gcm', dek, iv);
     decipher.setAAD(BDR2_MAGIC);
     decipher.setAuthTag(authTag);
@@ -95,7 +98,8 @@ function encryptBdr2Buffer(publicKeyPem, rawBuf) {
 }
 
 if (cmd === 'keygen') {
-  const outDir = path.resolve(args[0] || 'keys');
+  const dirArg = args.find((a) => !a.startsWith('--'));
+  const outDir = path.resolve(dirArg || 'keys');
   fs.mkdirSync(outDir, { recursive: true, mode: 0o700 });
   const privPath = path.join(outDir, 'budevir_rsa2048_private.pem');
   const pubPath = path.join(outDir, 'budevir_rsa2048_public.pem');
@@ -134,6 +138,10 @@ if (cmd === 'decrypt-hex') {
     process.exit(1);
   }
   const cleanHex = String(hexArg).trim().replace(/^\\x/i, '').replace(/^0x/i, '');
+  if (!cleanHex || cleanHex.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(cleanHex)) {
+    console.error('HATA: Geçersiz hex biçimi (çift uzunlukta [0-9a-fA-F] bekleniyor).');
+    process.exit(1);
+  }
   const packed = Buffer.from(cleanHex, 'hex');
   const plainBuf = decryptBdr2Buffer(loadPemInput(privArg), packed);
   console.log(plainBuf.toString('utf8'));
