@@ -20,7 +20,17 @@ export const BuDevirLogo: React.FC<BuDevirLogoProps> = ({
       ? 'text-[27px]'
       : 'text-[22px]';
 
-  const displayClass = /\bhidden\b/.test(className) ? '' : 'inline-flex';
+  const tokens = className.trim().split(/\s+/).filter(Boolean);
+  const hasBaseDisplay = tokens.some(
+    (t) =>
+      t === 'hidden' ||
+      t === 'flex' ||
+      t === 'inline-flex' ||
+      t === 'block' ||
+      t === 'inline-block' ||
+      t === 'grid'
+  );
+  const displayClass = hasBaseDisplay ? '' : 'inline-flex';
 
   return (
     <div className={`${displayClass} items-center gap-2 select-none shrink-0 ${className}`.trim()}>

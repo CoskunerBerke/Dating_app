@@ -4,6 +4,7 @@ import {
   UserAnswer,
   UserSelfProfile,
 } from '../types/domain';
+import { QUESTIONS, isSingleQuestionValid } from '../data/questionsData';
 
 // =============================================================================
 // BUDEVİR (budevir.com) — %100 TÜRKİYE SUNUCUSU CANLI API İSTEMCİSİ
@@ -35,13 +36,20 @@ async function fetchWithTimeout(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await fetch(url, {
-      credentials: 'same-origin',
+      credentials: 'include',
       ...init,
       signal: controller.signal,
     });
   } finally {
     clearTimeout(timer);
   }
+}
+
+function formatNonJsonHttpError(status: number, fallback: string): string {
+  if (status === 429) {
+    return 'Çok fazla istek gönderildi. Lütfen kısa bir süre bekleyip tekrar dene.';
+  }
+  return fallback;
 }
 
 function formatNetworkError(err: unknown, fallback: string): string {
@@ -119,10 +127,13 @@ export async function registerUserOnTurkiyeServer(
 
     const contentType = resp.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
-      if (isLocalDevelopmentHost()) return { synced: false };
+      if (isLocalDevelopmentHost() && resp.status !== 429) return { synced: false };
       return {
         synced: false,
-        errorMessage: 'Sunucu geçici olarak yanıt vermedi. Lütfen birkaç saniye sonra tekrar dene.',
+        errorMessage: formatNonJsonHttpError(
+          resp.status,
+          'Sunucu geçici olarak yanıt vermedi. Lütfen birkaç saniye sonra tekrar dene.'
+        ),
       };
     }
 
@@ -193,7 +204,13 @@ export async function updateProfileOnTurkiyeServer(
 
     const contentType = resp.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
-      return { ok: false, errorMessage: 'Profil güncellemesi doğrulanamadı. Lütfen tekrar dene.' };
+      return {
+        ok: false,
+        errorMessage: formatNonJsonHttpError(
+          resp.status,
+          'Profil güncellemesi doğrulanamadı. Lütfen tekrar dene.'
+        ),
+      };
     }
     const data = await resp.json();
     if (!resp.ok || !data.ok) {
@@ -254,8 +271,11 @@ export async function loginOnTurkiyeServer(
     if (!contentType.includes('application/json')) {
       return {
         ok: false,
-        offlineFallback: true,
-        errorMessage: 'Giriş servisine şu an ulaşılamıyor. Lütfen tekrar deneyin.',
+        offlineFallback: resp.status !== 429,
+        errorMessage: formatNonJsonHttpError(
+          resp.status,
+          'Giriş servisine şu an ulaşılamıyor. Lütfen tekrar deneyin.'
+        ),
       };
     }
 
@@ -302,7 +322,7 @@ export async function restoreSessionFromTurkiyeServer(): Promise<LiveLoginResult
           ...CLIENT_SECURITY_HEADERS,
         },
       },
-      3_500
+      6_000
     );
     const contentType = resp.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
@@ -353,7 +373,10 @@ export async function logoutOnTurkiyeServer(
     if (!contentType.includes('application/json')) {
       return {
         ok: false,
-        errorMessage: 'Çıkış isteği sunucuda doğrulanamadı. Lütfen tekrar dene.',
+        errorMessage: formatNonJsonHttpError(
+          resp.status,
+          'Çıkış isteği sunucuda doğrulanamadı. Lütfen tekrar dene.'
+        ),
       };
     }
     const data = await resp.json();
@@ -386,7 +409,10 @@ export async function saveAnswersOnTurkiyeServer(
       errorMessage: 'İnternet bağlantısı yok. Cevapların kaydedilemedi; bağlantın gelince tekrar dene.',
     };
   }
-  const answersList = Object.values(answers).filter((a) => Boolean(a?.selectedOptionId));
+  const answersList = QUESTIONS.map((q) => {
+    const a = answers[q.id];
+    return a && isSingleQuestionValid(q, a) ? a : null;
+  }).filter((a): a is UserAnswer => a !== null);
   if (answersList.length === 0) return { ok: true };
 
   try {
@@ -405,7 +431,10 @@ export async function saveAnswersOnTurkiyeServer(
     if (!contentType.includes('application/json')) {
       return {
         ok: false,
-        errorMessage: 'Cevaplar sunucuda doğrulanamadı. Lütfen birkaç saniye sonra tekrar dene.',
+        errorMessage: formatNonJsonHttpError(
+          resp.status,
+          'Cevaplar sunucuda doğrulanamadı. Lütfen birkaç saniye sonra tekrar dene.'
+        ),
       };
     }
     const data = await resp.json();
@@ -459,7 +488,10 @@ export async function fetchLiveMatchesFromTurkiyeServer(
       return {
         ok: false,
         matches: [],
-        errorMessage: 'Aday servisi geçici olarak yanıt vermedi. Lütfen yenile.',
+        errorMessage: formatNonJsonHttpError(
+          resp.status,
+          'Aday servisi geçici olarak yanıt vermedi. Lütfen yenile.'
+        ),
       };
     }
 
@@ -524,7 +556,13 @@ export async function sendMatchActionToTurkiyeServer(
 
     const contentType = resp.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
-      return { ok: false, errorMessage: 'İşlem sunucuda doğrulanamadı. Lütfen tekrar dene.' };
+      return {
+        ok: false,
+        errorMessage: formatNonJsonHttpError(
+          resp.status,
+          'İşlem sunucuda doğrulanamadı. Lütfen tekrar dene.'
+        ),
+      };
     }
 
     const data = await resp.json();
@@ -573,7 +611,10 @@ export async function eraseAccountOnTurkiyeServer(
     if (!contentType.includes('application/json')) {
       return {
         ok: false,
-        errorMessage: 'Hesap silme yanıtı sunucuda doğrulanamadı. Lütfen tekrar dene.',
+        errorMessage: formatNonJsonHttpError(
+          resp.status,
+          'Hesap silme yanıtı sunucuda doğrulanamadı. Lütfen tekrar dene.'
+        ),
       };
     }
     const data = await resp.json();

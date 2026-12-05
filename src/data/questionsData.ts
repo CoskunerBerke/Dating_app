@@ -1,4 +1,4 @@
-import { QuestionItem } from '../types/domain';
+import { QuestionItem, UserAnswer } from '../types/domain';
 
 export const QUESTIONS: QuestionItem[] = [
   {
@@ -491,4 +491,43 @@ export const TOPIC_DISCLOSURE_LABELS: Record<string, string> = {
 
 export function formatPreferNotToSayLabel(topicId: string): string {
   return TOPIC_DISCLOSURE_LABELS[topicId] || topicId;
+}
+
+export function isSingleQuestionValid(
+  question: QuestionItem,
+  answer?: UserAnswer
+): boolean {
+  if (!answer || !answer.selectedOptionId) return false;
+  if (
+    answer.selectedOptionId === 'other_custom' &&
+    !answer.customOtherText?.trim()
+  ) {
+    return false;
+  }
+
+  const activeFollowUps = question.followUps.filter((f) => {
+    if (!answer.selectedOptionId) return false;
+    if (answer.selectedOptionId === 'prefer_not_to_say') {
+      return f.mode === 'red_exclusion_multi';
+    }
+    return (
+      f.triggerOptionIds.includes('*') ||
+      f.triggerOptionIds.includes(answer.selectedOptionId)
+    );
+  });
+
+  for (const f of activeFollowUps) {
+    if (f.mode === 'single_select') {
+      const subSelected = answer.followUpSingleAnswers[f.id];
+      if (!subSelected) return false;
+      if (
+        subSelected === 'other_custom' &&
+        !answer.followUpCustomTexts[f.id]?.trim()
+      ) {
+        return false;
+      }
+    }
+  }
+
+  return true;
 }

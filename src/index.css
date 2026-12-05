@@ -82,6 +82,22 @@
   transition: transform 0.16s ease;
 }
 
+.modal-max-h {
+  max-height: 90vh;
+  max-height: 90dvh;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html, body {
+    scroll-behavior: auto;
+  }
+  .animate-section-enter,
+  .animate-question-next,
+  .animate-question-prev {
+    animation: none !important;
+  }
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

@@ -14,6 +14,23 @@ interface KvkkConsentSectionProps {
   mode?: 'entry_gate' | 'modal';
 }
 
+function formatConsentTimestampDisplay(raw?: string): string {
+  if (!raw) return '';
+  if (/^\d{4}-\d{2}-\d{2}T/.test(raw)) {
+    const parsed = new Date(raw);
+    if (!Number.isNaN(parsed.getTime())) {
+      return parsed.toLocaleString('tr-TR', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    }
+  }
+  return raw;
+}
+
 export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
   consent,
   onSaveConsent,
@@ -27,6 +44,16 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
   const [c2, setC2] = useState(consent.specialCategoryExplicitConsent);
   const [c3, setC3] = useState(consent.trServerTransferAccepted);
   const [showFullLegalText, setShowFullLegalText] = useState(mode === 'modal');
+
+  useEffect(() => {
+    setC1(consent.generalIlluminationAccepted);
+    setC2(consent.specialCategoryExplicitConsent);
+    setC3(consent.trServerTransferAccepted);
+  }, [
+    consent.generalIlluminationAccepted,
+    consent.specialCategoryExplicitConsent,
+    consent.trServerTransferAccepted,
+  ]);
 
   const allChecked = c1 && c2 && c3;
 
@@ -145,7 +172,7 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
         aria-modal="true"
         aria-labelledby="kvkk-modal-title"
       >
-        <div className="bg-white rounded-lg border border-[#D4D4D8] w-full max-w-2xl max-h-[90vh] overflow-y-auto animate-section-enter">
+        <div className="bg-white rounded-lg border border-[#D4D4D8] w-full max-w-2xl modal-max-h overflow-y-auto animate-section-enter">
           <div className="px-6 py-5 border-b border-[#E5E7EB] flex items-start justify-between gap-4 sticky top-0 bg-white z-10">
             <div>
               <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#71717A]">
@@ -191,7 +218,9 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
                   Onay Kayıt Kodu: <span className="font-mono">{consent.consentId}</span>
                 </span>
                 {consent.consentTimestamp && (
-                  <span className="text-[#9F1239]">{consent.consentTimestamp}</span>
+                  <span className="text-[#9F1239]">
+                    {formatConsentTimestampDisplay(consent.consentTimestamp)}
+                  </span>
                 )}
               </div>
             )}
@@ -252,21 +281,23 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
   return (
     <div className="min-h-screen bg-[#F7F7F9] text-[#111113] flex flex-col justify-between animate-section-enter">
       <header className="w-full border-b border-[#E4E4E7] bg-[#F7F7F9]">
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+        <div className="max-w-3xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-3">
           <button
             type="button"
             onClick={() => onBackToWelcome?.()}
             className="flex items-center shrink-0"
             aria-label="BuDevir Başlangıç"
           >
-            <BuDevirLogo size="md" />
+            <BuDevirLogo size="sm" className="sm:hidden" />
+            <BuDevirLogo size="md" className="hidden sm:inline-flex" />
           </button>
           <button
             type="button"
             onClick={() => onGoToLoginDirect?.()}
             className="text-xs font-semibold text-[#B91C3C] hover:underline whitespace-nowrap shrink-0"
           >
-            Zaten üyeyim — Giriş Yap →
+            <span className="sm:hidden">Giriş Yap →</span>
+            <span className="hidden sm:inline">Zaten üyeyim — Giriş Yap →</span>
           </button>
         </div>
       </header>
@@ -294,6 +325,7 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
               </span>
               <button
                 type="button"
+                aria-expanded={showFullLegalText}
                 onClick={() => setShowFullLegalText((prev) => !prev)}
                 className="inline-flex items-center gap-1 text-xs font-semibold text-[#B91C3C] hover:underline whitespace-nowrap"
               >

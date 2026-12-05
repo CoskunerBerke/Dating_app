@@ -194,7 +194,6 @@ export const CANDIDATE_POOL: CandidateProfile[] = [
       'alk_gece_hayati',
       'alis_sigara',
       'am_arkadaslik',
-      'dav_telefon_gizleme',
     ],
   },
   {
@@ -268,7 +267,6 @@ export const CANDIDATE_POOL: CandidateProfile[] = [
       'yas_muhafazakar',
       'alk_kesin_yok',
       'sin_kati',
-      'dav_aile_mudahalesi',
     ],
   },
   {
@@ -538,7 +536,7 @@ export const CANDIDATE_POOL: CandidateProfile[] = [
       duzen: 'Dengeli ve esnek paylaşım',
       hobi: 'Fitness, pilates & koşu',
       giyim: 'Klasik, özenli ve şık',
-      yasamTarzi: 'Dengeli; modern & geleneklere saygılı',
+      yasamTarzi: 'Bahsetmek istemiyor',
     },
     allTraitIds: [
       'am_ciddi',
@@ -556,7 +554,6 @@ export const CANDIDATE_POOL: CandidateProfile[] = [
       'sin_dengeli',
       'giy_klasik_sik',
       'kb_dengeli',
-      'dg_saygi_yeter',
     ],
     excludedTraitIds: ['alk_gece_hayati', 'alis_sigara', 'am_arkadaslik'],
   },

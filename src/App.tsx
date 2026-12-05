@@ -1,9 +1,6 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { AppSection, Navbar } from './components/Navbar';
-import {
-  QuestionnaireSection,
-  isSingleQuestionValid,
-} from './components/QuestionnaireSection';
+import { QuestionnaireSection } from './components/QuestionnaireSection';
 import { LoginSection } from './components/LoginSection';
 import { MatchesSection } from './components/MatchesSection';
 import { KvkkConsentSection } from './components/KvkkConsentSection';
@@ -14,7 +11,7 @@ import {
   UserAnswer,
   UserSelfProfile,
 } from './types/domain';
-import { QUESTIONS } from './data/questionsData';
+import { QUESTIONS, isSingleQuestionValid } from './data/questionsData';
 import { CANDIDATE_POOL } from './data/candidatesPool';
 import { analyzeCompatibility } from './services/matchingEngine';
 import { enforceZeroBrowserStorageLeak } from './utils/cryptoVault';
@@ -93,6 +90,7 @@ export function App() {
   const [isErasingAccount, setIsErasingAccount] = useState(false);
   const [eraseError, setEraseError] = useState<string | null>(null);
   const [logoutError, setLogoutError] = useState<string | null>(null);
+  const [logoutSaveFailed, setLogoutSaveFailed] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   const [isOffline, setIsOffline] = useState<boolean>(
@@ -107,6 +105,7 @@ export function App() {
   const [profile, setProfile] = useState<UserSelfProfile>(createInitialProfile);
   const [answers, setAnswers] = useState<Record<string, UserAnswer>>({});
   const [answersDirty, setAnswersDirty] = useState(false);
+  const [hasProfileDraftChanges, setHasProfileDraftChanges] = useState(false);
   const [kvkkConsent, setKvkkConsent] =
     useState<KvkkConsentRecord>(createInitialKvkkState);
 
@@ -116,18 +115,29 @@ export function App() {
 
   const skipUnloadGuardRef = useRef(false);
   const suppressHistoryPushRef = useRef(false);
+  const sessionEpochRef = useRef(0);
+  const matchesRequestIdRef = useRef(0);
   const answersVersionRef = useRef(0);
   const savedVersionRef = useRef(0);
   const saveChainRef = useRef<Promise<{ ok: boolean; sessionExpired?: boolean; errorMessage?: string }>>(
     Promise.resolve({ ok: true })
   );
-  const isLoadingMatchesRef = useRef(false);
   const answersRef = useRef<Record<string, UserAnswer>>(answers);
   answersRef.current = answers;
 
   useEffect(() => {
     enforceZeroBrowserStorageLeak();
   }, []);
+
+  // Açık modal varken arka plan kaydırmasını (özellikle iOS/mobil) kilitle
+  useEffect(() => {
+    if (!isAccountModalOpen && !isKvkkModalOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isAccountModalOpen, isKvkkModalOpen]);
 
   // Hesap modalı açıkken Escape ile kapatma
   useEffect(() => {
@@ -179,7 +189,9 @@ export function App() {
     profile.registrationCompleted || Boolean(profile.serverAuthenticated);
 
   const hasUnsavedWork =
-    answersDirty || (!profile.serverAuthenticated && hasAnySessionData);
+    answersDirty ||
+    hasProfileDraftChanges ||
+    (!profile.serverAuthenticated && entryView !== 'welcome' && hasAnySessionData);
 
   // Yalnızca kaydedilmemiş veri varken yenileme/sekme kapatma uyarısı göster
   useEffect(() => {
@@ -272,14 +284,19 @@ export function App() {
   const loadLiveMatches = useCallback(async (isAuthenticated?: boolean) => {
     if (!isAuthenticated) {
       setLiveMatches([]);
+      setLiveMatchesError(null);
+      setIsLoadingLiveMatches(false);
       return;
     }
-    if (isLoadingMatchesRef.current) return;
-    isLoadingMatchesRef.current = true;
+    const epoch = sessionEpochRef.current;
+    const reqId = ++matchesRequestIdRef.current;
     setIsLoadingLiveMatches(true);
     setLiveMatchesError(null);
     try {
       const resp = await fetchLiveMatchesFromTurkiyeServer(true);
+      if (epoch !== sessionEpochRef.current || reqId !== matchesRequestIdRef.current) {
+        return;
+      }
       if (resp.ok) {
         setLiveMatches(resp.matches);
         setSessionExpiredNotice(false);
@@ -292,20 +309,28 @@ export function App() {
         }
       }
     } finally {
-      isLoadingMatchesRef.current = false;
-      setIsLoadingLiveMatches(false);
+      if (epoch === sessionEpochRef.current && reqId === matchesRequestIdRef.current) {
+        setIsLoadingLiveMatches(false);
+      }
     }
   }, []);
 
-  // Sıralı (serialized) cevap kaydı: paralel 3G isteklerinin eski cevapla üstüne yazmasını ve DB deadlock'unu engeller
+  // Sıralı (serialized) cevap kaydı: paralel 3G isteklerinin eski cevapla üstüne yazmasını, DB deadlock'unu ve oturum değişimi sızıntılarını engeller
   const enqueueSaveAnswers = useCallback(
     (isAuthenticated?: boolean) => {
+      const epoch = sessionEpochRef.current;
       const runSave = async () => {
+        if (epoch !== sessionEpochRef.current) {
+          return { ok: false, errorMessage: 'Oturum değişti.' };
+        }
         const snapVersion = answersVersionRef.current;
         if (!isAuthenticated || savedVersionRef.current >= snapVersion) {
           return { ok: true };
         }
         const resp = await saveAnswersOnTurkiyeServer(true, answersRef.current);
+        if (epoch !== sessionEpochRef.current) {
+          return { ok: false, errorMessage: 'Oturum değişti.' };
+        }
         if (resp.ok) {
           if (snapVersion > savedVersionRef.current) {
             savedVersionRef.current = snapVersion;
@@ -334,15 +359,23 @@ export function App() {
       if (!targetView) return;
       suppressHistoryPushRef.current = true;
       try {
+        setIsKvkkModalOpen(false);
+        if (!isLoggingOut && !isErasingAccount) {
+          setIsAccountModalOpen(false);
+        }
+
         if (targetView === 'welcome' && !profile.registrationCompleted) {
           setEntryView('welcome');
+          window.scrollTo({ top: 0 });
         } else if (targetView === 'kvkk_for_register' && !profile.registrationCompleted) {
           setEntryView(isKvkkApproved ? 'app' : 'kvkk_for_register');
           if (isKvkkApproved) setActiveSection('kayit');
+          window.scrollTo({ top: 0 });
         } else if (targetView === 'app' && targetSection) {
           if (targetSection === 'giris' && !profile.registrationCompleted) {
             setEntryView('app');
             setActiveSection('giris');
+            window.scrollTo({ top: 0 });
           } else if (targetSection === 'kayit') {
             if (isKvkkApproved || profile.registrationCompleted) {
               setEntryView('app');
@@ -350,22 +383,50 @@ export function App() {
             } else {
               setEntryView('kvkk_for_register');
             }
+            window.scrollTo({ top: 0 });
           } else if (targetSection === 'sorular' && profile.registrationCompleted) {
             setEntryView('app');
             setActiveSection('sorular');
+            window.scrollTo({ top: 0 });
           } else if (
             targetSection === 'eslesmeler' &&
             profile.registrationCompleted &&
             questionnaireCompleted
           ) {
-            setEntryView('app');
-            setActiveSection('eslesmeler');
-            if (profile.serverAuthenticated) {
-              if (answersDirty || savedVersionRef.current < answersVersionRef.current) {
-                void enqueueSaveAnswers(true).then((r) => {
-                  if (r.ok) void loadLiveMatches(true);
+            const needsSave =
+              profile.serverAuthenticated &&
+              (answersDirty || savedVersionRef.current < answersVersionRef.current);
+            if (needsSave) {
+              const epoch = sessionEpochRef.current;
+              setSaveAnswersError(null);
+              setIsSavingAnswers(true);
+              void enqueueSaveAnswers(true)
+                .then((r) => {
+                  if (epoch !== sessionEpochRef.current) return;
+                  if (r.ok) {
+                    setEntryView('app');
+                    setActiveSection('eslesmeler');
+                    window.scrollTo({ top: 0 });
+                    void loadLiveMatches(true);
+                  } else {
+                    setEntryView('app');
+                    setActiveSection('sorular');
+                    setSaveAnswersError(
+                      r.errorMessage ||
+                        'Cevapların kaydedilemedi. Bağlantını kontrol edip tekrar dene.'
+                    );
+                  }
+                })
+                .finally(() => {
+                  if (epoch === sessionEpochRef.current) {
+                    setIsSavingAnswers(false);
+                  }
                 });
-              } else {
+            } else {
+              setEntryView('app');
+              setActiveSection('eslesmeler');
+              window.scrollTo({ top: 0 });
+              if (profile.serverAuthenticated) {
                 void loadLiveMatches(true);
               }
             }
@@ -379,6 +440,8 @@ export function App() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, [
     isKvkkApproved,
+    isLoggingOut,
+    isErasingAccount,
     profile.registrationCompleted,
     profile.serverAuthenticated,
     questionnaireCompleted,
@@ -435,17 +498,24 @@ export function App() {
     prefillEmailForLogin = ''
   ) => {
     enforceZeroBrowserStorageLeak();
+    sessionEpochRef.current += 1;
+    matchesRequestIdRef.current += 1;
     answersVersionRef.current = 0;
     savedVersionRef.current = 0;
+    answersRef.current = {};
     setProfile(createInitialProfile());
     setAnswers({});
     setAnswersDirty(false);
+    setHasProfileDraftChanges(false);
+    setIsSavingAnswers(false);
     setSaveAnswersError(null);
     setSessionExpiredNotice(false);
     setEraseError(null);
     setLogoutError(null);
+    setLogoutSaveFailed(false);
     setLoginPrefillEmail(prefillEmailForLogin.trim());
     setLiveMatches([]);
+    setIsLoadingLiveMatches(false);
     setLiveMatchesError(null);
     setConfirmPermanentDelete(false);
     setIsAccountModalOpen(false);
@@ -471,18 +541,26 @@ export function App() {
   };
 
   // Sadece Oturumu Kapat (Fail-closed: sunucu HttpOnly çerezi iptal etmeden çıkış yapılmış saymaz)
-  const handleLogoutOnly = async () => {
-    if (isLoggingOut) return;
+  const handleLogoutOnly = async (skipPendingAnswerSave = false) => {
+    if (isLoggingOut || isErasingAccount) return;
     setLogoutError(null);
+    if (!skipPendingAnswerSave) {
+      setLogoutSaveFailed(false);
+    }
     setIsLoggingOut(true);
     skipUnloadGuardRef.current = true;
     try {
-      if (profile.serverAuthenticated && (answersDirty || savedVersionRef.current < answersVersionRef.current)) {
+      if (
+        !skipPendingAnswerSave &&
+        profile.serverAuthenticated &&
+        (answersDirty || savedVersionRef.current < answersVersionRef.current)
+      ) {
         const saveResp = await enqueueSaveAnswers(true);
         if (!saveResp.ok && !saveResp.sessionExpired) {
+          setLogoutSaveFailed(true);
           setLogoutError(
             saveResp.errorMessage ||
-              'Kaydedilmemiş cevapların sunucuya gönderilemedi; bağlantını kontrol edip tekrar dene.'
+              'Kaydedilmemiş cevapların sunucuya gönderilemedi; tekrar deneyebilir veya kaydetmeden çıkış yapabilirsin.'
           );
           return;
         }
@@ -504,7 +582,7 @@ export function App() {
 
   // TCK m.138 — Hesabı ve Tüm Verileri Kalıcı Sil (Fail-closed: sunucu onaylamadan silindi sayma)
   const handlePermanentDeleteAccount = async () => {
-    if (!confirmPermanentDelete || isErasingAccount) return;
+    if (!confirmPermanentDelete || isErasingAccount || isLoggingOut) return;
     setEraseError(null);
     setIsErasingAccount(true);
     try {
@@ -534,8 +612,21 @@ export function App() {
   // Yeni Kayıt Başarılı (bayat closure olmadan doğrudan 9 soruya geçirir + sunucu KVKK kodunu işler)
   const handleRegistrationComplete = useCallback(
     (completedProfile: UserSelfProfile, consentCode?: string) => {
+      sessionEpochRef.current += 1;
+      matchesRequestIdRef.current += 1;
+      answersVersionRef.current = 0;
+      savedVersionRef.current = 0;
+      answersRef.current = {};
+      setAnswers({});
+      setAnswersDirty(false);
+      setHasProfileDraftChanges(false);
+      setLiveMatches([]);
+      setLiveMatchesError(null);
+      setSaveAnswersError(null);
+      setSessionExpiredNotice(false);
       setProfile({
         ...completedProfile,
+        emailVerificationProof: undefined,
         registrationCompleted: true,
       });
       if (consentCode) {
@@ -546,19 +637,51 @@ export function App() {
         }));
       }
       setLoginPrefillEmail('');
-      navigateToSection('sorular');
+      navigateToSection('sorular', false);
+      if (typeof window !== 'undefined') {
+        try {
+          window.history.replaceState(
+            { budevirView: 'app', budevirSection: 'sorular' },
+            '',
+            window.location.pathname
+          );
+        } catch {
+          // Kısıtlı ortamlarda sessiz geç
+        }
+      }
     },
     [navigateToSection]
   );
 
-  // Mevcut Üye Profil Güncelleme Başarılı (aday listesini yeniler ve doğru ekrana geçirir)
+  // Mevcut Üye Profil Güncelleme Başarılı (varsa kaydedilmemiş cevapları önce senkronlar, sonra aday listesini yeniler)
   const handleProfileUpdated = useCallback(
-    (updatedProfile: UserSelfProfile) => {
+    async (updatedProfile: UserSelfProfile) => {
       setProfile(updatedProfile);
+      setHasProfileDraftChanges(false);
       const allDone =
         QUESTIONS.filter((q) => isSingleQuestionValid(q, answersRef.current[q.id])).length ===
         QUESTIONS.length;
       if (allDone) {
+        const needsSave =
+          updatedProfile.serverAuthenticated &&
+          (answersDirty || savedVersionRef.current < answersVersionRef.current);
+        if (needsSave) {
+          setSaveAnswersError(null);
+          setIsSavingAnswers(true);
+          try {
+            const saveResp = await enqueueSaveAnswers(true);
+            if (!saveResp.ok) {
+              setSaveAnswersError(
+                saveResp.errorMessage ||
+                  'Profilin güncellendi ancak kaydedilmemiş soru yanıtların gönderilemedi. Lütfen tekrar dene.'
+              );
+              navigateToSection('sorular');
+              return;
+            }
+          } finally {
+            setIsSavingAnswers(false);
+          }
+        }
         navigateToSection('eslesmeler');
         if (updatedProfile.serverAuthenticated) {
           void loadLiveMatches(true);
@@ -567,12 +690,14 @@ export function App() {
         navigateToSection('sorular');
       }
     },
-    [loadLiveMatches, navigateToSection]
+    [answersDirty, enqueueSaveAnswers, loadLiveMatches, navigateToSection]
   );
 
   // Kayıtlı Üye E-posta + 6 Haneli Kod veya HttpOnly Çerezle Giriş Başarılı
   const handleLoginSuccess = useCallback(
     (result: LiveLoginResult) => {
+      sessionEpochRef.current += 1;
+      matchesRequestIdRef.current += 1;
       const base = createInitialProfile();
       const serverProfile = result.profile || {};
       const formattedPhone = serverProfile.phoneNumber
@@ -592,6 +717,7 @@ export function App() {
       const hydratedAnswers = result.answers || {};
       answersVersionRef.current = 0;
       savedVersionRef.current = 0;
+      answersRef.current = hydratedAnswers;
       setKvkkConsent({
         ...createApprovedKvkkState(),
         ...(result.consentCode ? { consentId: result.consentCode } : {}),
@@ -600,6 +726,9 @@ export function App() {
       setProfile(hydratedProfile);
       setAnswers(hydratedAnswers);
       setAnswersDirty(false);
+      setHasProfileDraftChanges(false);
+      setLiveMatches([]);
+      setLiveMatchesError(null);
       setSaveAnswersError(null);
       setSessionExpiredNotice(false);
       setLoginPrefillEmail('');
@@ -673,10 +802,12 @@ export function App() {
   const handleUpdateAnswer = (questionId: string, updated: UserAnswer) => {
     answersVersionRef.current += 1;
     setSaveAnswersError(null);
-    setAnswers((prev) => ({
-      ...prev,
+    const nextAnswers = {
+      ...answersRef.current,
       [questionId]: updated,
-    }));
+    };
+    answersRef.current = nextAnswers;
+    setAnswers(nextAnswers);
     setAnswersDirty(true);
   };
 
@@ -756,6 +887,7 @@ export function App() {
           setConfirmPermanentDelete(false);
           setEraseError(null);
           setLogoutError(null);
+          setLogoutSaveFailed(false);
           setIsAccountModalOpen(true);
         }}
         hasAnySessionData={hasRegisteredAccount}
@@ -814,10 +946,10 @@ export function App() {
                 setProfile((prev) => ({
                   ...prev,
                   email: prefill.email,
-                  emailVerified: Boolean(prefill.emailVerificationProof),
-                  smsVerified: Boolean(prefill.emailVerificationProof),
-                  emailVerificationId: prefill.emailVerificationId,
-                  emailVerificationProof: prefill.emailVerificationProof,
+                  emailVerified: false,
+                  smsVerified: false,
+                  emailVerificationId: undefined,
+                  emailVerificationProof: undefined,
                 }));
               }
               openRegisterFlow();
@@ -844,6 +976,7 @@ export function App() {
             answers={answers}
             onUpdateAnswer={handleUpdateAnswer}
             onAutoSaveAnswers={handleAutoSaveAnswers}
+            onProfileDirtyChange={setHasProfileDraftChanges}
             onSessionExpired={() => setSessionExpiredNotice(true)}
             isSavingAnswers={isSavingAnswers}
             saveAnswersError={saveAnswersError}
@@ -911,7 +1044,7 @@ export function App() {
           aria-modal="true"
           aria-labelledby="account-modal-title"
         >
-          <div className="bg-white rounded-lg border border-[#D4D4D8] max-w-md w-full p-6 space-y-5 animate-section-enter">
+          <div className="bg-white rounded-lg border border-[#D4D4D8] max-w-md w-full modal-max-h overflow-y-auto p-5 sm:p-6 space-y-5 animate-section-enter">
             <div className="flex items-start justify-between gap-3 border-b border-[#E5E7EB] pb-4">
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#71717A]">
@@ -944,14 +1077,24 @@ export function App() {
                 Yanıtladığın sorular kaydedilir ve oturumun güvenle kapatılır. Hesabın saklanmaya devam eder; e-posta adresine gelen 6 haneli kodla dilediğin zaman kaldığın yerden giriş yapabilirsin.
               </p>
               {logoutError && (
-                <div className="p-2.5 rounded bg-white border border-[#F2CACA] text-xs text-[#991B1B]">
-                  {logoutError}
+                <div role="alert" className="p-2.5 rounded bg-white border border-[#F2CACA] text-xs text-[#991B1B] space-y-2">
+                  <p>{logoutError}</p>
+                  {logoutSaveFailed && (
+                    <button
+                      type="button"
+                      disabled={isLoggingOut || isErasingAccount}
+                      onClick={() => void handleLogoutOnly(true)}
+                      className="text-xs font-semibold text-[#111113] hover:text-[#991B1B] underline underline-offset-2 disabled:opacity-50"
+                    >
+                      Cevapları kaydetmeden yine de çıkış yap
+                    </button>
+                  )}
                 </div>
               )}
               <button
                 type="button"
-                disabled={isLoggingOut}
-                onClick={() => void handleLogoutOnly()}
+                disabled={isLoggingOut || isErasingAccount}
+                onClick={() => void handleLogoutOnly(false)}
                 className="w-full py-2.5 px-4 rounded-md border border-[#111113] text-[#111113] hover:bg-[#111113] hover:text-white disabled:opacity-50 text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors"
               >
                 <LogOut className="w-3.5 h-3.5" />
@@ -971,6 +1114,7 @@ export function App() {
               <label className="flex items-start gap-2.5 cursor-pointer text-xs text-[#7F1D1D]">
                 <input
                   type="checkbox"
+                  disabled={isLoggingOut || isErasingAccount}
                   checked={confirmPermanentDelete}
                   onChange={(e) => setConfirmPermanentDelete(e.target.checked)}
                   className="mt-0.5 w-4 h-4 accent-[#991B1B] shrink-0"
@@ -981,17 +1125,17 @@ export function App() {
               </label>
 
               {eraseError && (
-                <div className="p-2.5 rounded bg-white border border-[#F2CACA] text-xs text-[#991B1B]">
+                <div role="alert" className="p-2.5 rounded bg-white border border-[#F2CACA] text-xs text-[#991B1B]">
                   {eraseError}
                 </div>
               )}
 
               <button
                 type="button"
-                disabled={!confirmPermanentDelete || isErasingAccount}
+                disabled={!confirmPermanentDelete || isErasingAccount || isLoggingOut}
                 onClick={handlePermanentDeleteAccount}
                 className={`w-full py-2.5 px-4 rounded-md text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors ${
-                  confirmPermanentDelete && !isErasingAccount
+                  confirmPermanentDelete && !isErasingAccount && !isLoggingOut
                     ? 'bg-[#991B1B] hover:bg-[#7F1D1D] text-white'
                     : 'bg-[#E9D7D7] text-[#A88282] cursor-not-allowed'
                 }`}

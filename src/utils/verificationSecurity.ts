@@ -75,13 +75,13 @@ function isLocalDevelopmentHost(): boolean {
 async function fetchWithTimeout(
   url: string,
   init: RequestInit,
-  timeoutMs = 18_000
+  timeoutMs = 22_000
 ): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await fetch(url, {
-      credentials: 'same-origin',
+      credentials: 'include',
       ...init,
       signal: controller.signal,
     });
@@ -126,7 +126,7 @@ export async function issueSecureEmailOtpChallenge(
           ...(purpose ? { purpose } : {}),
         }),
       },
-      18_000
+      22_000
     );
 
     const contentType = resp.headers.get('content-type') || '';
@@ -159,6 +159,13 @@ export async function issueSecureEmailOtpChallenge(
         },
       };
     }
+
+    if (resp.status === 429) {
+      return {
+        ok: false,
+        errorMessage: 'Çok fazla doğrulama kodu istendi. Lütfen birkaç dakika bekleyip tekrar deneyin.',
+      };
+    }
   } catch (err) {
     if (!isLocalDevelopmentHost()) {
       const isTimeout = err instanceof DOMException && err.name === 'AbortError';
@@ -175,6 +182,13 @@ export async function issueSecureEmailOtpChallenge(
     return {
       ok: false,
       errorMessage: 'E-posta doğrulama servisi şu an yanıt vermiyor. Lütfen birkaç saniye sonra tekrar deneyin.',
+    };
+  }
+
+  if (typeof window === 'undefined' || !window.crypto?.subtle) {
+    return {
+      ok: false,
+      errorMessage: 'Yerel geliştirme doğrulaması için WebCrypto desteği gereklidir.',
     };
   }
 
@@ -290,7 +304,10 @@ export async function verifyEmailOtpCode(
         return {
           verified: false,
           updatedChallenge: challenge,
-          errorMessage: 'Doğrulama sunucusu geçici olarak yanıt vermedi. Lütfen tekrar deneyin.',
+          errorMessage:
+            resp.status === 429
+              ? 'Çok fazla doğrulama denemesi yapıldı. Lütfen birkaç dakika bekleyin.'
+              : 'Doğrulama sunucusu geçici olarak yanıt vermedi. Lütfen tekrar deneyin.',
         };
       }
       const data = await resp.json();
@@ -310,10 +327,12 @@ export async function verifyEmailOtpCode(
         };
       }
 
+      const isTransientOrRateLimit =
+        (resp.status === 429 || resp.status >= 500) && !data?.lockedOut;
       const nextAttempts =
         typeof data?.remainingAttempts === 'number'
           ? Math.max(0, challenge.maxAttempts - data.remainingAttempts)
-          : resp.status === 429 && !data?.lockedOut
+          : isTransientOrRateLimit
           ? challenge.attempts
           : challenge.attempts + 1;
       const locked = Boolean(data?.lockedOut) || nextAttempts >= challenge.maxAttempts;

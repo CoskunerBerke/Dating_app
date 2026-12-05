@@ -101,6 +101,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 key={item.id}
                 type="button"
                 disabled={isDisabled}
+                aria-current={isActive ? 'step' : undefined}
                 onClick={() => {
                   if (!isDisabled) onNavigate(item.id);
                 }}
@@ -152,6 +153,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <button
               type="button"
               onClick={onOpenAccountModal}
+              aria-label="Hesap ayarları, oturumu kapat veya hesabı sil"
               title="Oturumu kapat veya hesabını kalıcı olarak sil"
               className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg border border-neutral-200 bg-white hover:border-[#B91C3C] hover:text-[#B91C3C] text-neutral-600 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
             >
@@ -163,7 +165,10 @@ export const Navbar: React.FC<NavbarProps> = ({
       </div>
 
       {/* Mobil 3 Adımlı Şerit */}
-      <div className="flex md:hidden border-t border-neutral-200 bg-white px-2">
+      <nav
+        aria-label="Uygulama adımları"
+        className="flex md:hidden border-t border-neutral-200 bg-white px-1.5"
+      >
         {navItems.map((item) => {
           const isActive = activeSection === item.id;
           const isDisabled = !item.unlocked;
@@ -172,10 +177,11 @@ export const Navbar: React.FC<NavbarProps> = ({
               key={item.id}
               type="button"
               disabled={isDisabled}
+              aria-current={isActive ? 'step' : undefined}
               onClick={() => {
                 if (!isDisabled) onNavigate(item.id);
               }}
-              className={`flex-1 py-2.5 px-2 text-xs font-semibold whitespace-nowrap border-b-2 transition-colors flex items-center justify-center gap-1 shrink-0 ${
+              className={`flex-auto min-w-0 py-2.5 px-1.5 text-[11px] sm:text-xs font-semibold whitespace-nowrap border-b-2 transition-colors flex items-center justify-center gap-1 ${
                 isActive
                   ? 'border-[#B91C3C] text-[#111113]'
                   : isDisabled
@@ -192,7 +198,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
           );
         })}
-      </div>
+      </nav>
     </header>
   );
 };

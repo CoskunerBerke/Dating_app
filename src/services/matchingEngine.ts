@@ -225,20 +225,20 @@ export function analyzeCompatibility(
     const candMatchingOption = q.options.find((o) => candidate.allTraitIds.includes(o.id));
     const candPreferNot = candidate.preferNotToSayTopics?.includes(q.id) ?? false;
 
-    if (!ans || !ans.selectedOptionId) {
-      catBucket.points += 72;
-      continue;
-    }
+    const uOpt = ans?.selectedOptionId || '';
+    const cOpt = candPreferNot ? 'prefer_not_to_say' : candMatchingOption?.id || '';
 
-    if (
-      ans.selectedOptionId === 'prefer_not_to_say' ||
-      candPreferNot ||
-      ans.selectedOptionId === 'other_custom'
+    if (!uOpt || !cOpt) {
+      catBucket.points += 72;
+    } else if (
+      uOpt === 'prefer_not_to_say' ||
+      cOpt === 'prefer_not_to_say' ||
+      uOpt === 'other_custom'
     ) {
       catBucket.points += 76;
       if (topicBundle) matchedSet.add(topicBundle.main);
-    } else if (candidate.allTraitIds.includes(ans.selectedOptionId)) {
-      const userOptLabel = getOptionLabel(q.id, ans.selectedOptionId, ans.customOtherText);
+    } else if (candidate.allTraitIds.includes(uOpt)) {
+      const userOptLabel = getOptionLabel(q.id, uOpt, ans?.customOtherText);
       catBucket.points += 100;
       sharedStrengths.push(`${q.categoryLabel}: İkiniz de "${userOptLabel}" çizgisindesiniz.`);
       if (topicBundle) {
@@ -246,8 +246,8 @@ export function analyzeCompatibility(
         topicBundle.subTopics.forEach((t) => matchedSet.add(t));
       }
     } else {
-      const userOptLabel = getOptionLabel(q.id, ans.selectedOptionId, ans.customOtherText);
-      const userGroup = getOptionGroupTag(q.id, ans.selectedOptionId);
+      const userOptLabel = getOptionLabel(q.id, uOpt, ans?.customOtherText);
+      const userGroup = getOptionGroupTag(q.id, uOpt);
       const candGroup = candMatchingOption?.groupTag;
 
       if (userGroup && candGroup && userGroup === candGroup) {
@@ -299,10 +299,10 @@ export function analyzeCompatibility(
       }
     }
 
-    // Alt soru (Follow-Up) puanlaması
+    // Alt soru (Follow-Up) puanlaması (server/matching.mjs ile birebir uyumlu)
     for (const fBlock of q.followUps) {
       if (fBlock.mode !== 'single_select') continue;
-      const subSelectedId = ans.followUpSingleAnswers?.[fBlock.id];
+      const subSelectedId = ans?.followUpSingleAnswers?.[fBlock.id];
       const candSubOpt = fBlock.options.find((o) => candidate.allTraitIds.includes(o.id))?.id;
       const uActive =
         Boolean(subSelectedId) &&
@@ -316,8 +316,8 @@ export function analyzeCompatibility(
       evaluatedCriteriaCount += 1;
 
       if (fBlock.id === 'f_karsi_giyim_beklentisi') {
-        const s1 = scoreClothingExpectation(subSelectedId, candMatchingOption?.id);
-        const s2 = scoreClothingExpectation(candSubOpt, ans.selectedOptionId);
+        const s1 = scoreClothingExpectation(subSelectedId, cOpt || undefined);
+        const s2 = scoreClothingExpectation(candSubOpt, uOpt || undefined);
         catBucket.points += Math.round((s1 + s2) / 2);
       } else if (!uActive || !cActive) {
         catBucket.points += 28;

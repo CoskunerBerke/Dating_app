@@ -14,11 +14,7 @@ import {
 interface LoginSectionProps {
   initialEmail?: string;
   onLoginSuccess: (result: LiveLoginResult) => void;
-  onSwitchToRegister: (prefill?: {
-    email: string;
-    emailVerificationId?: string;
-    emailVerificationProof?: string;
-  }) => void;
+  onSwitchToRegister: (prefill?: { email: string }) => void;
 }
 
 export const LoginSection: React.FC<LoginSectionProps> = ({
@@ -34,14 +30,15 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
   const [otpCooldownUntilMs, setOtpCooldownUntilMs] = useState<number>(0);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const cooldownByEmailRef = useRef<Record<string, number>>({});
+  const isDispatchingRef = useRef(false);
+  const isVerifyingRef = useRef(false);
+  const otpInputRef = useRef<HTMLInputElement | null>(null);
   const [isDispatchingOtp, setIsDispatchingOtp] = useState(false);
   const [isVerifyingAndLoggingIn, setIsVerifyingAndLoggingIn] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [notRegisteredOnSend, setNotRegisteredOnSend] = useState(false);
   const [unregisteredVerified, setUnregisteredVerified] = useState<{
     email: string;
-    emailVerificationId?: string;
-    emailVerificationProof?: string;
   } | null>(null);
 
   const otpCooldownSec = Math.max(0, Math.ceil((otpCooldownUntilMs - nowMs) / 1000));
@@ -51,22 +48,36 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
     if (initialEmail) {
       const clean = sanitizeEmail(initialEmail);
       setEmail(clean);
+      setEmailChallenge(null);
+      setOtpInput('');
+      setSandboxPreviewCode(null);
+      setOtpExpiresAtMs(0);
       setOtpCooldownUntilMs(cooldownByEmailRef.current[clean] || 0);
+      setNowMs(Date.now());
       setErrorMessage(null);
       setNotRegisteredOnSend(false);
+      setUnregisteredVerified(null);
     }
   }, [initialEmail]);
 
-  // Gerçek saat (wall-clock) tabanlı sayaç: mobilde Mail uygulamasına geçilince asla donmaz
+  // Gerçek saat (wall-clock) tabanlı sayaç: mobilde Mail uygulamasına geçilince donmaz ve süre bitince kendiliğinden durur
   useEffect(() => {
     if (otpExpiresAtMs <= Date.now() && otpCooldownUntilMs <= Date.now()) return;
-    const syncNow = () => setNowMs(Date.now());
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const syncNow = () => {
+      const current = Date.now();
+      setNowMs(current);
+      if (current >= otpExpiresAtMs && current >= otpCooldownUntilMs && timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
     syncNow();
-    const timer = setInterval(syncNow, 1000);
+    timer = setInterval(syncNow, 1000);
     window.addEventListener('focus', syncNow);
     document.addEventListener('visibilitychange', syncNow);
     return () => {
-      clearInterval(timer);
+      if (timer !== null) clearInterval(timer);
       window.removeEventListener('focus', syncNow);
       document.removeEventListener('visibilitychange', syncNow);
     };
@@ -74,6 +85,7 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
 
   const handleSendOtp = async (e?: React.FormEvent) => {
     e?.preventDefault();
+    if (isDispatchingRef.current || isVerifyingRef.current) return;
     setErrorMessage(null);
     setNotRegisteredOnSend(false);
     setUnregisteredVerified(null);
@@ -91,6 +103,7 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
       return;
     }
 
+    isDispatchingRef.current = true;
     setIsDispatchingOtp(true);
     try {
       const resp = await issueSecureEmailOtpChallenge(cleanEmail, 'login');
@@ -110,25 +123,30 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
       setOtpCooldownUntilMs(nextCooldown);
       setOtpExpiresAtMs(resp.challenge.expiresAtMs);
       setNowMs(Date.now());
+      window.setTimeout(() => otpInputRef.current?.focus(), 60);
     } finally {
+      isDispatchingRef.current = false;
       setIsDispatchingOtp(false);
     }
   };
 
   const handleVerifyAndLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isVerifyingRef.current || isDispatchingRef.current) return;
     setErrorMessage(null);
     if (!emailChallenge) {
       setErrorMessage('Önce e-posta doğrulama kodu göndermelisin.');
       return;
     }
 
+    const cleanEmail = sanitizeEmail(email);
+    isVerifyingRef.current = true;
     setIsVerifyingAndLoggingIn(true);
     try {
       const verifyResult = await verifyEmailOtpCode(
         emailChallenge,
         otpInput,
-        email
+        cleanEmail
       );
       setEmailChallenge(verifyResult.updatedChallenge);
 
@@ -146,14 +164,13 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
           'Yerel geliştirme modunda sunucu oturumu aktif değil. Yeni kayıt ekranından devam edebilirsin.'
         );
         setUnregisteredVerified({
-          email,
-          emailVerificationId: verifyResult.verificationId,
+          email: cleanEmail,
         });
         return;
       }
 
       const loginResp = await loginOnTurkiyeServer(
-        email,
+        cleanEmail,
         verifyResult.verificationProof
       );
 
@@ -163,10 +180,9 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
       }
 
       if (loginResp.notRegistered) {
+        // Güvenlik: Giriş (purpose='login') kanıtı kayıt uç noktasına aktarılmaz; sadece e-posta önceden doldurulur
         setUnregisteredVerified({
-          email,
-          emailVerificationId: verifyResult.verificationId,
-          emailVerificationProof: verifyResult.verificationProof,
+          email: cleanEmail,
         });
         setSandboxPreviewCode(null);
         return;
@@ -181,6 +197,7 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
 
       setErrorMessage(loginResp.errorMessage || 'Giriş yapılamadı.');
     } finally {
+      isVerifyingRef.current = false;
       setIsVerifyingAndLoggingIn(false);
     }
   };
@@ -209,7 +226,7 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
                 <span>E-posta adresin doğrulandı: {unregisteredVerified.email}</span>
               </div>
               <p className="text-xs text-neutral-600 leading-relaxed">
-                Bu e-posta adresiyle kayıtlı bir hesap bulunamadı. Doğruladığın adresle tekrar kod beklemeden hemen yeni üyelik oluşturabilirsin.
+                Bu e-posta adresiyle kayıtlı bir hesap bulunamadı. Yeni üyelik ekranına geçip kayıt doğrulama koduyla hemen hesabını oluşturabilirsin.
               </p>
             </div>
 
@@ -273,6 +290,7 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
                   type="submit"
                   disabled={
                     isDispatchingOtp ||
+                    isVerifyingAndLoggingIn ||
                     otpCooldownSec > 0 ||
                     !isValidEmail(email)
                   }
@@ -338,17 +356,20 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
                 </div>
 
                 <input
+                  ref={otpInputRef}
                   type="text"
                   inputMode="numeric"
                   autoComplete="one-time-code"
+                  aria-label="6 haneli doğrulama kodu"
                   maxLength={6}
+                  disabled={isVerifyingAndLoggingIn || isDispatchingOtp}
                   value={otpInput}
                   onChange={(e) => {
                     setErrorMessage(null);
                     setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6));
                   }}
                   placeholder="6 Haneli Kod"
-                  className="w-full px-4 py-3 rounded-xl border border-neutral-300 bg-white font-mono text-base tracking-[0.3em] font-semibold text-center text-[#111113] focus:outline-none focus:border-[#B91C3C]"
+                  className="w-full px-4 py-3 rounded-xl border border-neutral-300 bg-white font-mono text-base tracking-[0.3em] font-semibold text-center text-[#111113] focus:outline-none focus:border-[#B91C3C] disabled:opacity-60"
                 />
 
                 {otpExpirySec === 0 && (
@@ -361,6 +382,7 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
                   type="submit"
                   disabled={
                     isVerifyingAndLoggingIn ||
+                    isDispatchingOtp ||
                     otpInput.length !== 6 ||
                     otpExpirySec === 0
                   }
@@ -377,7 +399,10 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
             )}
 
             {errorMessage && (
-              <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 space-y-2.5">
+              <div
+                role="alert"
+                className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 space-y-2.5"
+              >
                 <div className="flex items-start gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                   <span>{errorMessage}</span>

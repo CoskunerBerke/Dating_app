@@ -18,7 +18,11 @@ import {
   RefreshCw,
   AlertCircle,
 } from 'lucide-react';
-import { buildSafeContactUrl } from '../utils/security';
+import {
+  buildSafeContactUrl,
+  formatTurkishMobileInput,
+  sanitizeInstagramHandle,
+} from '../utils/security';
 import { formatPreferNotToSayLabel } from '../data/questionsData';
 
 interface MatchesSectionProps {
@@ -67,6 +71,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
   const [livePassedIds, setLivePassedIds] = useState<Record<string, 'passed' | 'blocked'>>({});
   const [previewPassedIds, setPreviewPassedIds] = useState<Record<string, 'passed' | 'blocked'>>({});
   const [expandedDetailIds, setExpandedDetailIds] = useState<Record<string, boolean>>({});
+  const [pendingBlockConfirmId, setPendingBlockConfirmId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
@@ -79,10 +84,13 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
   const activePool = isUsingPreview ? previewMatches : liveMatches;
   const activePassedIds = isUsingPreview ? previewPassedIds : livePassedIds;
 
-  // Canlı liste sunucudan yenilendiğinde bayat yerel iletişim/durum önbelleğini temizle
+  // Canlı liste sunucudan yenilendiğinde bayat yerel iletişim/durum/hata önbelleğini temizle
   useEffect(() => {
     setUnlockedLiveContacts({});
     setUnlockedPreferNotToSayById({});
+    setLivePassedIds({});
+    setActionErrorById({});
+    setPendingBlockConfirmId(null);
     setContactRequests((prev) => {
       const next: Record<string, 'none' | 'requested' | 'mutual_unlocked'> = {};
       for (const [k, v] of Object.entries(prev)) {
@@ -203,6 +211,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
     action: 'passed' | 'blocked'
   ) => {
     const { candidate, overallScore } = item;
+    setPendingBlockConfirmId(null);
     if (candidate.isRealUser) {
       setCardBusy(candidate.id, true);
       setActionErrorById((prev) => {
@@ -325,7 +334,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
             Sana Uyumlu Adaylar
           </h1>
           <p className="text-xs text-[#71717A] mt-1">
-            {isLoadingLive
+            {!isUsingPreview && isLoadingLive
               ? 'Canlı üye listesi güncelleniyor...'
               : `${visibleMatches.length} aday listeleniyor · 9 soru ve kırmızı çizgi tercihlerine göre sıralandı`}
           </p>
@@ -346,7 +355,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
             </button>
           )}
 
-          {activePool.length > 0 && (
+          {(isUsingPreview ? activePool.length > 0 : nonPassedPool.length > 0) && (
             <>
               <div className="inline-flex border border-[#D4D4D8] rounded-md bg-white overflow-hidden">
                 <button
@@ -379,7 +388,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                 aria-label="Şehir filtresi"
                 value={effectiveCityFilter}
                 onChange={(e) => setSelectedCityFilter(e.target.value)}
-                className="px-3 py-2 rounded-md text-xs font-semibold border border-[#D4D4D8] bg-white text-[#3F3F46] focus:outline-none focus:border-[#111113]"
+                className="px-3 py-2 rounded-md text-base sm:text-xs font-semibold border border-[#D4D4D8] bg-white text-[#3F3F46] focus:outline-none focus:border-[#111113]"
               >
                 <option value="ALL">Tüm Şehirler</option>
                 {availableCities.map((city) => (
@@ -393,7 +402,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                 aria-label="Sıralama"
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as 'score' | 'age')}
-                className="px-3 py-2 rounded-md text-xs font-semibold border border-[#D4D4D8] bg-white text-[#3F3F46] focus:outline-none focus:border-[#111113]"
+                className="px-3 py-2 rounded-md text-base sm:text-xs font-semibold border border-[#D4D4D8] bg-white text-[#3F3F46] focus:outline-none focus:border-[#111113]"
               >
                 <option value="score">En Yüksek Uyum</option>
                 <option value="age">Yaşa Göre</option>
@@ -438,13 +447,15 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
             9 soru ve kırmızı çizgi tercihlerin sunucuda güvenle değerlendiriliyor.
           </p>
         </div>
-      ) : !isUsingPreview && liveMatches.length === 0 && !liveError ? (
+      ) : !isUsingPreview && nonPassedPool.length === 0 && !liveError ? (
         <div className="bg-white rounded-lg border border-[#E4E4E7] p-8 sm:p-12 text-center max-w-2xl mx-auto space-y-4">
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#B91C3C]">
             Canlı Üye Havuzu · Bu devirde bulmak zor.
           </p>
           <h2 className="font-serif text-2xl font-bold text-[#111113]">
-            Tercihlerine uyan ilk üyeler bekleniyor
+            {liveMatches.length > 0
+              ? 'Şu an bekleyen yeni aday kalmadı'
+              : 'Tercihlerine uyan ilk üyeler bekleniyor'}
           </h2>
           <p className="text-xs sm:text-sm text-[#52525B] leading-relaxed max-w-lg mx-auto">
             Bu devirde iyi bir insan bulmak zor — profilin, 9 soru yanıtların ve kırmızı çizgilerin kaydedildi. Kriterlerine uyan gerçek üyeler katıldıkça burada listelenecek. Dilersen sistemin nasıl çalıştığını görmek için örnek profilleri inceleyebilirsin.
@@ -547,7 +558,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
             return (
               <article
                 key={candidate.id}
-                className="bg-white rounded-lg border border-[#E4E4E7] p-6 flex flex-col justify-between transition-colors hover:border-[#A1A1AA]"
+                className="bg-white rounded-lg border border-[#E4E4E7] p-4 sm:p-6 flex flex-col justify-between transition-colors hover:border-[#A1A1AA]"
               >
                 <div>
                   {/* Üst Satır: Sol (İsim & Bilgiler) | Sağ (% Uyum) */}
@@ -599,7 +610,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
 
                   {/* Kişisel Kısa Tanıtım (İsteğe Bağlı Bio) */}
                   {candidate.shortIntro && candidate.shortIntro.trim().length > 0 && (
-                    <p className="mt-4 text-xs sm:text-[13px] text-[#3F3B36] leading-relaxed bg-[#F8F8FA] border-l-2 border-[#D4D4D8] pl-3 py-2 rounded-r">
+                    <p className="mt-4 text-xs sm:text-[13px] text-[#3F3B36] leading-relaxed bg-[#F8F8FA] border-l-2 border-[#D4D4D8] pl-3 py-2 rounded-r whitespace-pre-line break-words">
                       {candidate.shortIntro}
                     </p>
                   )}
@@ -666,6 +677,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                   <div className="mt-4">
                     <button
                       type="button"
+                      aria-expanded={isDetailExpanded}
                       onClick={() =>
                         setExpandedDetailIds((prev) => ({
                           ...prev,
@@ -729,12 +741,12 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                   )}
 
                   {reqState === 'none' && (
-                    <div className="grid grid-cols-12 gap-2">
+                    <div className="grid grid-cols-12 gap-1.5 sm:gap-2">
                       <button
                         type="button"
                         disabled={isBusy}
                         onClick={() => handleRequestContact(item)}
-                        className={`col-span-6 py-2.5 px-3 rounded-md text-xs sm:text-sm font-semibold transition-colors ${
+                        className={`col-span-5 sm:col-span-6 py-2.5 px-2.5 sm:px-3 rounded-md text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors ${
                           isBusy
                             ? 'bg-[#E5E7EB] text-[#A1A1AA] cursor-not-allowed'
                             : 'bg-[#B91C3C] hover:bg-[#9F1239] text-white'
@@ -747,7 +759,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                         type="button"
                         disabled={isBusy}
                         onClick={() => handlePassCandidate(item, 'passed')}
-                        className="col-span-3 py-2.5 px-2 rounded-md border border-[#D4D4D8] bg-white hover:border-[#111113] text-[#3F3F46] text-xs sm:text-sm font-semibold transition-colors"
+                        className="col-span-3 py-2.5 px-2 rounded-md border border-[#D4D4D8] bg-white hover:border-[#111113] text-[#3F3F46] text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors"
                       >
                         Geç
                       </button>
@@ -756,7 +768,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                         type="button"
                         disabled={isBusy}
                         onClick={() => handlePassCandidate(item, 'blocked')}
-                        className="col-span-3 py-2.5 px-2 rounded-md border border-[#D4D4D8] bg-white hover:border-[#991B1B] hover:text-[#991B1B] text-[#3F3F46] text-xs sm:text-sm font-semibold transition-colors"
+                        className="col-span-4 sm:col-span-3 py-2.5 px-2 rounded-md border border-[#D4D4D8] bg-white hover:border-[#991B1B] hover:text-[#991B1B] text-[#3F3F46] text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors"
                       >
                         Engelle
                       </button>
@@ -782,15 +794,38 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                         </button>
                       )}
 
-                      <div className="flex justify-end">
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => handlePassCandidate(item, 'blocked')}
-                          className="text-[11px] font-medium text-[#71717A] hover:text-[#991B1B] underline underline-offset-2"
-                        >
-                          İsteği iptal et ve bu kişiyi engelle
-                        </button>
+                      <div className="flex items-center justify-end gap-3">
+                        {pendingBlockConfirmId === candidate.id ? (
+                          <>
+                            <span className="text-[11px] text-[#71717A]">
+                              Kalıcı engellensin mi?
+                            </span>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handlePassCandidate(item, 'blocked')}
+                              className="text-[11px] font-semibold text-[#991B1B] hover:underline"
+                            >
+                              Evet, Engelle
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPendingBlockConfirmId(null)}
+                              className="text-[11px] font-medium text-[#52525B] hover:underline"
+                            >
+                              Vazgeç
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => setPendingBlockConfirmId(candidate.id)}
+                            className="text-[11px] font-medium text-[#71717A] hover:text-[#991B1B] underline underline-offset-2"
+                          >
+                            İsteği iptal et ve bu kişiyi engelle
+                          </button>
+                        )}
                       </div>
                     </div>
                   )}
@@ -843,6 +878,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                           onClick={() =>
                             handleCopyIcebreaker(candidate.id, firstMessageIdea)
                           }
+                          aria-label="İlk mesaj önerisini kopyala"
                           title="İlk mesaj önerisini kopyala"
                           className="p-1.5 rounded bg-white/15 hover:bg-white/25 text-white shrink-0"
                         >
@@ -862,9 +898,11 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                             rel="noopener noreferrer"
                             className="w-full py-2.5 px-3 rounded bg-white text-[#111113] text-xs font-semibold flex items-center justify-between gap-2"
                           >
-                            <span className="flex items-center gap-2 truncate">
+                            <span className="flex items-center gap-2 min-w-0">
                               <Phone className="w-3.5 h-3.5 text-[#B91C3C] shrink-0" />
-                              <span>WhatsApp: {effectiveWhatsapp}</span>
+                              <span className="truncate">
+                                WhatsApp: {formatTurkishMobileInput(effectiveWhatsapp) || effectiveWhatsapp}
+                              </span>
                             </span>
                             <ExternalLink className="w-3.5 h-3.5 shrink-0" />
                           </a>
@@ -877,10 +915,10 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                             rel="noopener noreferrer"
                             className="w-full py-2.5 px-3 rounded bg-white text-[#111113] text-xs font-semibold flex items-center justify-between gap-2"
                           >
-                            <span className="flex items-center gap-2 truncate">
+                            <span className="flex items-center gap-2 min-w-0">
                               <Instagram className="w-3.5 h-3.5 shrink-0" />
-                              <span>
-                                Instagram: @{effectiveInstagram.replace(/^@/, '')}
+                              <span className="truncate">
+                                Instagram: @{sanitizeInstagramHandle(effectiveInstagram)}
                               </span>
                             </span>
                             <ExternalLink className="w-3.5 h-3.5 shrink-0" />
@@ -892,9 +930,9 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                             href={safeEmailUrl}
                             className="w-full py-2.5 px-3 rounded bg-white text-[#111113] text-xs font-semibold flex items-center justify-between gap-2"
                           >
-                            <span className="flex items-center gap-2 truncate">
+                            <span className="flex items-center gap-2 min-w-0">
                               <Mail className="w-3.5 h-3.5 text-[#B91C3C] shrink-0" />
-                              <span>E-posta: {effectiveEmail}</span>
+                              <span className="truncate">E-posta: {effectiveEmail}</span>
                             </span>
                             <ExternalLink className="w-3.5 h-3.5 shrink-0" />
                           </a>
@@ -912,15 +950,38 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                       </div>
 
                       {/* Eşleşme Sonrası Güvenlik: Kötüye Kullanımda Anında İletişimi Kes ve Engelle */}
-                      <div className="pt-1 flex justify-end">
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => handlePassCandidate(item, 'blocked')}
-                          className="text-[11px] font-medium text-[#FECDD3] hover:text-white underline underline-offset-2"
-                        >
-                          Bu kişiyi engelle ve eşleşmeyi kapat
-                        </button>
+                      <div className="pt-1 flex items-center justify-end gap-3">
+                        {pendingBlockConfirmId === candidate.id ? (
+                          <>
+                            <span className="text-[11px] text-neutral-300">
+                              Kalıcı engellensin mi?
+                            </span>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handlePassCandidate(item, 'blocked')}
+                              className="text-[11px] font-semibold text-[#FB7185] hover:text-white underline underline-offset-2"
+                            >
+                              Evet, Engelle
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPendingBlockConfirmId(null)}
+                              className="text-[11px] font-medium text-neutral-300 hover:text-white underline underline-offset-2"
+                            >
+                              Vazgeç
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => setPendingBlockConfirmId(candidate.id)}
+                            className="text-[11px] font-medium text-[#FECDD3] hover:text-white underline underline-offset-2"
+                          >
+                            Bu kişiyi engelle ve eşleşmeyi kapat
+                          </button>
+                        )}
                       </div>
                     </div>
                     );

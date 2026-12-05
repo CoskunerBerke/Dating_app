@@ -110,9 +110,15 @@ export function sanitizeUserText(
 
 export function sanitizePersonName(input: string, maxLength = 35): string {
   if (!input || typeof input !== 'string') return '';
-  return sanitizeUserText(input, maxLength)
+  return sanitizeUserText(input.replace(/\u2019/g, "'"), maxLength)
     .replace(/[^a-zA-ZçÇğĞıİöÖşŞüÜâÂîÎûÛ\s'-]/g, '')
     .replace(/\s{2,}/g, ' ');
+}
+
+export function hasAtLeastTwoLetters(input: string): boolean {
+  if (!input || typeof input !== 'string') return false;
+  const letters = input.match(/[a-zA-ZçÇğĞıİöÖşŞüÜâÂîÎûÛ]/g);
+  return Boolean(letters && letters.length >= 2);
 }
 
 export function formatTurkishMobileInput(input: string): string {
@@ -159,8 +165,9 @@ export function isValidTurkishMobile(input: string): boolean {
 
 export function sanitizeEmail(input: string): string {
   if (!input || typeof input !== 'string') return '';
-  // NOT: Tire (-) karakteri sınıf sonunda olmalı; Türkçe büyük İ (U+0130) -> ASCII i dönüşümü yapılır.
+  // NOT: Tire (-) karakteri sınıf sonunda olmalı; NFD/NFC Türkçe büyük İ (U+0130) -> ASCII i dönüşümü yapılır.
   return input
+    .normalize('NFC')
     .trim()
     .replace(/\u0130/g, 'i')
     .toLowerCase()
@@ -178,9 +185,18 @@ export function isValidEmail(input: string): boolean {
   if (
     local.startsWith('.') ||
     local.endsWith('.') ||
+    local.startsWith('+') ||
     domain.startsWith('.') ||
+    domain.endsWith('.') ||
     domain.startsWith('-') ||
     domain.endsWith('-')
+  ) {
+    return false;
+  }
+  if (
+    domain
+      .split('.')
+      .some((label) => !label || label.startsWith('-') || label.endsWith('-'))
   ) {
     return false;
   }
@@ -191,8 +207,8 @@ export function sanitizeInstagramHandle(input: string): string {
   if (!input || typeof input !== 'string') return '';
   return input
     .trim()
-    .replace(/^https?:\/\/(www\.)?instagram\.com\//i, '')
-    .replace(/^@/, '')
+    .replace(/^https?:\/\/(?:www\.|m\.)?instagram\.com\/([^/?#]+).*$/i, '$1')
+    .replace(/^@+/, '')
     .replace(/[^a-zA-Z0-9._]/g, '')
     .slice(0, 30);
 }
@@ -208,8 +224,14 @@ export function isValidInstagramHandle(input: string): boolean {
 export function getMaxAdultBirthDateIso(): string {
   const now = new Date();
   const maxYear = now.getFullYear() - 18;
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
+  const monthIdx = now.getMonth();
+  const rawDay = now.getDate();
+  // 29 Şubat (artık yıl) gününde 18 yıl önceki artık olmayan yılda geçersiz 29 Şubat üretilmesini önle
+  const clampedDate = new Date(maxYear, monthIdx, rawDay);
+  const safeDay =
+    clampedDate.getMonth() !== monthIdx ? 28 : rawDay;
+  const month = String(monthIdx + 1).padStart(2, '0');
+  const day = String(safeDay).padStart(2, '0');
   return `${maxYear}-${month}-${day}`;
 }
 
@@ -259,15 +281,19 @@ export function buildSafeContactUrl(
     return `https://wa.me/${phone}`;
   }
   if (channel === 'instagram') {
-    const handle = sanitizeInstagramHandle(rawValue);
-    if (!isValidInstagramHandle(handle)) return null;
-    return `https://www.instagram.com/${encodeURIComponent(handle)}/`;
+    const trimmed = String(rawValue || '').trim();
+    const stripped = trimmed
+      .replace(/^https?:\/\/(?:www\.|m\.)?instagram\.com\/([^/?#]+).*$/i, '$1')
+      .replace(/^@+/, '');
+    if (/[:/?#\\]/.test(stripped)) return null;
+    if (!isValidInstagramHandle(stripped)) return null;
+    return `https://www.instagram.com/${encodeURIComponent(stripped)}/`;
   }
   if (channel === 'email') {
     const email = sanitizeEmail(rawValue);
     if (!isValidEmail(email)) return null;
-    // RFC 6068: mailto adresinde @ karakteri percent-encode edilmemelidir (isValidEmail zaten katı ASCII doğrular)
-    return `mailto:${email}`;
+    // RFC 6068: mailto adresinde @ ve + korunur, % ise olası %3F/%0A parametre kaçışına karşı %25 yapılır
+    return `mailto:${email.replace(/%/g, '%25')}`;
   }
   return null;
 }
