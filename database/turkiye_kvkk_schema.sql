@@ -64,6 +64,8 @@ CREATE TABLE IF NOT EXISTS kullanici_profilleri (
     -- Doğrulama Kanıtı (E-posta OTP EMAIL-* önekiyle saklanır; geriye dönük uyumluluk için legacy sms_verified kısıtı korunur, kamera/biyometrik veri toplanmaz)
     sms_verified BOOLEAN NOT NULL DEFAULT TRUE,
     sms_verification_id VARCHAR(32) NOT NULL,
+    notify_on_match_email BOOLEAN NOT NULL DEFAULT FALSE,
+    last_match_notify_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT chk_mandatory_sms_verification CHECK (sms_verified = TRUE)

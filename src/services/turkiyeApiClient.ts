@@ -558,6 +558,70 @@ export async function saveAnswersOnTurkiyeServer(
   }
 }
 
+export async function updateMatchNotificationPreferenceOnTurkiyeServer(
+  isAuthenticated: boolean | undefined,
+  enabled: boolean
+): Promise<{
+  ok: boolean;
+  notifyOnMatchEmail?: boolean;
+  sessionExpired?: boolean;
+  errorMessage?: string;
+}> {
+  if (!isAuthenticated) {
+    return {
+      ok: false,
+      errorMessage: 'Bildirim tercihini kaydetmek için oturumunun açık olması gerekiyor.',
+    };
+  }
+  if (isBrowserOffline()) {
+    return {
+      ok: false,
+      errorMessage: 'İnternet bağlantısı yok. Bildirim tercihin kaydedilemedi.',
+    };
+  }
+  try {
+    const resp = await fetchWithTimeout('/api/match-notifications', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...CLIENT_SECURITY_HEADERS,
+      },
+      body: JSON.stringify({ enabled }),
+    });
+    const contentType = resp.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      return {
+        ok: false,
+        sessionExpired: resp.status === 401,
+        errorMessage: formatNonJsonHttpError(
+          resp.status,
+          'Bildirim tercihin şu an kaydedilemedi. Lütfen tekrar dene.'
+        ),
+      };
+    }
+    const data = await resp.json();
+    if (!resp.ok || !data.ok) {
+      return {
+        ok: false,
+        sessionExpired: resp.status === 401,
+        errorMessage: data?.error || 'Bildirim tercihin güncellenemedi.',
+      };
+    }
+    return {
+      ok: true,
+      notifyOnMatchEmail: Boolean(data.notifyOnMatchEmail),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      errorMessage: formatNetworkError(
+        err,
+        'Bağlantı sorunu nedeniyle bildirim tercihin kaydedilemedi.'
+      ),
+    };
+  }
+}
+
 export async function fetchLiveMatchesFromTurkiyeServer(
   isAuthenticated: boolean | undefined
 ): Promise<{

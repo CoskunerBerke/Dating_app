@@ -33,6 +33,7 @@ import {
   isSmtpConfigured,
   isValidStrictEmail,
   normalizeEmailInput,
+  sendBuDevirNewMatchAlertEmail,
   sendBuDevirOtpEmail,
 } from './mailer.mjs';
 
@@ -126,6 +127,14 @@ async function ensureSchemaMigrations() {
     await client.query(`
       ALTER TABLE kullanici_profilleri
         ADD COLUMN IF NOT EXISTS bio VARCHAR(260) NOT NULL DEFAULT '';
+    `);
+    await client.query(`
+      ALTER TABLE kullanici_profilleri
+        ADD COLUMN IF NOT EXISTS notify_on_match_email BOOLEAN NOT NULL DEFAULT FALSE;
+    `);
+    await client.query(`
+      ALTER TABLE kullanici_profilleri
+        ADD COLUMN IF NOT EXISTS last_match_notify_at TIMESTAMPTZ;
     `);
     await client.query(`
       ALTER TABLE kullanici_cevaplari
@@ -1392,6 +1401,158 @@ function extractPreferNotToSayTopics(answerRows) {
   return Array.from(topics);
 }
 
+const MATCH_ALERT_HOURLY_CAP = parseBoundedIntEnv('MATCH_ALERT_HOURLY_CAP', 40, 5, 500);
+const MAX_MATCH_ALERTS_PER_JOIN = 15;
+let matchAlertHourWindow = { windowStart: 0, count: 0 };
+
+function consumeMatchAlertQuota() {
+  const now = Date.now();
+  if (now - matchAlertHourWindow.windowStart >= 3_600_000) {
+    matchAlertHourWindow = { windowStart: now, count: 0 };
+  }
+  if (matchAlertHourWindow.count >= MATCH_ALERT_HOURLY_CAP) {
+    return false;
+  }
+  matchAlertHourWindow.count += 1;
+  return true;
+}
+
+// Yeni bir üye ilk kez 9 soruyu tamamladığında, e-posta bildirimi açık ve kırmızı çizgisi uyumlu bekleyenlere bilgi ver
+async function notifyWaitingCompatibleUsersAsync(newBlindUserToken, newAliasCode) {
+  if (!isSmtpConfigured()) return;
+
+  const client = await dbPool.connect().catch(() => null);
+  if (!client) return;
+
+  const recipientsToNotify = [];
+  try {
+    await client.query('BEGIN');
+    await client.query('SET LOCAL ROLE budevir_runtime');
+    await client.query(`SELECT set_config('app.server_query_scope', 'match_engine_read', true)`);
+    await client.query(`SELECT set_config('app.current_alias_code', $1, true)`, [newAliasCode]);
+
+    const newUserRes = await client.query(
+      `SELECT alias_code, blind_user_token, gender, looking_for
+       FROM kullanici_profilleri
+       WHERE blind_user_token = $1 AND alias_code = $2
+       LIMIT 1`,
+      [newBlindUserToken, newAliasCode]
+    );
+    if (newUserRes.rows.length === 0) {
+      await client.query('COMMIT');
+      return;
+    }
+    const newUser = newUserRes.rows[0];
+
+    const newAnsRes = await client.query(
+      `SELECT question_id, selected_option_id, custom_text, follow_up_answers, excluded_red_ids, encrypted_payload
+       FROM kullanici_cevaplari
+       WHERE blind_user_token = $1`,
+      [newBlindUserToken]
+    );
+    const newAnswers = newAnsRes.rows.map(decodeStoredAnswerRow).filter(isActiveValidAnswer);
+    if (newAnswers.length < 9) {
+      await client.query('COMMIT');
+      return;
+    }
+
+    const waitingRes = await client.query(
+      `SELECT p.alias_code, p.blind_user_token, p.first_name, p.encrypted_email
+       FROM kullanici_profilleri p
+       WHERE p.gender = $1
+         AND p.looking_for = $2
+         AND p.blind_user_token <> $3
+         AND p.notify_on_match_email = TRUE
+         AND (p.last_match_notify_at IS NULL OR p.last_match_notify_at < NOW() - INTERVAL '24 hours')
+         AND (SELECT COUNT(*) FROM kullanici_cevaplari c WHERE c.blind_user_token = p.blind_user_token) >= 9
+         AND NOT EXISTS (
+           SELECT 1 FROM eslesme_ve_iletisim_onaylari r
+           WHERE (r.sender_alias = $4 AND r.receiver_alias = p.alias_code AND r.action_status IN ('passed', 'blocked'))
+              OR (r.sender_alias = p.alias_code AND r.receiver_alias = $4 AND r.action_status IN ('passed', 'blocked'))
+         )
+       ORDER BY p.created_at ASC
+       LIMIT 50`,
+      [newUser.looking_for, newUser.gender, newBlindUserToken, newAliasCode]
+    );
+
+    if (waitingRes.rows.length > 0) {
+      const waitingTokens = waitingRes.rows.map((r) => r.blind_user_token);
+      const waitAnsRes = await client.query(
+        `SELECT blind_user_token, question_id, selected_option_id, custom_text, follow_up_answers, excluded_red_ids, encrypted_payload
+         FROM kullanici_cevaplari
+         WHERE blind_user_token = ANY($1::varchar[])`,
+        [waitingTokens]
+      );
+      const answersByToken = new Map();
+      for (const row of waitAnsRes.rows) {
+        if (!answersByToken.has(row.blind_user_token)) {
+          answersByToken.set(row.blind_user_token, []);
+        }
+        answersByToken.get(row.blind_user_token).push(decodeStoredAnswerRow(row));
+      }
+
+      for (const wRow of waitingRes.rows) {
+        if (recipientsToNotify.length >= MAX_MATCH_ALERTS_PER_JOIN) break;
+        const wAnswers = (answersByToken.get(wRow.blind_user_token) || []).filter(isActiveValidAnswer);
+        if (wAnswers.length < 9) continue;
+        if (isMutuallyBlockedByRedFilter(newAnswers, wAnswers)) continue;
+        recipientsToNotify.push(wRow);
+      }
+    }
+
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    logSafeRouteError('notifyWaitingCompatibleUsersAsync.select', err);
+    return;
+  } finally {
+    client.release();
+  }
+
+  // Her uygun bekleyen için 24 saatlik bildirim slotunu atomik rezerve edip gizli bilgi sızdırmadan e-posta yolla
+  for (const target of recipientsToNotify) {
+    if (!consumeMatchAlertQuota()) break;
+    const decEmail = normalizeEmailInput(decryptFieldAes256Gcm(target.encrypted_email) || '');
+    if (!isValidStrictEmail(decEmail)) continue;
+
+    const claimClient = await dbPool.connect().catch(() => null);
+    if (!claimClient) break;
+    let claimed = false;
+    try {
+      await claimClient.query('BEGIN');
+      await claimClient.query('SET LOCAL ROLE budevir_runtime');
+      await claimClient.query(`SELECT set_config('app.current_blind_user_token', $1, true)`, [
+        target.blind_user_token,
+      ]);
+      const claimRes = await claimClient.query(
+        `UPDATE kullanici_profilleri
+         SET last_match_notify_at = NOW()
+         WHERE blind_user_token = $1
+           AND alias_code = $2
+           AND notify_on_match_email = TRUE
+           AND (last_match_notify_at IS NULL OR last_match_notify_at < NOW() - INTERVAL '24 hours')
+         RETURNING alias_code`,
+        [target.blind_user_token, target.alias_code]
+      );
+      claimed = claimRes.rowCount > 0;
+      await claimClient.query('COMMIT');
+    } catch (err) {
+      await claimClient.query('ROLLBACK').catch(() => {});
+      logSafeRouteError('notifyWaitingCompatibleUsersAsync.claim', err);
+    } finally {
+      claimClient.release();
+    }
+
+    if (!claimed) continue;
+
+    try {
+      await sendBuDevirNewMatchAlertEmail(decEmail, target.first_name);
+    } catch (err) {
+      logSafeRouteError('notifyWaitingCompatibleUsersAsync.smtp', err);
+    }
+  }
+}
+
 async function handleApiRequest(req, res) {
   let path = '/';
   try {
@@ -1577,6 +1738,7 @@ async function handleApiRequest(req, res) {
             : {}),
           registrationCompleted: true,
           serverAuthenticated: true,
+          notifyOnMatchEmail: Boolean(row.notify_on_match_email),
         },
         answers: answersMap,
       });
@@ -2503,6 +2665,7 @@ async function handleApiRequest(req, res) {
               : {}),
             registrationCompleted: true,
             serverAuthenticated: true,
+            notifyOnMatchEmail: Boolean(row.notify_on_match_email),
           },
           answers: answersMap,
         },
@@ -3127,13 +3290,104 @@ async function handleApiRequest(req, res) {
         [session.blindUserToken, Array.from(VALID_OPTIONS_BY_QUESTION.keys())]
       );
 
+      const finalAnsRes = await client.query(
+        `SELECT question_id, selected_option_id, custom_text, follow_up_answers, excluded_red_ids, encrypted_payload
+         FROM kullanici_cevaplari WHERE blind_user_token = $1`,
+        [session.blindUserToken]
+      );
+      const finalCompleteCount = finalAnsRes.rows
+        .map(decodeStoredAnswerRow)
+        .filter(isActiveValidAnswer).length;
+
       await writeAuditLog(client, session.blindUserToken, 'SPECIAL_CATEGORY_ANSWERS_SAVED', ipHash);
       await client.query('COMMIT');
+
+      // Kullanıcı ilk kez 9 soruyu tamamlayıp canlı havuza girdiyse, e-posta bildirimi açık uyumlu bekleyenlere sessizce haber ver
+      if (existingCompleteCount < 9 && finalCompleteCount >= 9) {
+        void notifyWaitingCompatibleUsersAsync(session.blindUserToken, session.aliasCode);
+      }
+
       return sendJson(res, 200, { ok: true, savedCount });
     } catch (err) {
       await client.query('ROLLBACK').catch(() => {});
       logSafeRouteError('POST /api/answers', err);
       return sendJson(res, 500, { ok: false, error: 'Cevaplar kaydedilemedi.' });
+    } finally {
+      client.release();
+    }
+  }
+
+  // =========================================================================
+  // 8B. POST /api/match-notifications (Uygun Yeni Üye E-posta Bildirimi Tercihi)
+  // =========================================================================
+  if (method === 'POST' && path === '/api/match-notifications') {
+    const authRes = await getVerifiedSession(req);
+    if (authRes.status === 'db_error') {
+      return sendJson(res, 503, { ok: false, error: 'Sunucu geçici olarak meşgul. Lütfen tekrar deneyin.' });
+    }
+    const session = authRes.session;
+    if (!session) {
+      return sendJson(res, 401, { ok: false, error: 'Oturum geçersiz.' });
+    }
+
+    if (!allowRate(sessionWriteRate, `match-notif:${session.aliasCode}`, 20, 15 * 60_000)) {
+      return sendJson(res, 429, {
+        ok: false,
+        error: 'Bildirim tercihi çok sık değiştirildi. Lütfen kısa süre bekleyip tekrar deneyin.',
+      });
+    }
+
+    let body;
+    try {
+      body = await readJsonBody(req, 4 * 1024);
+    } catch (err) {
+      return sendJson(res, err?.statusCode || 400, {
+        ok: false,
+        error: err?.publicMessage || 'Geçersiz JSON yükü.',
+      });
+    }
+
+    if (typeof body.enabled !== 'boolean') {
+      return sendJson(res, 400, { ok: false, error: 'Geçersiz bildirim tercihi.' });
+    }
+
+    const enabled = body.enabled;
+    const client = await dbPool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SET LOCAL ROLE budevir_runtime');
+      await client.query(`SELECT set_config('app.current_blind_user_token', $1, true)`, [
+        session.blindUserToken,
+      ]);
+
+      const upRes = await client.query(
+        `UPDATE kullanici_profilleri
+         SET notify_on_match_email = $2,
+             updated_at = NOW()
+         WHERE blind_user_token = $1 AND alias_code = $3
+         RETURNING notify_on_match_email`,
+        [session.blindUserToken, enabled, session.aliasCode]
+      );
+      if (upRes.rowCount === 0) {
+        await client.query('ROLLBACK').catch(() => {});
+        return sendJson(res, 404, { ok: false, error: 'Hesap bulunamadı.' });
+      }
+
+      await writeAuditLog(
+        client,
+        session.blindUserToken,
+        enabled ? 'MATCH_EMAIL_ALERT_ENABLED' : 'MATCH_EMAIL_ALERT_DISABLED',
+        ipHash
+      );
+      await client.query('COMMIT');
+      return sendJson(res, 200, {
+        ok: true,
+        notifyOnMatchEmail: Boolean(upRes.rows[0].notify_on_match_email),
+      });
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      logSafeRouteError('POST /api/match-notifications', err);
+      return sendJson(res, 500, { ok: false, error: 'Bildirim tercihi güncellenemedi.' });
     } finally {
       client.release();
     }

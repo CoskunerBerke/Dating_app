@@ -27,6 +27,7 @@ import {
   restoreSessionFromTurkiyeServer,
   saveAnswersOnTurkiyeServer,
   sendMatchActionToTurkiyeServer,
+  updateMatchNotificationPreferenceOnTurkiyeServer,
 } from './services/turkiyeApiClient';
 import { X, Trash2, LogOut, WifiOff, AlertCircle, RefreshCw } from 'lucide-react';
 
@@ -59,6 +60,7 @@ function createInitialProfile(): UserSelfProfile {
     contactPreferenceConfirmed: true,
     emailVerified: false,
     smsVerified: false,
+    notifyOnMatchEmail: false,
     registrationCompleted: false,
   };
 }
@@ -946,6 +948,35 @@ export function App() {
     };
   }, [sessionRestoreError, entryView, profile.serverAuthenticated, attemptSessionRestore]);
 
+  const handleToggleMatchEmailAlert = useCallback(
+    async (enabled: boolean) => {
+      const requestEpoch = sessionEpochRef.current;
+      const resp = await updateMatchNotificationPreferenceOnTurkiyeServer(
+        profile.serverAuthenticated,
+        enabled
+      );
+      if (sessionEpochRef.current !== requestEpoch) {
+        return { ok: false };
+      }
+      if (resp.sessionExpired) {
+        setSessionExpiredNotice(true);
+      }
+      if (resp.ok) {
+        const nextVal = Boolean(resp.notifyOnMatchEmail);
+        setProfile((prev) => ({
+          ...prev,
+          notifyOnMatchEmail: nextVal,
+        }));
+        return { ok: true, enabled: nextVal };
+      }
+      return {
+        ok: false,
+        errorMessage: resp.errorMessage || 'Bildirim tercihin kaydedilemedi.',
+      };
+    },
+    [profile.serverAuthenticated]
+  );
+
   // Sıralı Adım Kilidi
   const handleSafeNavigate = (target: AppSection) => {
     if (target === 'giris') {
@@ -1290,6 +1321,7 @@ export function App() {
                 void loadLiveMatches(profile.serverAuthenticated)
               }
               onSendRealMatchAction={handleRealMatchAction}
+              onToggleMatchEmailAlert={handleToggleMatchEmailAlert}
               onGoToQuestionnaire={() => navigateToSection('sorular')}
             />
           )}

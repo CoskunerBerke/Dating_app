@@ -105,6 +105,7 @@ export interface UserSelfProfile {
   emailVerificationProof?: string; // Sunucu imzalı tek kullanımlık e-posta kanıtı (RAM-only)
   smsVerified?: boolean; // Geriye dönük uyumluluk / gelecek SMS opsiyonu
   serverAuthenticated?: boolean; // HttpOnly çerezle doğrulanmış sunucu oturumu (token JS belleğinde tutulmaz)
+  notifyOnMatchEmail?: boolean; // Kriterlerine uyan yeni üye katıldığında e-posta bildirimi izni
   registrationCompleted: boolean;
   encryptedEnvelope?: EncryptedIdentityEnvelope;
 }

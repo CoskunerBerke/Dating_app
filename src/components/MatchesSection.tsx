@@ -50,6 +50,11 @@ interface MatchesSectionProps {
     preferNotToSayTopics?: string[];
     errorMessage?: string;
   }>;
+  onToggleMatchEmailAlert?: (enabled: boolean) => Promise<{
+    ok: boolean;
+    enabled?: boolean;
+    errorMessage?: string;
+  }>;
   onGoToQuestionnaire: () => void;
 }
 
@@ -68,10 +73,13 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
   liveError,
   onRefreshLiveMatches,
   onSendRealMatchAction,
+  onToggleMatchEmailAlert,
   onGoToQuestionnaire,
 }) => {
   const [showPreviewMode, setShowPreviewMode] = useState(false);
   const [activeTab, setActiveTab] = useState<MatchFilterTab>('all');
+  const [isUpdatingMatchAlert, setIsUpdatingMatchAlert] = useState(false);
+  const [matchAlertError, setMatchAlertError] = useState<string | null>(null);
   const [contactRequests, setContactRequests] = useState<
     Record<string, MatchRelationState>
   >({});
@@ -405,6 +413,20 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
     }
   };
 
+  const handleMatchAlertToggle = async (nextEnabled: boolean) => {
+    if (!onToggleMatchEmailAlert || isUpdatingMatchAlert) return;
+    setIsUpdatingMatchAlert(true);
+    setMatchAlertError(null);
+    try {
+      const resp = await onToggleMatchEmailAlert(nextEnabled);
+      if (!resp.ok && resp.errorMessage) {
+        setMatchAlertError(resp.errorMessage);
+      }
+    } finally {
+      setIsUpdatingMatchAlert(false);
+    }
+  };
+
   return (
     <section className="max-w-3xl mx-auto px-5 sm:px-6 py-8 sm:py-12 animate-section-enter space-y-8">
       {/* Üye Bağlam Satırı */}
@@ -413,13 +435,31 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
           <strong className="text-ink font-medium">{profile.firstName}</strong> ·{' '}
           {profile.age} yaş · {profile.city} (Aslen {profile.hometown})
         </span>
-        <button
-          type="button"
-          onClick={onGoToQuestionnaire}
-          className="text-sm font-medium text-ink hover:text-cherry underline underline-offset-4 decoration-hairline hover:decoration-cherry whitespace-nowrap transition-colors"
-        >
-          9 soruyu düzenle
-        </button>
+        <div className="flex flex-wrap items-center gap-4">
+          {!isUsingPreview &&
+            profile.serverAuthenticated &&
+            profile.notifyOnMatchEmail &&
+            nonPassedPool.length > 0 &&
+            onToggleMatchEmailAlert && (
+              <button
+                type="button"
+                disabled={isUpdatingMatchAlert}
+                onClick={() => void handleMatchAlertToggle(false)}
+                className="text-sm text-forest hover:text-ink underline underline-offset-4 decoration-hairline hover:decoration-ink whitespace-nowrap transition-colors disabled:opacity-50"
+              >
+                {isUpdatingMatchAlert
+                  ? 'Güncelleniyor...'
+                  : 'E-posta bildirimi açık · Kapat'}
+              </button>
+            )}
+          <button
+            type="button"
+            onClick={onGoToQuestionnaire}
+            className="text-sm font-medium text-ink hover:text-cherry underline underline-offset-4 decoration-hairline hover:decoration-cherry whitespace-nowrap transition-colors"
+          >
+            9 soruyu düzenle
+          </button>
+        </div>
       </div>
 
       {/* Örnek Profil Önizleme Bildirimi */}
@@ -613,6 +653,17 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
         </div>
       )}
 
+      {/* Bildirim Tercihi Hatası (Canlı Liste Görünümünde) */}
+      {matchAlertError && !isUsingPreview && nonPassedPool.length > 0 && (
+        <div
+          role="alert"
+          className="p-4 rounded-md bg-cherry-soft border border-[#E3C5C9] text-sm text-cherry-hover flex items-start gap-2"
+        >
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>{matchAlertError}</span>
+        </div>
+      )}
+
       {/* Canlı Liste Hatası */}
       {liveError && !isUsingPreview && (
         <div
@@ -644,21 +695,93 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
           </p>
         </div>
       ) : !isUsingPreview && nonPassedPool.length === 0 && !liveError ? (
-        <div className="py-14 border-y border-hairline space-y-5 max-w-xl">
-          <h2 className="font-serif font-medium text-[26px] sm:text-[30px] text-ink leading-snug">
-            {liveMatches.length > 0
-              ? 'Şu anda gösterebileceğimiz yeni bir aday kalmadı.'
-              : 'Tercihlerine uyan ilk üyeler bekleniyor.'}
-          </h2>
-          <p className="text-[15px] text-stone leading-[1.65]">
-            Profilin, dokuz soru yanıtın ve kırmızı çizgilerin kaydedildi. Kriterlerine uyan gerçek üyeler katıldıkça burada listelenecek. Dilersen uygulamanın nasıl işlediğini görmek için örnek profillere göz atabilirsin.
-          </p>
-          <div className="flex flex-wrap items-center gap-4 pt-1">
+        <div className="py-12 sm:py-14 border-y border-hairline space-y-6 max-w-2xl">
+          <div className="space-y-3">
+            <h2 className="font-serif font-medium text-[26px] sm:text-[32px] text-ink leading-[1.2] tracking-[-0.015em]">
+              {liveMatches.length > 0
+                ? 'Şu anda gösterebileceğimiz yeni bir aday kalmadı.'
+                : 'Şu anda havuzda yeterli kişi olmadığı için henüz bir eşleşmen görünmüyor.'}
+            </h2>
+            <p className="text-[15px] sm:text-base text-stone leading-[1.7]">
+              BuDevir yeni büyüyor; profilin, dokuz soru yanıtın ve kırmızı çizgilerin güvenle kaydedildi. Kriterlerine uyan gerçek biri katıldığı an sana e-posta ile haber verebiliriz.
+            </p>
+          </div>
+
+          {profile.serverAuthenticated && onToggleMatchEmailAlert && (
+            <div className="space-y-3 pt-1">
+              {profile.notifyOnMatchEmail ? (
+                <div
+                  role="status"
+                  className="p-4 sm:p-5 rounded-lg bg-forest-soft border border-[#C9DBD1] space-y-2.5"
+                >
+                  <div className="flex items-start gap-2.5 text-forest">
+                    <Check className="w-4 h-4 shrink-0 mt-1" />
+                    <div className="space-y-1">
+                      <p className="text-[15px] font-semibold text-forest">
+                        E-posta bildirimin açık.
+                      </p>
+                      <p className="text-sm text-ink/85 leading-relaxed">
+                        Tercihlerine ve kırmızı çizgilerine uyan yeni biri katıldığında{' '}
+                        <strong className="font-medium text-ink">
+                          {profile.email || 'kayıtlı e-posta adresine'}
+                        </strong>{' '}
+                        haber vereceğiz.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="pl-6">
+                    <button
+                      type="button"
+                      disabled={isUpdatingMatchAlert}
+                      onClick={() => void handleMatchAlertToggle(false)}
+                      className="text-sm font-medium text-stone hover:text-ink underline underline-offset-4 transition-colors disabled:opacity-50"
+                    >
+                      {isUpdatingMatchAlert ? 'Güncelleniyor...' : 'Bildirimi kapat'}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    disabled={isUpdatingMatchAlert}
+                    onClick={() => void handleMatchAlertToggle(true)}
+                    className="min-h-[48px] px-6 rounded-md bg-cherry hover:bg-cherry-hover text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+                  >
+                    <Mail className="w-4 h-4 shrink-0" />
+                    <span>
+                      {isUpdatingMatchAlert
+                        ? 'Kaydediliyor...'
+                        : 'Eşleşme olduğunda e-posta ile haber ver'}
+                    </span>
+                  </button>
+                  <p className="text-sm text-stone leading-relaxed">
+                    Yalnızca kriterlerine uyan yeni biri katıldığında{' '}
+                    {profile.email ? (
+                      <span className="text-ink font-medium">{profile.email}</span>
+                    ) : (
+                      'kayıtlı e-posta adresine'
+                    )}{' '}
+                    tek bir bilgi e-postası göndeririz; reklam veya gereksiz mesaj göndermeyiz.
+                  </p>
+                </div>
+              )}
+
+              {matchAlertError && (
+                <p role="alert" className="text-sm text-cherry-hover flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{matchAlertError}</span>
+                </p>
+              )}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-3 pt-4 border-t border-hairline">
             {profile.serverAuthenticated && (
               <button
                 type="button"
                 onClick={onRefreshLiveMatches}
-                className="min-h-[48px] px-6 rounded-md bg-cherry hover:bg-cherry-hover text-white text-sm font-semibold inline-flex items-center gap-2 transition-colors"
+                className="min-h-[44px] px-5 rounded-md border border-ink text-ink hover:bg-ink hover:text-paper text-sm font-semibold inline-flex items-center gap-2 transition-colors"
               >
                 <RefreshCw className="w-4 h-4" />
                 <span>Listeyi yenile</span>
@@ -671,7 +794,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                 setActiveTab('all');
                 setShowPreviewMode(true);
               }}
-              className="min-h-[48px] px-5 rounded-md border border-ink text-ink hover:bg-ink hover:text-paper text-sm font-semibold transition-colors"
+              className="min-h-[44px] text-sm font-medium text-ink hover:text-cherry underline underline-offset-4 decoration-hairline hover:decoration-cherry transition-colors"
             >
               Örnek profilleri incele
             </button>

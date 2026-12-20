@@ -302,3 +302,119 @@ export async function sendBuDevirOtpEmail(toEmail, otpCode) {
     if (timeoutId !== null) clearTimeout(timeoutId);
   }
 }
+
+function escapeHtmlEmail(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export async function sendBuDevirNewMatchAlertEmail(toEmail, firstName = '') {
+  const cleanTo = normalizeEmailInput(toEmail);
+  if (!isValidStrictEmail(cleanTo)) {
+    throw new Error('INVALID_RECIPIENT');
+  }
+
+  const safeFirstName = String(firstName || '')
+    .replace(/[\r\n\u0000-\u001F\u007F]/g, '')
+    .trim()
+    .slice(0, 40);
+  const greetingText = safeFirstName ? `Merhaba ${safeFirstName},` : 'Merhaba,';
+  const greetingHtml = safeFirstName
+    ? `Merhaba ${escapeHtmlEmail(safeFirstName)},`
+    : 'Merhaba,';
+
+  const smtpUser = String(process.env.SMTP_USER || '')
+    .replace(/[\r\n\u0000-\u001F\u007F]/g, '')
+    .trim();
+  const rawFrom = String(process.env.SMTP_FROM || '')
+    .replace(/[\r\n\u0000-\u001F\u007F]/g, '')
+    .trim();
+  const fromHeader = rawFrom || `BuDevir <${smtpUser}>`;
+
+  const siteUrl = 'https://budevir.com';
+  const transporter = getSmtpTransporter();
+
+  const textBody = [
+    greetingText,
+    '',
+    'BuDevir’de tercihlerine ve kırmızı çizgilerine uyan yeni bir üye katıldı.',
+    '',
+    'Dilediğin zaman budevir.com üzerinden e-posta adresinle giriş yapıp Adaylar ekranından inceleyebilirsin:',
+    siteUrl,
+    '',
+    'Bu e-postayı yalnızca sen bildirim açtığın için gönderdik; 24 saat içinde birden fazla bildirim göndermeyiz.',
+    'Bildirimi dilediğin zaman Adaylar ekranından tek tıkla kapatabilirsin.',
+    '',
+    'BuDevir (budevir.com) · Bu devirde bulmak zor.',
+  ].join('\n');
+
+  const htmlBody = `<!doctype html>
+<html lang="tr">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:28px 12px;background:#F8F6F1;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#24211E;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;margin:0 auto;background:#FCFBF8;border:1px solid #DDD7CE;border-radius:8px;overflow:hidden;">
+    <tr>
+      <td style="padding:22px 28px;border-bottom:1px solid #DDD7CE;background:#F8F6F1;">
+        <span style="font-family:Georgia,'Times New Roman',serif;font-size:22px;font-weight:600;letter-spacing:-0.02em;color:#24211E;">Bu<span style="color:#982E3B;">Devir</span></span>
+        <span style="float:right;font-size:12px;color:#68625B;line-height:28px;">budevir.com</span>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:30px 28px;">
+        <p style="margin:0 0 10px;font-size:14px;color:#68625B;">${greetingHtml}</p>
+        <h1 style="margin:0 0 16px;font-family:Georgia,'Times New Roman',serif;font-size:24px;font-weight:600;line-height:1.25;color:#24211E;">Kriterlerine uyan yeni biri katıldı.</h1>
+        <p style="margin:0 0 24px;font-size:15px;line-height:1.65;color:#24211E;">
+          Dokuz sorudaki tercihlerine ve kırmızı çizgilerine uyan yeni bir üye BuDevir’e katıldı. Dilediğin zaman giriş yapıp adayını sakin bir şekilde inceleyebilirsin.
+        </p>
+        <div style="margin:0 0 26px;">
+          <a href="${siteUrl}" style="display:inline-block;padding:13px 24px;background:#982E3B;color:#FFFFFF;text-decoration:none;border-radius:6px;font-size:14px;font-weight:600;">BuDevir’e giriş yap &rarr;</a>
+        </div>
+        <p style="margin:0;font-size:13px;line-height:1.6;color:#68625B;">
+          Bu bilgi e-postasını bildirim tercihin açık olduğu için gönderdik. Günde en fazla bir kez gönderilir; istersen Adaylar ekranından tek tıkla kapatabilirsin.
+        </p>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:16px 28px;border-top:1px solid #DDD7CE;background:#F8F6F1;font-size:12px;color:#68625B;">
+        <strong style="color:#24211E;">BuDevir</strong> · Bu devirde bulmak zor. · budevir.com
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+
+  const sendPromise = transporter.sendMail({
+    from: fromHeader,
+    to: cleanTo,
+    subject: 'BuDevir — Kriterlerine uyan yeni biri katıldı',
+    text: textBody,
+    html: htmlBody,
+    headers: {
+      'Auto-Submitted': 'auto-generated',
+      'X-Auto-Response-Suppress': 'All',
+    },
+  });
+
+  sendPromise.catch(() => {});
+
+  let timeoutId = null;
+  try {
+    await Promise.race([
+      sendPromise,
+      new Promise((_, reject) => {
+        timeoutId = setTimeout(() => {
+          const err = new Error('SMTP_TOTAL_TIMEOUT');
+          err.code = 'ETIMEDOUT';
+          reject(err);
+        }, 15_000);
+        timeoutId.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timeoutId !== null) clearTimeout(timeoutId);
+  }
+}
