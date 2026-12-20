@@ -82,11 +82,12 @@ const DISPOSABLE_EMAIL_DOMAINS = new Set([
 const SUBADDRESS_DOT_COLLAPSE_DOMAINS = new Set(['gmail.com', 'googlemail.com']);
 
 export function normalizeEmailInput(raw) {
-  return String(raw || '')
+  if (typeof raw !== 'string') return '';
+  if (/[\u0000-\u001F\u007F]/.test(raw)) return '';
+  return raw
     .normalize('NFC')
-    .replace(/\u0130/g, 'i')
-    .replace(/[\u0000-\u001F\u007F\r\n<>`'"\\;\s]/g, '')
     .trim()
+    .replace(/\u0130/g, 'i')
     .toLowerCase()
     .replace(/\u0307/g, '')
     .slice(0, 256);

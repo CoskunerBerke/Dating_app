@@ -18,6 +18,22 @@ ENV_FILE="${APP_DIR}/deploy/.env"
 BACKUP_DIR="/var/backups/mizan-tr-encrypted"
 TIMESTAMP="$(date +%Y%m%d_%H%M%S)"
 
+purge_expired_backups() {
+  if [[ -d "$BACKUP_DIR" ]]; then
+    # TCK m.138 & KVKK 14 gün azami saklama süresi: 14 gün = 20160 dk; 60 dk cron sapma payı ile
+    # -mmin +20100 (13 gün 23 saat) kullanarak 14. gün gece çalışmasında kesin imha garantilenir.
+    find "$BACKUP_DIR" -type f \( -name "*.enc" -o -name "*.bdr2" \) -mmin +20100 -delete
+    find "$BACKUP_DIR" -type f -name "*.tmp" -mmin +1440 -delete
+  fi
+}
+
+# Süresi dolan yedeklerin imhası .env veya pg_dump hatalarından bağımsız olarak en başta çalışır
+purge_expired_backups
+
+if [[ "${1:-}" == "--purge-only" ]]; then
+  exit 0
+fi
+
 if [[ ! -f "$ENV_FILE" ]]; then
   echo "HATA: $ENV_FILE bulunamadı." >&2
   exit 1
@@ -110,6 +126,5 @@ else
   echo "[$(date -Iseconds)] AES-256 şifreli yedek oluşturuldu: ${OUT_FILE}"
 fi
 
-# 14 günü aşan şifreli yedekleri kalıcı olarak sil (TCK 138 saklama süresi sınırı: -mtime +13 => 14 tam günden eski) ve yarım kalmış .tmp dosyalarını temizle
-find "$BACKUP_DIR" -type f \( -name "*.enc" -o -name "*.bdr2" \) -mtime +13 -delete
-find "$BACKUP_DIR" -type f -name "*.tmp" -mtime +1 -delete
+# Yeni yedek sonrası ek imha geçişi (ana imha yukarıda yedekleme sonucundan bağımsız olarak zaten icra edildi)
+purge_expired_backups

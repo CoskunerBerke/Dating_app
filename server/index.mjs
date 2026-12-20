@@ -139,6 +139,19 @@ async function ensureSchemaMigrations() {
       ALTER TABLE eslesme_ve_iletisim_onaylari
         ALTER COLUMN compatibility_score SET DEFAULT 0;
     `);
+    // Legacy zero_retention_pdf_accepted kısıtını geçmiş satırlara dokunmadan gerçek toplanan 3 onayla hizala
+    await client.query(`
+      ALTER TABLE kvkk_acik_riza_kayitlari
+        ALTER COLUMN zero_retention_pdf_accepted SET DEFAULT FALSE;
+      ALTER TABLE kvkk_acik_riza_kayitlari
+        DROP CONSTRAINT IF EXISTS chk_all_kvkk_consents_true;
+      ALTER TABLE kvkk_acik_riza_kayitlari
+        ADD CONSTRAINT chk_all_kvkk_consents_true CHECK (
+          general_illumination_accepted = TRUE AND
+          special_category_explicit_consent = TRUE AND
+          tr_server_residency_accepted = TRUE
+        );
+    `);
 
     // Kalıcı Oturum İptal ve Tek Kullanımlık SMS Kanıtı Tablosu (Fail-Closed / Anti-Eviction)
     await client.query(`
@@ -2666,14 +2679,20 @@ async function handleApiRequest(req, res) {
         blindUserToken,
       ]);
 
-      await client.query(
+      // Yeni kayıtlarda PDF yükleme/onay adımı olmadığı için legacy zero_retention_pdf_accepted = FALSE yazılır
+      const consentInsertRes = await client.query(
         `INSERT INTO kvkk_acik_riza_kayitlari (
           consent_code, blind_user_token, general_illumination_accepted,
           special_category_explicit_consent, zero_retention_pdf_accepted,
           tr_server_residency_accepted, client_ip_sha256, server_region
-        ) VALUES ($1, $2, TRUE, TRUE, TRUE, TRUE, $3, $4)`,
+        ) VALUES ($1, $2, TRUE, TRUE, FALSE, TRUE, $3, $4)
+        RETURNING approved_at`,
         [consentCode, blindUserToken, ipHash, SERVER_REGION]
       );
+      const consentTimestamp =
+        consentInsertRes.rows[0]?.approved_at instanceof Date
+          ? consentInsertRes.rows[0].approved_at.toISOString()
+          : consentInsertRes.rows[0]?.approved_at || new Date().toISOString();
 
       const rawEmailCid = String(emailProof.cid || '').trim();
       const storedEmailVerificationId = (
@@ -2740,6 +2759,7 @@ async function handleApiRequest(req, res) {
           authenticated: true,
           aliasCode,
           consentCode,
+          consentTimestamp,
           serverRegion: SERVER_REGION,
           emailVerified: true,
           smsVerified: false,
@@ -3273,6 +3293,24 @@ async function handleApiRequest(req, res) {
         return sendJson(res, 403, { ok: false, error: 'Bu işlem şu an gerçekleştirilemiyor.' });
       }
 
+      // Önceden 'passed' işaretlenen bir adaya bayat/tekrarlı 'interested' isteğiyle geri dönülüp iletişim açılamaz
+      if (outgoingRow?.action_status === 'passed' && actionStatus === 'interested') {
+        await client.query('ROLLBACK').catch(() => {});
+        return sendJson(res, 409, {
+          ok: false,
+          code: 'already_passed',
+          status: 'passed',
+          error: 'Daha önce geçtiğin bir aday için bu işlem yapılamaz.',
+        });
+      }
+
+      // Karşı taraf zaten 'passed' işaretlediyse cevap/kırmızı-çizgi kontrolünden önce
+      // ret oracle'ı oluşturmadan ve yeni satır yazmadan sessiz 'requested' dön
+      if (actionStatus === 'interested' && incomingRow?.action_status === 'passed') {
+        await client.query('COMMIT');
+        return sendJson(res, 200, { ok: true, status: 'requested' });
+      }
+
       const selfAnsRes = await client.query(
         `SELECT question_id, selected_option_id, follow_up_answers, excluded_red_ids, encrypted_payload
          FROM kullanici_cevaplari WHERE blind_user_token = $1`,
@@ -3306,12 +3344,6 @@ async function handleApiRequest(req, res) {
         await client.query('ROLLBACK').catch(() => {});
         // Gizlilik oracle'ını kapatmak için engel ve kırmızı çizgi reddinde tek ortak mesaj dönülür
         return sendJson(res, 403, { ok: false, error: 'Bu işlem şu an gerçekleştirilemiyor.' });
-      }
-
-      // Karşı taraf zaten 'passed' işaretlediyse ret oracle'ı oluşturmadan ve yeni satır yazmadan sessiz 'requested' dön
-      if (actionStatus === 'interested' && incomingRow?.action_status === 'passed') {
-        await client.query('COMMIT');
-        return sendJson(res, 200, { ok: true, status: 'requested' });
       }
 
       const serverScore = scoreLiveCandidateServerSide(

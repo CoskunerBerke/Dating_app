@@ -12,7 +12,8 @@ const QUESTION_META = [
     id: 'q_iliski_amaci',
     category: 'iliski_beklenti',
     mainTopic: 'İlişki beklentisi ★',
-    subTopics: ['Gelecek planı', 'Aile yaklaşımı'],
+    subTopics: ['Gelecek planı'],
+    followUpSubTopics: { f_aile_cocuk: 'Aile yaklaşımı' },
     validOptions: [
       'am_evlilik',
       'am_ciddi',
@@ -32,7 +33,8 @@ const QUESTION_META = [
     id: 'q_haftasonu_enerji',
     category: 'sosyal_ritim',
     mainTopic: 'Hafta sonu ritmi',
-    subTopics: ['Sosyal enerji', 'Birlikte vakit geçirme'],
+    subTopics: ['Birlikte vakit geçirme'],
+    followUpSubTopics: { f_sosyal_tempo: 'Sosyal enerji' },
     validOptions: [
       'hs_sakin',
       'hs_kafe',
@@ -54,7 +56,8 @@ const QUESTION_META = [
     id: 'q_iletisim_tarzi',
     category: 'iletisim_uyum',
     mainTopic: 'İletişim dili ★',
-    subTopics: ['Sorun çözme tarzı', 'Haberleşme dengesi'],
+    subTopics: ['Sorun çözme tarzı'],
+    followUpSubTopics: { f_mesajlasma_sikligi: 'Haberleşme dengesi' },
     validOptions: [
       'il_acik_aninda',
       'il_sakinlesip',
@@ -74,7 +77,8 @@ const QUESTION_META = [
     id: 'q_aliskanliklar',
     category: 'aliskanlik_ortam',
     mainTopic: 'Sosyal ortam & alışkanlıklar ★',
-    subTopics: ['Akşam & eğlence ritmi', 'Alışkanlık uyumu'],
+    subTopics: ['Akşam & eğlence ritmi'],
+    followUpSubTopics: { f_sigara_durumu: 'Alışkanlık uyumu' },
     validOptions: [
       'alk_kesin_yok',
       'alk_icmem_esnek',
@@ -94,7 +98,8 @@ const QUESTION_META = [
     id: 'q_kariyer_paylasim',
     category: 'kariyer_duzen',
     mainTopic: 'Ortak düzen & paylaşım',
-    subTopics: ['Maddi yaklaşım', 'Şehir ve gelecek düzeni'],
+    subTopics: ['Maddi yaklaşım'],
+    followUpSubTopics: { f_sehir_yasam: 'Şehir ve gelecek düzeni' },
     validOptions: [
       'mad_ortak',
       'mad_esnek',
@@ -114,7 +119,8 @@ const QUESTION_META = [
     id: 'q_hobi_kultur',
     category: 'sosyal_ritim',
     mainTopic: 'Hobiler & ortak keyifler',
-    subTopics: ['Aktif yaşam', 'Günlük ilgi alanları'],
+    subTopics: ['Aktif yaşam'],
+    followUpSubTopics: { f_evcil_hayvan: 'Evcil hayvan yaklaşımı' },
     validOptions: [
       'hobi_fitness',
       'hobi_takim_spor',
@@ -134,6 +140,7 @@ const QUESTION_META = [
     category: 'iletisim_uyum',
     mainTopic: 'Güven ve özel alan ★',
     subTopics: ['Sosyal medya sınırları', 'Karşılıklı özen'],
+    followUpSubTopics: {},
     validOptions: [
       'sin_dengeli',
       'sin_sahiplenici',
@@ -153,7 +160,8 @@ const QUESTION_META = [
     id: 'q_giyim_estetik',
     category: 'aliskanlik_ortam',
     mainTopic: 'Stil & dış görünüş',
-    subTopics: ['Estetik ve bakım', 'Tarz uyumu'],
+    subTopics: ['Estetik ve bakım'],
+    followUpSubTopics: { f_karsi_giyim_beklentisi: 'Tarz uyumu' },
     validOptions: [
       'giy_spor_rahat',
       'giy_klasik_sik',
@@ -175,7 +183,8 @@ const QUESTION_META = [
     id: 'q_yasam_dunya',
     category: 'yasam_dunya',
     mainTopic: 'Yaşam tarzı & dünya görüşü ★',
-    subTopics: ['Hayata bakış', 'Temel değerler'],
+    subTopics: ['Hayata bakış'],
+    followUpSubTopics: { f_dunya_gorusu: 'Temel değerler' },
     validOptions: [
       'yas_sekuler',
       'yas_dengeli',
@@ -531,6 +540,14 @@ export function scoreLiveCandidateServerSide(
       ...Object.keys(cFollow),
     ]);
 
+    const mainBothDisclosed =
+      Boolean(uOpt) &&
+      Boolean(cOpt) &&
+      uOpt !== 'prefer_not_to_say' &&
+      cOpt !== 'prefer_not_to_say' &&
+      uOpt !== 'other_custom' &&
+      cOpt !== 'other_custom';
+
     for (const fKey of unionKeys) {
       if (String(fKey).startsWith('red_') || !allowedFu.has(fKey)) continue;
       const uSubVal = uOpt === 'prefer_not_to_say' ? undefined : uFollow[fKey];
@@ -548,27 +565,41 @@ export function scoreLiveCandidateServerSide(
 
       if (!uActive && !cActive) continue;
 
+      const fuTopic = q.followUpSubTopics?.[fKey];
+
       if (fKey === 'f_karsi_giyim_beklentisi') {
         bucket.maxPoints += 35;
         // Adayın "Bahsetmek istemiyorum" sayısını sızdırmamak için yalnızca kullanıcının kendi aktif kriterini say
         if (uActive) evaluatedCriteriaCount += 1;
         const s1 = scoreClothingExpectationAgainstPartnerStyle(uSubVal, cOpt);
         const s2 = scoreClothingExpectationAgainstPartnerStyle(cSubVal, uOpt);
-        bucket.points += Math.round((s1 + s2) / 2);
+        const avgClothing = Math.round((s1 + s2) / 2);
+        bucket.points += avgClothing;
+        if (fuTopic && uActive && cActive && mainBothDisclosed) {
+          if (avgClothing >= 30) {
+            matchedSet.add(fuTopic);
+          } else if (avgClothing <= 22) {
+            differingSet.add(fuTopic);
+          }
+        }
         continue;
       }
 
       bucket.maxPoints += 35;
       if (uActive) evaluatedCriteriaCount += 1;
       if (!uActive || !cActive) {
-        // Bir taraf "Bahsetmek istemiyorum" veya "Diğer" seçtiyse ceza verme, nötr puanla
+        // Bir taraf "Bahsetmek istemiyorum" veya "Diğer" seçtiyse ceza verme, nötr puanla;
+        // alt konu başlığını uyumlu veya farklı olarak iddia etme.
         bucket.points += 28;
       } else if (cSubVal === uSubVal) {
         bucket.points += 35;
+        if (fuTopic) matchedSet.add(fuTopic);
       } else if (NEUTRAL_FOLLOWUP_IDS.has(uSubVal) || NEUTRAL_FOLLOWUP_IDS.has(cSubVal)) {
         bucket.points += 30;
+        if (fuTopic) matchedSet.add(fuTopic);
       } else {
         bucket.points += 15;
+        if (fuTopic) differingSet.add(fuTopic);
       }
     }
   }
@@ -633,7 +664,7 @@ export function scoreLiveCandidateServerSide(
     verdictBadge = 'Yüksek uyum';
     topPercentileLabel = 'güçlü ortak zemin';
     verdictHeadline = 'Pek çok konuda aynı çizgidesiniz.';
-    verdictAdvice = 'Önem verdiğiniz konulardan birini günlük hayat üzerinden konuşabilirsiniz.';
+    verdictAdvice = 'Sizin için önemli bir konunun günlük hayatta nasıl karşılık bulduğunu konuşabilirsiniz.';
   } else if (overallScore >= 60) {
     tier = 'sans_denenebilir';
     verdictBadge = 'Dengeli uyum';

@@ -17,7 +17,8 @@ CREATE TABLE IF NOT EXISTS kvkk_acik_riza_kayitlari (
     blind_user_token VARCHAR(64) NOT NULL,              -- Örn: BLIND-TR-9F8A...
     general_illumination_accepted BOOLEAN NOT NULL DEFAULT TRUE,
     special_category_explicit_consent BOOLEAN NOT NULL DEFAULT TRUE,
-    zero_retention_pdf_accepted BOOLEAN NOT NULL DEFAULT TRUE,
+    -- Legacy sütun: kayıt akışında PDF onayı toplanmadığından yeni kayıtlarda FALSE kaydedilir; geçmiş kayıtlar korunur
+    zero_retention_pdf_accepted BOOLEAN NOT NULL DEFAULT FALSE,
     tr_server_residency_accepted BOOLEAN NOT NULL DEFAULT TRUE,
     agreement_version VARCHAR(20) NOT NULL DEFAULT '2026.11-TR',
     client_ip_sha256 CHAR(64) NOT NULL,                 -- Ham IP yerine tek yönlü SHA-256 özet
@@ -26,7 +27,6 @@ CREATE TABLE IF NOT EXISTS kvkk_acik_riza_kayitlari (
     CONSTRAINT chk_all_kvkk_consents_true CHECK (
         general_illumination_accepted = TRUE AND
         special_category_explicit_consent = TRUE AND
-        zero_retention_pdf_accepted = TRUE AND
         tr_server_residency_accepted = TRUE
     )
 );
