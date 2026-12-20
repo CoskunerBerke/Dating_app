@@ -54,7 +54,8 @@ interface QuestionnaireSectionProps {
   onChangeStepMode: (mode: 'kayit' | 'sorular') => void;
   onRegistrationComplete: (
     completedProfile: UserSelfProfile,
-    consentCode?: string
+    consentCode?: string,
+    consentTimestamp?: string
   ) => void;
   onProfileUpdated: (updatedProfile: UserSelfProfile) => void | Promise<void>;
   onGoToLogin: (prefillEmail?: string) => void;
@@ -256,11 +257,11 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
     setValidationError(null);
     setAlreadyRegisteredConflict(false);
 
-    const cleanEmail = sanitizeEmail(formProfile.email);
-    if (!isValidEmail(cleanEmail)) {
+    if (!isValidEmail(formProfile.email)) {
       setOtpError('Lütfen geçerli bir e-posta adresi gir.');
       return;
     }
+    const cleanEmail = sanitizeEmail(formProfile.email);
 
     const activeCooldown = cooldownByEmailRef.current[cleanEmail] || 0;
     if (activeCooldown > Date.now()) {
@@ -468,6 +469,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
         ...formProfile,
         firstName: formProfile.firstName.trim(),
         lastName: formProfile.lastName.trim(),
+        email: sanitizeEmail(formProfile.email),
         gender: safeGender,
         lookingFor: safeLookingFor,
         age: calculatedAge,
@@ -532,7 +534,11 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
         ...(serverResp.aliasCode ? { aliasCode: serverResp.aliasCode } : {}),
         ...(serverResp.authenticated ? { serverAuthenticated: true } : {}),
       };
-      onRegistrationComplete(completedProfile, serverResp.consentCode);
+      onRegistrationComplete(
+        completedProfile,
+        serverResp.consentCode,
+        serverResp.consentTimestamp
+      );
     } catch (err) {
       setValidationError(
         err instanceof Error
@@ -682,9 +688,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
     if (isSavingAnswers || idx === currentIndex) return;
     if (!isQuestionUnlocked(idx)) return;
     setValidationError(null);
-    if (completedCount < QUESTIONS.length) {
-      onAutoSaveAnswers?.();
-    }
+    onAutoSaveAnswers?.();
     setSlideDir(idx >= currentIndex ? 'next' : 'prev');
     setCurrentIndex(idx);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -698,9 +702,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
     }
     setValidationError(null);
     if (currentIndex < QUESTIONS.length - 1) {
-      if (completedCount < QUESTIONS.length) {
-        onAutoSaveAnswers?.();
-      }
+      onAutoSaveAnswers?.();
       setSlideDir('next');
       setCurrentIndex((prev) => prev + 1);
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -713,9 +715,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
     if (isSavingAnswers) return;
     setValidationError(null);
     if (currentIndex > 0) {
-      if (completedCount < QUESTIONS.length) {
-        onAutoSaveAnswers?.();
-      }
+      onAutoSaveAnswers?.();
       setSlideDir('prev');
       setCurrentIndex((prev) => prev - 1);
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -803,7 +803,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                       : 'Önce seni tanıyalım.'}
                   </h1>
                   <p className="text-[15px] text-stone leading-[1.6]">
-                    Soyadın ve e-posta adresin adaylara gösterilmez; yalnızca tekil hesap güvenliği için kullanılır.
+                    Soyadın adaylara gösterilmez. E-posta adresin tekil hesap güvenliği içindir; yalnızca iletişim kanalı olarak e-postayı seçersen karşılıklı eşleşmede paylaşılır.
                   </p>
                 </div>
                 {!profile.registrationCompleted && (
@@ -916,17 +916,15 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
 
               {/* Zorunlu Cinsiyet Seçimi (Varsayılan Boş — Kullanıcı Açıkça Seçmeli) */}
               <fieldset className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <legend className="text-sm font-medium text-ink">
-                    Cinsiyetin
-                  </legend>
-                  {isEditingExistingProfile && (
-                    <span className="text-[13px] text-stone inline-flex items-center gap-1.5">
-                      <Lock className="w-3.5 h-3.5" />
-                      <span>Kayıt sonrası değiştirilemez</span>
-                    </span>
-                  )}
-                </div>
+                <legend className="text-sm font-medium text-ink">
+                  Cinsiyetin
+                </legend>
+                {isEditingExistingProfile && (
+                  <p className="text-[13px] text-stone inline-flex items-center gap-1.5">
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>Kayıt sonrası değiştirilemez</span>
+                  </p>
+                )}
                 <div
                   role="radiogroup"
                   aria-label="Cinsiyet seçimi"
@@ -948,7 +946,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     return (
                       <label
                         key={g.val}
-                        className={`min-h-[56px] px-4 py-3 rounded-md border flex items-center gap-3 transition-colors ${
+                        className={`min-h-[56px] px-4 py-3 rounded-md border flex items-center gap-3 transition-colors focus-within:ring-2 focus-within:ring-cherry focus-within:ring-offset-2 focus-within:ring-offset-paper ${
                           active
                             ? 'border-cherry bg-cherry-soft text-ink'
                             : 'border-hairline bg-elevated text-ink hover:border-stone'
@@ -974,11 +972,11 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                                 g.val === 'erkek' ? 'kadin' : 'erkek',
                             }));
                           }}
-                          className="sr-only"
+                          className="sr-only peer"
                         />
                         <span
                           aria-hidden="true"
-                          className={`w-[18px] h-[18px] rounded-full border flex items-center justify-center shrink-0 ${
+                          className={`w-[18px] h-[18px] rounded-full border flex items-center justify-center shrink-0 peer-focus-visible:ring-2 peer-focus-visible:ring-cherry peer-focus-visible:ring-offset-2 ${
                             active
                               ? 'border-cherry'
                               : 'border-stone/50 bg-paper'
@@ -1045,17 +1043,18 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     }}
                     onChange={(e) => {
                       if (isEditingExistingProfile) return;
-                      const nextEmail = sanitizeEmail(e.target.value);
+                      const rawNext = e.target.value;
+                      const normalizedNext = sanitizeEmail(rawNext);
                       setValidationError(null);
                       setOtpError(null);
                       setAlreadyRegisteredConflict(false);
                       setOtpCooldownUntilMs(
-                        cooldownByEmailRef.current[nextEmail] || 0
+                        cooldownByEmailRef.current[normalizedNext] || 0
                       );
                       setNowMs(Date.now());
                       if (
                         emailChallenge &&
-                        nextEmail !== emailChallenge.normalizedEmail
+                        normalizedNext !== emailChallenge.normalizedEmail
                       ) {
                         setEmailChallenge(null);
                         setOtpInput('');
@@ -1064,7 +1063,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                       }
                       updateFormProfile((prev) => ({
                         ...prev,
-                        email: nextEmail,
+                        email: rawNext,
                         emailVerified: false,
                         smsVerified: false,
                         emailVerificationId: undefined,
@@ -1432,14 +1431,12 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
 
               {/* İletişim Kanalı Tercihi */}
               <fieldset className="pt-6 border-t border-hairline space-y-4">
-                <div>
-                  <legend className="text-base font-medium text-ink">
-                    Karşılıklı eşleşmede hangi kanaldan iletişim kurulsun?
-                  </legend>
-                  <p className="text-sm text-stone mt-1">
-                    İletişim bilgin yalnızca iki taraf da onay verdiğinde seçtiğin tek kanal üzerinden paylaşılır.
-                  </p>
-                </div>
+                <legend className="text-base font-medium text-ink">
+                  Karşılıklı eşleşmede hangi kanaldan iletişim kurulsun?
+                </legend>
+                <p className="text-sm text-stone !mt-1">
+                  İletişim bilgin yalnızca iki taraf da onay verdiğinde seçtiğin tek kanal üzerinden paylaşılır.
+                </p>
 
                 <div
                   role="radiogroup"
@@ -1653,8 +1650,9 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
               {/* KVKK Onay Hatırlatması */}
               <div className="px-4 py-3.5 rounded-md bg-surface border border-hairline flex flex-wrap items-center justify-between gap-3 text-sm text-stone">
                 <span>
-                  KVKK açık rıza ve 18+ üyelik onayların kayıtlı
-                  {kvkkConsentId ? ` (${kvkkConsentId})` : ''}.
+                  {isEditingExistingProfile && kvkkConsentId
+                    ? `KVKK açık rıza ve 18+ üyelik onayların sunucuda kayıtlıdır (${kvkkConsentId}).`
+                    : 'KVKK aydınlatma ve açık rıza onaylarını işaretledin; kaydı tamamladığında sunucuda kaydedilecektir.'}
                 </span>
                 <button
                   type="button"
@@ -1800,14 +1798,12 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
           >
             {/* Ana Soru */}
             <fieldset disabled={isSavingAnswers} className="space-y-5">
-              <div className="space-y-2">
-                <legend className="font-serif font-medium text-[26px] sm:text-[32px] text-ink leading-[1.26] tracking-[-0.015em]">
-                  {currentQuestion.prompt}
-                </legend>
-                <p className="text-[15px] text-stone leading-[1.6]">
-                  {currentQuestion.helperText}
-                </p>
-              </div>
+              <legend className="font-serif font-medium text-[26px] sm:text-[32px] text-ink leading-[1.26] tracking-[-0.015em]">
+                {currentQuestion.prompt}
+              </legend>
+              <p className="text-[15px] text-stone leading-[1.6] !mt-2">
+                {currentQuestion.helperText}
+              </p>
 
               {/* Doğal Tam Genişlikli Radyo Satırları */}
               <div className="divide-y divide-hairline border-y border-hairline">
@@ -1816,7 +1812,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                   return (
                     <label
                       key={opt.id}
-                      className={`flex items-start gap-3.5 py-4 px-3 -mx-3 rounded-md transition-colors ${
+                      className={`flex items-start gap-3.5 py-4 px-3 -mx-3 rounded-md transition-colors focus-within:ring-2 focus-within:ring-cherry focus-within:ring-offset-1 focus-within:ring-offset-paper ${
                         isSelected
                           ? 'bg-cherry-soft text-ink'
                           : 'text-ink hover:bg-surface/70'
@@ -1833,11 +1829,11 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         checked={isSelected}
                         disabled={isSavingAnswers}
                         onChange={() => handleSelectMainOption(opt.id)}
-                        className="sr-only"
+                        className="sr-only peer"
                       />
                       <span
                         aria-hidden="true"
-                        className={`mt-1 w-[18px] h-[18px] rounded-full border flex items-center justify-center shrink-0 transition-colors ${
+                        className={`mt-1 w-[18px] h-[18px] rounded-full border flex items-center justify-center shrink-0 transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-cherry peer-focus-visible:ring-offset-2 ${
                           isSelected
                             ? 'border-cherry'
                             : 'border-stone/50 bg-paper'
@@ -1861,7 +1857,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                 <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-1 text-sm">
                   {currentQuestion.allowCustomOther && (
                     <label
-                      className={`inline-flex items-center gap-2 py-1.5 transition-colors ${
+                      className={`inline-flex items-center gap-2 py-1.5 px-1.5 -mx-1.5 rounded-md transition-colors focus-within:ring-2 focus-within:ring-cherry ${
                         currentAnswer.selectedOptionId === 'other_custom'
                           ? 'text-cherry font-semibold'
                           : 'text-stone hover:text-ink'
@@ -1880,11 +1876,11 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         }
                         disabled={isSavingAnswers}
                         onChange={() => handleSelectMainOption('other_custom')}
-                        className="sr-only"
+                        className="sr-only peer"
                       />
                       <span
                         aria-hidden="true"
-                        className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                        className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 peer-focus-visible:ring-2 peer-focus-visible:ring-cherry peer-focus-visible:ring-offset-2 ${
                           currentAnswer.selectedOptionId === 'other_custom'
                             ? 'border-cherry'
                             : 'border-stone/50'
@@ -1900,7 +1896,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
 
                   {currentQuestion.allowPreferNotToSay && (
                     <label
-                      className={`inline-flex items-center gap-2 py-1.5 transition-colors ${
+                      className={`inline-flex items-center gap-2 py-1.5 px-1.5 -mx-1.5 rounded-md transition-colors focus-within:ring-2 focus-within:ring-cherry ${
                         currentAnswer.selectedOptionId === 'prefer_not_to_say'
                           ? 'text-ink font-semibold'
                           : 'text-stone hover:text-ink'
@@ -1921,11 +1917,11 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         onChange={() =>
                           handleSelectMainOption('prefer_not_to_say')
                         }
-                        className="sr-only"
+                        className="sr-only peer"
                       />
                       <span
                         aria-hidden="true"
-                        className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                        className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 peer-focus-visible:ring-2 peer-focus-visible:ring-cherry peer-focus-visible:ring-offset-2 ${
                           currentAnswer.selectedOptionId === 'prefer_not_to_say'
                             ? 'border-ink'
                             : 'border-stone/50'
@@ -1990,23 +1986,21 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     disabled={isSavingAnswers}
                     className="pt-7 border-t border-hairline space-y-4 animate-section-enter"
                   >
-                    <div className="space-y-1.5">
-                      <p className="text-sm font-medium text-cherry">
+                    <legend className="font-serif font-medium text-[20px] sm:text-[23px] text-ink leading-snug">
+                      <span className="block font-sans text-sm font-medium text-cherry mb-1">
                         Senin için kesin bir sınır var mı?
-                      </p>
-                      <legend className="font-serif font-medium text-[20px] sm:text-[23px] text-ink leading-snug">
-                        {fBlock.title}
-                      </legend>
-                      <p className="text-sm text-stone leading-relaxed">
-                        İstersen birden fazla seçenek işaretleyebilir ya da hiçbirini seçmeden devam edebilirsin. İşaretlediğin özellikteki kişilerle karşılıklı olarak eşleşmezsin.
-                        {redCountForBlock > 0 && (
-                          <span className="font-medium text-cherry">
-                            {' '}
-                            ({redCountForBlock} sınır seçili)
-                          </span>
-                        )}
-                      </p>
-                    </div>
+                      </span>
+                      {fBlock.title}
+                    </legend>
+                    <p className="text-sm text-stone leading-relaxed !mt-1.5">
+                      İstersen birden fazla seçenek işaretleyebilir ya da hiçbirini seçmeden devam edebilirsin. İşaretlediğin özellikteki kişilerle karşılıklı olarak eşleşmezsin.
+                      {redCountForBlock > 0 && (
+                        <span className="font-medium text-cherry">
+                          {' '}
+                          ({redCountForBlock} sınır seçili)
+                        </span>
+                      )}
+                    </p>
 
                     <div className="divide-y divide-hairline border-y border-hairline">
                       {fBlock.options.map((subOpt) => {
@@ -2015,7 +2009,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         return (
                           <label
                             key={subOpt.id}
-                            className={`flex items-start gap-3.5 py-3.5 px-3 -mx-3 rounded-md transition-colors ${
+                            className={`flex items-start gap-3.5 py-3.5 px-3 -mx-3 rounded-md transition-colors focus-within:ring-2 focus-within:ring-cherry focus-within:ring-offset-1 focus-within:ring-offset-paper ${
                               isRedSelected
                                 ? 'bg-cherry-soft text-ink'
                                 : 'text-ink hover:bg-surface/70'
@@ -2032,11 +2026,11 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                               onChange={() =>
                                 handleToggleRedExclusion(fBlock, subOpt.id)
                               }
-                              className="sr-only"
+                              className="sr-only peer"
                             />
                             <span
                               aria-hidden="true"
-                              className={`mt-1 w-[18px] h-[18px] rounded-[4px] border flex items-center justify-center shrink-0 transition-colors ${
+                              className={`mt-1 w-[18px] h-[18px] rounded-[4px] border flex items-center justify-center shrink-0 transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-cherry peer-focus-visible:ring-offset-2 ${
                                 isRedSelected
                                   ? 'border-cherry bg-cherry text-white'
                                   : 'border-stone/50 bg-paper'
@@ -2109,16 +2103,14 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                   disabled={isSavingAnswers}
                   className="pt-7 border-t border-hairline space-y-4 animate-section-enter"
                 >
-                  <div className="space-y-1.5">
-                    <legend className="font-serif font-medium text-[20px] sm:text-[23px] text-ink leading-snug">
-                      {fBlock.title}
-                    </legend>
-                    {fBlock.subtitle && (
-                      <p className="text-sm text-stone leading-relaxed">
-                        {fBlock.subtitle}
-                      </p>
-                    )}
-                  </div>
+                  <legend className="font-serif font-medium text-[20px] sm:text-[23px] text-ink leading-snug">
+                    {fBlock.title}
+                  </legend>
+                  {fBlock.subtitle && (
+                    <p className="text-sm text-stone leading-relaxed !mt-1.5">
+                      {fBlock.subtitle}
+                    </p>
+                  )}
 
                   <div className="divide-y divide-hairline border-y border-hairline">
                     {fBlock.options.map((subOpt) => {
@@ -2126,7 +2118,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                       return (
                         <label
                           key={subOpt.id}
-                          className={`flex items-start gap-3.5 py-3.5 px-3 -mx-3 rounded-md transition-colors ${
+                          className={`flex items-start gap-3.5 py-3.5 px-3 -mx-3 rounded-md transition-colors focus-within:ring-2 focus-within:ring-cherry focus-within:ring-offset-1 focus-within:ring-offset-paper ${
                             isSingleSelected
                               ? 'bg-cherry-soft text-ink'
                               : 'text-ink hover:bg-surface/70'
@@ -2145,11 +2137,11 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                             onChange={() =>
                               handleSelectFollowUpSingle(fBlock.id, subOpt.id)
                             }
-                            className="sr-only"
+                            className="sr-only peer"
                           />
                           <span
                             aria-hidden="true"
-                            className={`mt-1 w-[18px] h-[18px] rounded-full border flex items-center justify-center shrink-0 transition-colors ${
+                            className={`mt-1 w-[18px] h-[18px] rounded-full border flex items-center justify-center shrink-0 transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-cherry peer-focus-visible:ring-offset-2 ${
                               isSingleSelected
                                 ? 'border-cherry'
                                 : 'border-stone/50 bg-paper'
@@ -2171,7 +2163,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
                       {fBlock.allowCustomOther && (
                         <label
-                          className={`inline-flex items-center gap-2 py-1.5 transition-colors ${
+                          className={`inline-flex items-center gap-2 py-1.5 px-1.5 -mx-1.5 rounded-md transition-colors focus-within:ring-2 focus-within:ring-cherry ${
                             selectedSingle === 'other_custom'
                               ? 'text-cherry font-semibold'
                               : 'text-stone hover:text-ink'
@@ -2193,11 +2185,11 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                                 'other_custom'
                               )
                             }
-                            className="sr-only"
+                            className="sr-only peer"
                           />
                           <span
                             aria-hidden="true"
-                            className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                            className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 peer-focus-visible:ring-2 peer-focus-visible:ring-cherry peer-focus-visible:ring-offset-2 ${
                               selectedSingle === 'other_custom'
                                 ? 'border-cherry'
                                 : 'border-stone/50'
@@ -2213,7 +2205,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
 
                       {fBlock.allowPreferNotToSay && (
                         <label
-                          className={`inline-flex items-center gap-2 py-1.5 transition-colors ${
+                          className={`inline-flex items-center gap-2 py-1.5 px-1.5 -mx-1.5 rounded-md transition-colors focus-within:ring-2 focus-within:ring-cherry ${
                             selectedSingle === 'prefer_not_to_say'
                               ? 'text-ink font-semibold'
                               : 'text-stone hover:text-ink'
@@ -2235,11 +2227,11 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                                 'prefer_not_to_say'
                               )
                             }
-                            className="sr-only"
+                            className="sr-only peer"
                           />
                           <span
                             aria-hidden="true"
-                            className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                            className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 peer-focus-visible:ring-2 peer-focus-visible:ring-cherry peer-focus-visible:ring-offset-2 ${
                               selectedSingle === 'prefer_not_to_say'
                                 ? 'border-ink'
                                 : 'border-stone/50'

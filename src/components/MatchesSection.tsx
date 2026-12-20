@@ -471,17 +471,16 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
       {/* Durum Sekmeleri ve Filtreler */}
       {(isUsingPreview ? activePool.length > 0 : nonPassedPool.length > 0) && (
         <div className="space-y-4">
-          {/* Alt Çizgili Durum Sekmeleri */}
+          {/* Alt Çizgili Durum Filtreleri */}
           {(incomingCount > 0 || requestedCount > 0 || mutualCount > 0) && (
             <div
-              role="tablist"
+              role="group"
               aria-label="Aday filtreleri"
               className="flex items-center gap-6 border-b border-hairline overflow-x-auto"
             >
               <button
                 type="button"
-                role="tab"
-                aria-selected={effectiveTab === 'all'}
+                aria-pressed={effectiveTab === 'all'}
                 onClick={() => setActiveTab('all')}
                 className={`pb-3 text-[15px] border-b-2 whitespace-nowrap transition-colors ${
                   effectiveTab === 'all'
@@ -495,8 +494,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
               {incomingCount > 0 && (
                 <button
                   type="button"
-                  role="tab"
-                  aria-selected={effectiveTab === 'incoming'}
+                  aria-pressed={effectiveTab === 'incoming'}
                   onClick={() => setActiveTab('incoming')}
                   className={`pb-3 text-[15px] border-b-2 whitespace-nowrap transition-colors ${
                     effectiveTab === 'incoming'
@@ -511,8 +509,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
               {requestedCount > 0 && (
                 <button
                   type="button"
-                  role="tab"
-                  aria-selected={effectiveTab === 'requested'}
+                  aria-pressed={effectiveTab === 'requested'}
                   onClick={() => setActiveTab('requested')}
                   className={`pb-3 text-[15px] border-b-2 whitespace-nowrap transition-colors ${
                     effectiveTab === 'requested'
@@ -527,8 +524,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
               {mutualCount > 0 && (
                 <button
                   type="button"
-                  role="tab"
-                  aria-selected={effectiveTab === 'mutual'}
+                  aria-pressed={effectiveTab === 'mutual'}
                   onClick={() => setActiveTab('mutual')}
                   className={`pb-3 text-[15px] border-b-2 whitespace-nowrap transition-colors ${
                     effectiveTab === 'mutual'

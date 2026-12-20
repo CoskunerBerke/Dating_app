@@ -34,9 +34,10 @@ export const WelcomeSection: React.FC<WelcomeSectionProps> = ({
   return (
     <div className="min-h-screen bg-paper text-ink flex flex-col animate-section-enter">
       {/* Üst Menü */}
-      <header className="sticky top-0 z-40 w-full bg-paper/95 backdrop-blur-sm border-b border-hairline">
-        <div className="max-w-5xl mx-auto px-5 sm:px-8 h-[68px] sm:h-[72px] flex items-center justify-between gap-4">
-          <BuDevirLogo size="md" className="shrink-0" />
+      <header className="sticky top-0 z-40 w-full bg-paper border-b border-hairline">
+        <div className="max-w-5xl mx-auto px-4 sm:px-8 h-[68px] sm:h-[72px] flex items-center justify-between gap-2 sm:gap-4">
+          <BuDevirLogo size="sm" className="sm:hidden shrink-0" />
+          <BuDevirLogo size="md" className="hidden sm:inline-flex shrink-0" />
 
           <nav
             aria-label="Sayfa bölümleri"
@@ -57,20 +58,21 @@ export const WelcomeSection: React.FC<WelcomeSectionProps> = ({
             </button>
           </nav>
 
-          <div className="flex items-center gap-3 sm:gap-4 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-4 shrink-0">
             <button
               type="button"
               onClick={onStartLogin}
-              className="text-sm font-medium text-ink hover:text-cherry whitespace-nowrap shrink-0 transition-colors py-2 px-1"
+              className="text-[13px] sm:text-sm font-medium text-ink hover:text-cherry whitespace-nowrap shrink-0 transition-colors py-2 px-1"
             >
               Giriş yap
             </button>
             <button
               type="button"
               onClick={onStartRegister}
-              className="px-4 py-2.5 rounded-md bg-cherry hover:bg-cherry-hover text-white text-sm font-semibold whitespace-nowrap shrink-0 transition-colors"
+              className="px-3 sm:px-4 py-2 sm:py-2.5 rounded-md bg-cherry hover:bg-cherry-hover text-white text-[13px] sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors"
             >
-              Tanışmaya başla
+              <span className="sm:hidden">Başla</span>
+              <span className="hidden sm:inline">Tanışmaya başla</span>
             </button>
           </div>
         </div>

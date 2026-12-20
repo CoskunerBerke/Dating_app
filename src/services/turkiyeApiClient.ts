@@ -70,6 +70,7 @@ export async function registerUserOnTurkiyeServer(
   synced: boolean;
   aliasCode?: string;
   consentCode?: string;
+  consentTimestamp?: string;
   authenticated?: boolean;
   alreadyRegistered?: boolean;
   proofExpired?: boolean;
@@ -159,6 +160,10 @@ export async function registerUserOnTurkiyeServer(
       synced: true,
       aliasCode: data.aliasCode,
       consentCode: data.consentCode,
+      consentTimestamp:
+        typeof data.consentTimestamp === 'string'
+          ? data.consentTimestamp
+          : undefined,
       authenticated: Boolean(data.authenticated ?? true),
     };
   } catch (err) {
@@ -352,7 +357,7 @@ export async function restoreSessionFromTurkiyeServer(): Promise<LiveLoginResult
     );
     const contentType = resp.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
-      if (resp.status === 404 && isLocalDevelopmentHost()) {
+      if (isLocalDevelopmentHost()) {
         return { ok: false };
       }
       if (resp.status === 401 || resp.status === 403) {
@@ -526,9 +531,20 @@ export async function saveAnswersOnTurkiyeServer(
         errorMessage: data?.error || 'Cevaplar kaydedilemedi.',
       };
     }
+    const serverSavedCount =
+      typeof data.savedCount === 'number' ? data.savedCount : answersList.length;
+    if (serverSavedCount < answersList.length) {
+      return {
+        ok: false,
+        sentCount: serverSavedCount,
+        hasIncompleteAnswers: true,
+        errorMessage:
+          'Yanıtlarının bir kısmı sunucuda doğrulanamadı. Lütfen yanıtlarını kontrol edip tekrar dene.',
+      };
+    }
     return {
       ok: true,
-      sentCount: answersList.length,
+      sentCount: serverSavedCount,
       hasIncompleteAnswers,
     };
   } catch (err) {
@@ -612,6 +628,7 @@ export async function sendMatchActionToTurkiyeServer(
   ok: boolean;
   sessionExpired?: boolean;
   alreadyMutual?: boolean;
+  alreadyPassed?: boolean;
   status?: 'requested' | 'mutual_unlocked' | 'passed' | 'blocked' | 'withdrawn';
   unlockedContact?: { platform: ContactPlatformChoice; value: string };
   preferNotToSayTopics?: string[];
@@ -658,10 +675,13 @@ export async function sendMatchActionToTurkiyeServer(
         (data?.code === 'already_mutual' ||
           data?.error === 'already_mutual' ||
           String(data?.error || '').toLowerCase().includes('karşılıklı'));
+      const alreadyPassed =
+        resp.status === 409 && data?.code === 'already_passed';
       return {
         ok: false,
         sessionExpired: resp.status === 401,
         alreadyMutual,
+        alreadyPassed,
         errorMessage: alreadyMutual
           ? 'Bu sırada karşılıklı eşleştiniz; istek geri çekilemez.'
           : data?.error || 'Eşleşme işlemi kaydedilemedi.',

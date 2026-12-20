@@ -1,12 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { KvkkConsentRecord } from '../types/domain';
 import { ArrowRight, ChevronDown, ChevronUp, X } from 'lucide-react';
-import { generateSecureId } from '../utils/cryptoVault';
 import { BuDevirLogo } from './BuDevirLogo';
 
 interface KvkkConsentSectionProps {
   consent: KvkkConsentRecord;
-  isReadOnly?: boolean;
+  isServerRecorded?: boolean;
   onSaveConsent: (updated: KvkkConsentRecord) => void;
   onApproveAndContinue?: (destination: 'register' | 'login') => void;
   onGoToLoginDirect?: () => void;
@@ -34,7 +33,7 @@ function formatConsentTimestampDisplay(raw?: string): string {
 
 export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
   consent,
-  isReadOnly = false,
+  isServerRecorded = false,
   onSaveConsent,
   onApproveAndContinue,
   onGoToLoginDirect,
@@ -46,6 +45,8 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
   const [c2, setC2] = useState(consent.specialCategoryExplicitConsent);
   const [c3, setC3] = useState(consent.trServerTransferAccepted);
   const [showFullLegalText, setShowFullLegalText] = useState(mode === 'modal');
+  const modalDialogRef = useRef<HTMLDivElement | null>(null);
+  const prevFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     setC1(consent.generalIlluminationAccepted);
@@ -58,22 +59,20 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
   ]);
 
   const allChecked = c1 && c2 && c3;
-  const isAlreadyApproved =
-    isReadOnly ||
-    (consent.generalIlluminationAccepted &&
-      consent.specialCategoryExplicitConsent &&
-      consent.trServerTransferAccepted);
+  const isLocallyAcceptedOnly =
+    !isServerRecorded &&
+    consent.generalIlluminationAccepted &&
+    consent.specialCategoryExplicitConsent &&
+    consent.trServerTransferAccepted;
 
   const commitConsentRecord = (): KvkkConsentRecord => {
-    const now = new Date();
+    // Sunucu kayıt kodu ve zaman damgası asla istemcide uydurulmaz; yalnızca /api/register, /api/login veya /api/me ile gelir
     const record: KvkkConsentRecord = {
       generalIlluminationAccepted: true,
       specialCategoryExplicitConsent: true,
       trServerTransferAccepted: true,
-      consentTimestamp: consent.consentTimestamp || now.toISOString(),
-      consentId:
-        consent.consentId ||
-        generateSecureId(`KVKK-TR-${now.getFullYear()}`, 4),
+      consentTimestamp: consent.consentTimestamp,
+      consentId: consent.consentId,
     };
     onSaveConsent(record);
     return record;
@@ -152,11 +151,44 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
 
   useEffect(() => {
     if (mode !== 'modal' || !onClose) return;
+    prevFocusRef.current = document.activeElement as HTMLElement | null;
+    const dialogEl = modalDialogRef.current;
+    dialogEl?.focus();
+
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        onClose();
+        return;
+      }
+      if (e.key === 'Tab' && dialogEl) {
+        const focusable = Array.from(
+          dialogEl.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), input:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
+          )
+        );
+        if (focusable.length === 0) {
+          e.preventDefault();
+          return;
+        }
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (
+          e.shiftKey &&
+          (document.activeElement === first || document.activeElement === dialogEl)
+        ) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      prevFocusRef.current?.focus();
+    };
   }, [mode, onClose]);
 
   // SALT OKUNUR GİZLİLİK VE ONAY MODALI (yalnızca onay durumu ve Kapat düğmesi)
@@ -171,7 +203,11 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
         aria-modal="true"
         aria-labelledby="kvkk-modal-title"
       >
-        <div className="bg-paper rounded-lg border border-hairline shadow-sm w-full max-w-2xl modal-max-h overflow-y-auto animate-section-enter">
+        <div
+          ref={modalDialogRef}
+          tabIndex={-1}
+          className="bg-paper rounded-lg border border-hairline shadow-sm w-full max-w-2xl modal-max-h overflow-y-auto animate-section-enter focus:outline-none"
+        >
           <div className="px-6 py-5 border-b border-hairline flex items-start justify-between gap-4 sticky top-0 bg-paper z-10">
             <div>
               <p className="text-sm text-stone">6698 Sayılı KVKK · Madde 10 ve 11</p>
@@ -193,10 +229,10 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
           </div>
 
           <div className="p-6 space-y-6">
-            {isAlreadyApproved && (
+            {isServerRecorded && (
               <div className="px-4 py-3.5 rounded-md bg-forest-soft border border-[#C9DBD1] text-sm text-forest space-y-1">
                 <p className="font-semibold">
-                  Aydınlatma metni, açık rıza ve iletişim şeffaflık onayın kayıtlıdır.
+                  Aydınlatma metni, açık rıza ve iletişim şeffaflık onayın sunucuda kayıtlıdır.
                 </p>
                 {(consent.consentId || consent.consentTimestamp) && (
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-forest/90">
@@ -213,6 +249,12 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
                     )}
                   </div>
                 )}
+              </div>
+            )}
+
+            {isLocallyAcceptedOnly && (
+              <div className="px-4 py-3.5 rounded-md bg-surface border border-hairline text-sm text-stone">
+                Onay kutucuklarını bu kayıt adımı için işaretledin. Kaydını tamamladığında onay kaydın sunucuda oluşturulacaktır.
               </div>
             )}
 
@@ -287,7 +329,7 @@ export const KvkkConsentSection: React.FC<KvkkConsentSectionProps> = ({
 
           {/* 6 Maddelik Aydınlatma Metni */}
           <div className="space-y-4">
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
               <h2 className="font-serif font-medium text-[20px] text-ink">
                 KVKK Aydınlatma Metni
               </h2>

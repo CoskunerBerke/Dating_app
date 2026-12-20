@@ -7,19 +7,19 @@ export default {
   theme: {
     extend: {
       colors: {
-        paper: 'var(--paper)',
-        surface: 'var(--surface)',
-        elevated: 'var(--elevated)',
-        ink: 'var(--ink)',
-        stone: 'var(--stone)',
-        hairline: 'var(--hairline)',
+        paper: 'rgb(var(--paper-rgb) / <alpha-value>)',
+        surface: 'rgb(var(--surface-rgb) / <alpha-value>)',
+        elevated: 'rgb(var(--elevated-rgb) / <alpha-value>)',
+        ink: 'rgb(var(--ink-rgb) / <alpha-value>)',
+        stone: 'rgb(var(--stone-rgb) / <alpha-value>)',
+        hairline: 'rgb(var(--hairline-rgb) / <alpha-value>)',
         cherry: {
-          DEFAULT: 'var(--cherry)',
-          hover: 'var(--cherry-hover)',
+          DEFAULT: 'rgb(var(--cherry-rgb) / <alpha-value>)',
+          hover: 'rgb(var(--cherry-hover-rgb) / <alpha-value>)',
           soft: 'var(--cherry-soft)',
         },
         forest: {
-          DEFAULT: 'var(--forest)',
+          DEFAULT: 'rgb(var(--forest-rgb) / <alpha-value>)',
           soft: 'var(--forest-soft)',
         },
       },

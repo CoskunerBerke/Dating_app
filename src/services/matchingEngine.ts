@@ -66,27 +66,27 @@ const NEUTRAL_FOLLOWUP_IDS = new Set([
 const QUESTION_TOPIC_MAP: Record<string, { main: string; subTopics: string[] }> = {
   q_iliski_amaci: {
     main: 'İlişki beklentisi ★',
-    subTopics: ['Gelecek planı', 'Aile yaklaşımı'],
+    subTopics: ['Gelecek planı'],
   },
   q_haftasonu_enerji: {
     main: 'Hafta sonu ritmi',
-    subTopics: ['Sosyal enerji', 'Birlikte vakit geçirme'],
+    subTopics: ['Birlikte vakit geçirme'],
   },
   q_iletisim_tarzi: {
     main: 'İletişim dili ★',
-    subTopics: ['Sorun çözme tarzı', 'Haberleşme dengesi'],
+    subTopics: ['Sorun çözme tarzı'],
   },
   q_aliskanliklar: {
     main: 'Sosyal ortam & alışkanlıklar ★',
-    subTopics: ['Akşam & eğlence ritmi', 'Alışkanlık uyumu'],
+    subTopics: ['Akşam & eğlence ritmi'],
   },
   q_kariyer_paylasim: {
     main: 'Ortak düzen & paylaşım',
-    subTopics: ['Maddi yaklaşım', 'Şehir ve gelecek düzeni'],
+    subTopics: ['Maddi yaklaşım'],
   },
   q_hobi_kultur: {
     main: 'Hobiler & ortak keyifler',
-    subTopics: ['Aktif yaşam', 'Günlük ilgi alanları'],
+    subTopics: ['Aktif yaşam'],
   },
   q_iliski_sinirlari: {
     main: 'Güven ve özel alan ★',
@@ -94,12 +94,23 @@ const QUESTION_TOPIC_MAP: Record<string, { main: string; subTopics: string[] }> 
   },
   q_giyim_estetik: {
     main: 'Stil & dış görünüş',
-    subTopics: ['Estetik ve bakım', 'Tarz uyumu'],
+    subTopics: ['Estetik ve bakım'],
   },
   q_yasam_dunya: {
     main: 'Yaşam tarzı & dünya görüşü ★',
-    subTopics: ['Hayata bakış', 'Temel değerler'],
+    subTopics: ['Hayata bakış'],
   },
+};
+
+const FOLLOWUP_TOPIC_LABELS: Record<string, string> = {
+  f_aile_cocuk: 'Aile yaklaşımı',
+  f_sosyal_tempo: 'Sosyal enerji',
+  f_mesajlasma_sikligi: 'Haberleşme dengesi',
+  f_sigara_durumu: 'Alışkanlık uyumu',
+  f_sehir_yasam: 'Şehir ve gelecek düzeni',
+  f_evcil_hayvan: 'Evcil hayvan yaklaşımı',
+  f_karsi_giyim_beklentisi: 'Tarz uyumu',
+  f_dunya_gorusu: 'Temel değerler',
 };
 
 export function analyzeCompatibility(
@@ -224,20 +235,25 @@ export function analyzeCompatibility(
     const topicBundle = QUESTION_TOPIC_MAP[q.id];
     const candMatchingOption = q.options.find((o) => candidate.allTraitIds.includes(o.id));
     const candPreferNot = candidate.preferNotToSayTopics?.includes(q.id) ?? false;
+    const candCustomOther =
+      (candidate.customOtherTopics?.includes(q.id) ?? false) ||
+      candidate.allTraitIds.includes(`${q.id}:other_custom`);
 
     const uOpt = ans?.selectedOptionId || '';
-    const cOpt = candPreferNot ? 'prefer_not_to_say' : candMatchingOption?.id || '';
+    const cOpt = candPreferNot
+      ? 'prefer_not_to_say'
+      : candCustomOther
+      ? 'other_custom'
+      : candMatchingOption?.id || '';
+
+    const uMainNeutral = uOpt === 'prefer_not_to_say' || uOpt === 'other_custom';
+    const cMainNeutral = cOpt === 'prefer_not_to_say' || cOpt === 'other_custom';
 
     if (!uOpt || !cOpt) {
       catBucket.points += 72;
-    } else if (
-      uOpt === 'prefer_not_to_say' ||
-      cOpt === 'prefer_not_to_say' ||
-      uOpt === 'other_custom' ||
-      cOpt === 'other_custom'
-    ) {
+    } else if (uMainNeutral || cMainNeutral) {
       // Açıklanmayan ("Bahsetmek İstemiyorum") veya serbest metin ("Diğer") cevaplar
-      // nötr puan alır ancak asla "ortak / uyumlu konu" olarak gösterilmez.
+      // nötr puan alır ancak asla "ortak / uyumlu" veya "farklı" konu olarak gösterilmez.
       catBucket.points += 74;
     } else if (candidate.allTraitIds.includes(uOpt)) {
       const userOptLabel = getOptionLabel(q.id, uOpt, ans?.customOtherText);
@@ -301,11 +317,23 @@ export function analyzeCompatibility(
       }
     }
 
-    // Alt soru (Follow-Up) puanlaması (server/matching.mjs ile birebir uyumlu)
+    // Alt soru (Follow-Up) puanlaması ve dürüst alt-konu atfı (yalnızca iki taraf da açıkladığında)
     for (const fBlock of q.followUps) {
       if (fBlock.mode !== 'single_select') continue;
-      const subSelectedId = ans?.followUpSingleAnswers?.[fBlock.id];
-      const candSubOpt = fBlock.options.find((o) => candidate.allTraitIds.includes(o.id))?.id;
+      const subSelectedId =
+        uOpt === 'prefer_not_to_say'
+          ? undefined
+          : ans?.followUpSingleAnswers?.[fBlock.id];
+      const candSubPreferNot =
+        candPreferNot ||
+        (candidate.preferNotToSayTopics?.includes(fBlock.id) ?? false);
+      const candSubCustom =
+        (candidate.customOtherTopics?.includes(fBlock.id) ?? false) ||
+        candidate.allTraitIds.includes(`${fBlock.id}:other_custom`);
+      const candSubOpt =
+        candSubPreferNot || candSubCustom
+          ? undefined
+          : fBlock.options.find((o) => candidate.allTraitIds.includes(o.id))?.id;
       const uActive =
         Boolean(subSelectedId) &&
         subSelectedId !== 'prefer_not_to_say' &&
@@ -319,21 +347,31 @@ export function analyzeCompatibility(
         evaluatedCriteriaCount += 1;
       }
 
+      const fuTopicLabel = FOLLOWUP_TOPIC_LABELS[fBlock.id];
+
       if (fBlock.id === 'f_karsi_giyim_beklentisi') {
         const s1 = scoreClothingExpectation(subSelectedId, cOpt || undefined);
         const s2 = scoreClothingExpectation(candSubOpt, uOpt || undefined);
-        catBucket.points += Math.round((s1 + s2) / 2);
+        const avg = Math.round((s1 + s2) / 2);
+        catBucket.points += avg;
+        if (fuTopicLabel && uActive && cActive && uOpt && cOpt && !uMainNeutral && !cMainNeutral) {
+          if (avg >= 30) matchedSet.add(fuTopicLabel);
+          else if (avg <= 22) differingSet.add(fuTopicLabel);
+        }
       } else if (!uActive || !cActive) {
         catBucket.points += 28;
       } else if (candSubOpt === subSelectedId) {
         catBucket.points += 35;
+        if (fuTopicLabel) matchedSet.add(fuTopicLabel);
       } else if (
         NEUTRAL_FOLLOWUP_IDS.has(subSelectedId!) ||
         NEUTRAL_FOLLOWUP_IDS.has(candSubOpt!)
       ) {
         catBucket.points += 30;
+        if (fuTopicLabel) matchedSet.add(fuTopicLabel);
       } else {
         catBucket.points += 15;
+        if (fuTopicLabel) differingSet.add(fuTopicLabel);
       }
     }
   }
@@ -433,7 +471,7 @@ export function analyzeCompatibility(
   } else {
     tier = 'dusuk_uyum';
     verdictBadge = 'Farklı öncelikler';
-    topPercentileLabel = isBlockedByRedFilter ? 'kırmızı çizgi uyuşmazlığı' : 'farklı öncelikler';
+    topPercentileLabel = 'farklı öncelikler';
     verdictHeadline = 'Bazı konularda farklı düşünüyorsunuz.';
     verdictAdvice =
       'Sizin için vazgeçilmez olan konuları baştan konuşmak iyi olabilir.';

@@ -12,8 +12,6 @@ interface NavbarProps {
   hasAnySessionData: boolean;
   registrationCompleted: boolean;
   questionnaireCompleted: boolean;
-  completedQuestionsCount: number;
-  totalQuestionsCount: number;
   incomingRequestCount?: number;
 }
 
@@ -26,8 +24,6 @@ export const Navbar: React.FC<NavbarProps> = ({
   hasAnySessionData,
   registrationCompleted,
   questionnaireCompleted,
-  completedQuestionsCount,
-  totalQuestionsCount,
   incomingRequestCount = 0,
 }) => {
   const isFullyOnboarded = registrationCompleted && questionnaireCompleted;
@@ -74,12 +70,8 @@ export const Navbar: React.FC<NavbarProps> = ({
         },
         {
           id: 'sorular',
-          label: registrationCompleted
-            ? `9 Soru (${completedQuestionsCount}/${totalQuestionsCount})`
-            : '9 Soru',
-          mobileLabel: registrationCompleted
-            ? `Sorular (${completedQuestionsCount}/${totalQuestionsCount})`
-            : '9 Soru',
+          label: '9 Soru',
+          mobileLabel: '9 Soru',
           unlocked: registrationCompleted,
         },
         {
@@ -93,7 +85,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   const showNavTabs = registrationCompleted || activeSection === 'kayit';
 
   return (
-    <header className="sticky top-0 z-40 w-full bg-paper/95 backdrop-blur-sm border-b border-hairline">
+    <header className="sticky top-0 z-40 w-full bg-paper border-b border-hairline">
       <div className="max-w-5xl mx-auto px-4 sm:px-6 h-[68px] sm:h-[72px] flex items-center justify-between gap-4">
         <button
           type="button"

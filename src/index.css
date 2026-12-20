@@ -3,6 +3,16 @@
 @tailwind utilities;
 
 :root {
+  --paper-rgb: 248 246 241;
+  --surface-rgb: 242 238 230;
+  --elevated-rgb: 252 251 248;
+  --ink-rgb: 36 33 30;
+  --stone-rgb: 104 98 91;
+  --hairline-rgb: 221 215 206;
+  --cherry-rgb: 152 46 59;
+  --cherry-hover-rgb: 125 35 47;
+  --forest-rgb: 56 99 78;
+
   --paper: #F8F6F1;
   --surface: #F2EEE6;
   --elevated: #FCFBF8;

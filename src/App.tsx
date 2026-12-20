@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { AppSection, Navbar } from './components/Navbar';
 import { QuestionnaireSection } from './components/QuestionnaireSection';
 import { LoginSection } from './components/LoginSection';
@@ -137,9 +137,13 @@ export function App() {
   const skipUnloadGuardRef = useRef(false);
   const suppressHistoryPushRef = useRef(false);
   const sessionEpochRef = useRef(0);
+  const restoreReqIdRef = useRef(0);
   const matchesRequestIdRef = useRef(0);
+  const lastPostCompleteAutoSaveMsRef = useRef(0);
   const answersVersionRef = useRef(0);
   const savedVersionRef = useRef(0);
+  const accountModalRef = useRef<HTMLDivElement | null>(null);
+  const accountPrevFocusRef = useRef<HTMLElement | null>(null);
   const saveChainRef = useRef<Promise<SaveAnswersResult>>(
     Promise.resolve({ ok: true, hasIncompleteAnswers: false, sentCount: 0 })
   );
@@ -160,16 +164,44 @@ export function App() {
     };
   }, [isAccountModalOpen, isKvkkModalOpen]);
 
-  // Hesap modalı açıkken Escape ile kapatma
+  // Hesap modalı açıkken odak girişi, odak tuzağı (Tab/Shift+Tab), Escape ile kapatma ve odak geri yükleme
   useEffect(() => {
     if (!isAccountModalOpen) return;
+    accountPrevFocusRef.current = document.activeElement as HTMLElement | null;
+    const dialogEl = accountModalRef.current;
+    dialogEl?.focus();
+
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !isLoggingOut && !isErasingAccount) {
         setIsAccountModalOpen(false);
+        return;
+      }
+      if (e.key === 'Tab' && dialogEl) {
+        const focusable = Array.from(
+          dialogEl.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), input:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
+          )
+        );
+        if (focusable.length === 0) {
+          e.preventDefault();
+          return;
+        }
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (e.shiftKey && (document.activeElement === first || document.activeElement === dialogEl)) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      accountPrevFocusRef.current?.focus();
+    };
   }, [isAccountModalOpen, isLoggingOut, isErasingAccount]);
 
   const isKvkkApproved =
@@ -474,10 +506,20 @@ export function App() {
     loadLiveMatches,
   ]);
 
-  // Her soru geçişinde (ileri veya numaralı geçiş) arka planda kademeli kayıt ve sessiz kalmayan hata uyarısı
+  // Her soru geçişinde arka planda kademeli kayıt (9/9 sonrası hızlı düzenlemeleri sunucu kotasını aşmadan birleştirir)
   const handleAutoSaveAnswers = useCallback(() => {
     if (!profile.serverAuthenticated) return;
     if (!answersDirty && savedVersionRef.current >= answersVersionRef.current) return;
+    if (questionnaireCompleted) {
+      const now = Date.now();
+      if (
+        lastPostCompleteAutoSaveMsRef.current > 0 &&
+        now - lastPostCompleteAutoSaveMsRef.current < 25_000
+      ) {
+        return;
+      }
+      lastPostCompleteAutoSaveMsRef.current = now;
+    }
     const epoch = sessionEpochRef.current;
     void enqueueSaveAnswers(true).then((resp) => {
       if (epoch !== sessionEpochRef.current) return;
@@ -488,7 +530,7 @@ export function App() {
         );
       }
     });
-  }, [profile.serverAuthenticated, answersDirty, enqueueSaveAnswers]);
+  }, [profile.serverAuthenticated, answersDirty, questionnaireCompleted, enqueueSaveAnswers]);
 
   const syncAnswersAndOpenMatches = useCallback(async () => {
     if (isSavingAnswers) return;
@@ -544,7 +586,9 @@ export function App() {
   ) => {
     enforceZeroBrowserStorageLeak();
     sessionEpochRef.current += 1;
+    restoreReqIdRef.current += 1;
     matchesRequestIdRef.current += 1;
+    lastPostCompleteAutoSaveMsRef.current = 0;
     answersVersionRef.current = 0;
     savedVersionRef.current = 0;
     answersRef.current = {};
@@ -665,9 +709,15 @@ export function App() {
 
   // Yeni Kayıt Başarılı
   const handleRegistrationComplete = useCallback(
-    (completedProfile: UserSelfProfile, consentCode?: string) => {
+    (
+      completedProfile: UserSelfProfile,
+      consentCode?: string,
+      consentTimestamp?: string
+    ) => {
       sessionEpochRef.current += 1;
+      restoreReqIdRef.current += 1;
       matchesRequestIdRef.current += 1;
+      lastPostCompleteAutoSaveMsRef.current = 0;
       answersVersionRef.current = 0;
       savedVersionRef.current = 0;
       answersRef.current = {};
@@ -685,11 +735,11 @@ export function App() {
         emailVerificationProof: undefined,
         registrationCompleted: true,
       });
-      if (consentCode) {
+      if (completedProfile.serverAuthenticated && consentCode) {
         setKvkkConsent((prev) => ({
           ...prev,
           consentId: consentCode,
-          consentTimestamp: prev.consentTimestamp || new Date().toISOString(),
+          ...(consentTimestamp ? { consentTimestamp } : {}),
         }));
       }
       setLoginPrefillEmail('');
@@ -722,11 +772,17 @@ export function App() {
           updatedProfile.serverAuthenticated &&
           (answersDirty || savedVersionRef.current < answersVersionRef.current);
         if (needsSave) {
+          const snapVersion = answersVersionRef.current;
           setSaveAnswersError(null);
           setIsSavingAnswers(true);
           try {
             const saveResp = await enqueueSaveAnswers(true);
-            if (!saveResp.ok || saveResp.hasIncompleteAnswers) {
+            if (
+              !saveResp.ok ||
+              saveResp.hasIncompleteAnswers ||
+              answersVersionRef.current !== snapVersion ||
+              savedVersionRef.current < answersVersionRef.current
+            ) {
               setSaveAnswersError(
                 saveResp.errorMessage ||
                   'Profilin güncellendi ancak kaydedilmemiş soru yanıtların gönderilemedi. Lütfen tekrar dene.'
@@ -753,7 +809,9 @@ export function App() {
   const handleLoginSuccess = useCallback(
     (result: LiveLoginResult) => {
       sessionEpochRef.current += 1;
+      restoreReqIdRef.current += 1;
       matchesRequestIdRef.current += 1;
+      lastPostCompleteAutoSaveMsRef.current = 0;
       const base = createInitialProfile();
       const serverProfile = result.profile || {};
       const formattedPhone = serverProfile.phoneNumber
@@ -817,9 +875,14 @@ export function App() {
   );
 
   const attemptSessionRestore = useCallback(async () => {
+    const epoch = sessionEpochRef.current;
+    const reqId = ++restoreReqIdRef.current;
     setIsRetryingRestore(true);
     try {
       const res = await restoreSessionFromTurkiyeServer();
+      if (epoch !== sessionEpochRef.current || reqId !== restoreReqIdRef.current) {
+        return;
+      }
       if (res.ok && res.authenticated) {
         setSessionRestoreError(null);
         handleLoginSuccess(res);
@@ -832,16 +895,22 @@ export function App() {
         setSessionRestoreError(null);
       }
     } finally {
-      setIsRetryingRestore(false);
+      if (epoch === sessionEpochRef.current && reqId === restoreReqIdRef.current) {
+        setIsRetryingRestore(false);
+      }
     }
   }, [handleLoginSuccess]);
 
   // Sayfa ilk açıldığında aktif HttpOnly oturumu kontrol et
   useEffect(() => {
     let active = true;
+    const epoch = sessionEpochRef.current;
+    const reqId = ++restoreReqIdRef.current;
     void restoreSessionFromTurkiyeServer()
       .then((res) => {
-        if (!active) return;
+        if (!active || epoch !== sessionEpochRef.current || reqId !== restoreReqIdRef.current) {
+          return;
+        }
         if (res.ok && res.authenticated) {
           setSessionRestoreError(null);
           handleLoginSuccess(res);
@@ -921,17 +990,22 @@ export function App() {
       action: MatchActionType,
       score: number
     ) => {
+      const epoch = sessionEpochRef.current;
       const resp = await sendMatchActionToTurkiyeServer(
         profile.serverAuthenticated,
         targetAliasCode,
         action,
         score
       );
+      // Hesap değişimi / çıkış sonrası gecikmeli dönen yanıtın yeni oturuma sızmasını kesin olarak engelle
+      if (epoch !== sessionEpochRef.current) {
+        return { ok: false, errorMessage: 'Oturum değişti.' };
+      }
       if (resp.sessionExpired) {
         setSessionExpiredNotice(true);
         return resp;
       }
-      if (resp.alreadyMutual) {
+      if (resp.alreadyMutual || resp.alreadyPassed) {
         void loadLiveMatches(true);
         return resp;
       }
@@ -1063,7 +1137,7 @@ export function App() {
           <KvkkConsentSection
             mode="modal"
             consent={kvkkConsent}
-            isReadOnly={isKvkkApproved && hasRegisteredAccount}
+            isServerRecorded={Boolean(profile.serverAuthenticated && kvkkConsent.consentId)}
             onSaveConsent={setKvkkConsent}
             onClose={() => setIsKvkkModalOpen(false)}
           />
@@ -1105,8 +1179,6 @@ export function App() {
         hasAnySessionData={hasRegisteredAccount}
         registrationCompleted={profile.registrationCompleted}
         questionnaireCompleted={questionnaireCompleted}
-        completedQuestionsCount={completedQuestionsCount}
-        totalQuestionsCount={QUESTIONS.length}
         incomingRequestCount={incomingRequestCount}
       />
 
@@ -1228,7 +1300,7 @@ export function App() {
         <KvkkConsentSection
           mode="modal"
           consent={kvkkConsent}
-          isReadOnly={isKvkkApproved && hasRegisteredAccount}
+          isServerRecorded={Boolean(profile.serverAuthenticated && kvkkConsent.consentId)}
           onSaveConsent={setKvkkConsent}
           onClose={() => setIsKvkkModalOpen(false)}
         />
@@ -1242,12 +1314,16 @@ export function App() {
               setIsAccountModalOpen(false);
             }
           }}
-          className="fixed inset-0 z-50 bg-[#24211E]/50 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-ink/50 flex items-center justify-center p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="account-modal-title"
         >
-          <div className="bg-[#F8F6F1] rounded border border-[#DDD7CE] max-w-md w-full modal-max-h overflow-y-auto p-6 sm:p-7 space-y-6 animate-section-enter">
+          <div
+            ref={accountModalRef}
+            tabIndex={-1}
+            className="bg-paper rounded-lg border border-hairline shadow-sm max-w-md w-full modal-max-h overflow-y-auto p-6 sm:p-7 space-y-6 animate-section-enter focus:outline-none"
+          >
             <div className="flex items-start justify-between gap-4 border-b border-[#DDD7CE] pb-4">
               <div>
                 <p className="text-sm text-stone">

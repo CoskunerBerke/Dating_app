@@ -148,11 +148,11 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
     setUnregisteredVerified(null);
     setPendingRetryProof(null);
 
-    const cleanEmail = sanitizeEmail(email);
-    if (!isValidEmail(cleanEmail)) {
+    if (!isValidEmail(email)) {
       setErrorMessage('Lütfen geçerli bir e-posta adresi gir.');
       return;
     }
+    const cleanEmail = sanitizeEmail(email);
 
     const activeCooldown = cooldownByEmailRef.current[cleanEmail] || 0;
     if (activeCooldown > Date.now()) {
@@ -318,18 +318,19 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
                   disabled={isDispatchingOtp || isVerifyingAndLoggingIn}
                   value={email}
                   onChange={(e) => {
-                    const nextEmail = sanitizeEmail(e.target.value);
+                    const rawNext = e.target.value;
+                    const normalizedNext = sanitizeEmail(rawNext);
                     setErrorMessage(null);
                     setNotRegisteredOnSend(false);
                     setPendingRetryProof(null);
-                    setEmail(nextEmail);
+                    setEmail(rawNext);
                     setOtpCooldownUntilMs(
-                      cooldownByEmailRef.current[nextEmail] || 0
+                      cooldownByEmailRef.current[normalizedNext] || 0
                     );
                     setNowMs(Date.now());
                     if (
                       emailChallenge &&
-                      nextEmail !== emailChallenge.normalizedEmail
+                      normalizedNext !== emailChallenge.normalizedEmail
                     ) {
                       setEmailChallenge(null);
                       setOtpInput('');

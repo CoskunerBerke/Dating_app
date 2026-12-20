@@ -145,6 +145,7 @@ export interface CandidateProfile {
   encryptedContactHandle: string;
   smsVerified?: boolean;
   preferNotToSayTopics?: string[];
+  customOtherTopics?: string[];
   tags: {
     iliski: string;
     ritim: string;

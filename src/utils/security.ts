@@ -164,33 +164,25 @@ export function isValidTurkishMobile(input: string): boolean {
 }
 
 export function sanitizeEmail(input: string): string {
-  if (!input || typeof input !== 'string') return '';
-  // NOT: Tire (-) karakteri sınıf sonunda olmalı; NFD/NFC Türkçe büyük İ (U+0130) -> ASCII i dönüşümü yapılır.
+  if (typeof input !== 'string') return '';
+  // Sunucu (server/mailer.mjs) ile birebir: ASCII kontrol karakteri varsa reddet;
+  // yazdırılabilir geçersiz karakterler (!, <, >, boşluk vb.) sessizce silinmez.
+  if (/[\u0000-\u001F\u007F]/.test(input)) return '';
   return input
     .normalize('NFC')
     .trim()
     .replace(/\u0130/g, 'i')
     .toLowerCase()
     .replace(/\u0307/g, '')
-    .replace(/[^a-z0-9._%+@-]/g, '')
-    .slice(0, 100);
+    .slice(0, 256);
 }
 
 export function isValidEmail(input: string): boolean {
-  if (!input || typeof input !== 'string') return false;
-  // Sunucu (server/mailer.mjs) ile birebir: kısaltmadan önce uzunluk kontrolü yap
-  const rawNormalized = input
-    .normalize('NFC')
-    .replace(/\u0130/g, 'i')
-    .replace(/[\u0000-\u001F\u007F\r\n<>`'"\\;\s]/g, '')
-    .trim()
-    .toLowerCase()
-    .replace(/\u0307/g, '');
-  if (!rawNormalized || rawNormalized.length < 6 || rawNormalized.length > 100) {
+  if (typeof input !== 'string') return false;
+  const clean = sanitizeEmail(input);
+  if (!clean || clean.length < 6 || clean.length > 100) {
     return false;
   }
-  const clean = sanitizeEmail(rawNormalized);
-  if (clean !== rawNormalized) return false;
   if (clean.includes('..') || clean.startsWith('.') || clean.endsWith('.')) return false;
   const parts = clean.split('@');
   if (parts.length !== 2) return false;
