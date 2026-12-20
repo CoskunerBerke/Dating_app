@@ -3,27 +3,31 @@
 @tailwind utilities;
 
 :root {
-  --paper-rgb: 248 246 241;
-  --surface-rgb: 242 238 230;
-  --elevated-rgb: 252 251 248;
-  --ink-rgb: 36 33 30;
-  --stone-rgb: 104 98 91;
-  --hairline-rgb: 221 215 206;
-  --cherry-rgb: 152 46 59;
-  --cherry-hover-rgb: 125 35 47;
-  --forest-rgb: 56 99 78;
+  --paper-rgb: 247 243 236;
+  --surface-rgb: 239 234 224;
+  --elevated-rgb: 253 252 249;
+  --ink-rgb: 24 21 19;
+  --noir-rgb: 21 18 17;
+  --champagne-rgb: 196 158 112;
+  --stone-rgb: 100 93 86;
+  --hairline-rgb: 218 210 198;
+  --cherry-rgb: 166 32 56;
+  --cherry-hover-rgb: 132 23 44;
+  --forest-rgb: 46 98 73;
 
-  --paper: #F8F6F1;
-  --surface: #F2EEE6;
-  --elevated: #FCFBF8;
-  --ink: #24211E;
-  --stone: #68625B;
-  --hairline: #DDD7CE;
-  --cherry: #982E3B;
-  --cherry-hover: #7D232F;
-  --cherry-soft: rgb(152 46 59 / 0.08);
-  --forest: #38634E;
-  --forest-soft: rgb(56 99 78 / 0.10);
+  --paper: #F7F3EC;
+  --surface: #EFEAE0;
+  --elevated: #FDFCF9;
+  --ink: #181513;
+  --noir: #151211;
+  --champagne: #C49E70;
+  --stone: #645D56;
+  --hairline: #DAD2C6;
+  --cherry: #A62038;
+  --cherry-hover: #84172C;
+  --cherry-soft: rgb(166 32 56 / 0.08);
+  --forest: #2E6249;
+  --forest-soft: rgb(46 98 73 / 0.10);
   --radius-control: 6px;
   --radius-panel: 8px;
 }

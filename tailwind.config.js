@@ -11,6 +11,8 @@ export default {
         surface: 'rgb(var(--surface-rgb) / <alpha-value>)',
         elevated: 'rgb(var(--elevated-rgb) / <alpha-value>)',
         ink: 'rgb(var(--ink-rgb) / <alpha-value>)',
+        noir: 'rgb(var(--noir-rgb) / <alpha-value>)',
+        champagne: 'rgb(var(--champagne-rgb) / <alpha-value>)',
         stone: 'rgb(var(--stone-rgb) / <alpha-value>)',
         hairline: 'rgb(var(--hairline-rgb) / <alpha-value>)',
         cherry: {

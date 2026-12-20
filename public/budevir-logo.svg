@@ -1,5 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="BuDevir">
-  <rect x="1.5" y="1.5" width="61" height="61" rx="8" fill="#F8F6F1" stroke="#DDD7CE" stroke-width="2"/>
-  <path d="M16 16H31.5C38.2 16 42.5 19.3 42.5 24.4C42.5 28.2 39.8 30.8 35.8 31.6V31.9C40.7 32.6 44 35.6 44 40.2C44 46.2 39.1 49.5 31.4 49.5H16V47.1C18.6 46.8 19.6 46 19.6 43.2V22.3C19.6 19.5 18.6 18.7 16 18.4V16ZM25.2 30.8H30.1C34.3 30.8 36.7 28.7 36.7 24.8C36.7 21 34.4 18.9 30.2 18.9H25.2V30.8ZM25.2 46.6H30.8C35.5 46.6 38.1 44.3 38.1 39.9C38.1 35.6 35.4 33.4 30.3 33.4H25.2V46.6Z" fill="#24211E"/>
-  <circle cx="49.5" cy="45.8" r="3.8" fill="#982E3B"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect width="64" height="64" rx="14" fill="#F7F3EC"/>
+  <circle cx="25" cy="32" r="14" stroke="#181513" stroke-width="4.2"/>
+  <circle cx="39" cy="32" r="14" stroke="#A62038" stroke-width="4.2"/>
+  <path d="M32 20.3C35.8 23 38.1 27.2 38.1 32C38.1 36.8 35.8 41 32 43.7C28.2 41 25.9 36.8 25.9 32C25.9 27.2 28.2 23 32 20.3Z" fill="#A62038"/>
 </svg>

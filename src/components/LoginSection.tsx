@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { ArrowRight, Clock, AlertCircle, RefreshCw } from 'lucide-react';
+import { BuDevirLogo } from './BuDevirLogo';
 import { isValidEmail, sanitizeEmail } from '../utils/security';
 import {
   EmailOtpChallenge,
@@ -254,10 +255,34 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
   };
 
   return (
-    <section className="max-w-md mx-auto px-5 sm:px-6 py-12 sm:py-20 animate-section-enter">
-      <div className="space-y-8">
-        <div className="space-y-2.5 border-b border-hairline pb-6">
-          <h1 className="font-serif font-medium text-[32px] sm:text-[38px] tracking-[-0.02em] text-ink leading-[1.12]">
+    <section className="max-w-4xl mx-auto px-5 sm:px-6 py-10 sm:py-16 animate-section-enter">
+      <div className="grid grid-cols-1 lg:grid-cols-12 rounded-lg overflow-hidden border border-hairline bg-elevated">
+        {/* Sol: Atmosferik Koyu İstanbul Davet Paneli (Masaüstü) */}
+        <aside className="hidden lg:flex lg:col-span-5 bg-noir text-[#F7F3EC] flex-col justify-between p-8 border-r border-white/10">
+          <div className="space-y-6">
+            <BuDevirLogo size="md" inverted />
+            <div className="rounded-md overflow-hidden border border-white/15 aspect-[4/3] w-full">
+              <img
+                src="/hero-istanbul.jpg"
+                alt="İstanbul'da bir kafede sohbet eden iki kişi"
+                className="w-full h-full object-cover object-top"
+              />
+            </div>
+          </div>
+          <div className="space-y-2 pt-6 border-t border-white/10">
+            <p className="font-serif italic text-[20px] leading-snug text-[#F7F3EC]">
+              “Bu devirde bulmak zor, ama doğru yerden başlamak sakin.”
+            </p>
+            <p className="text-[13px] text-[#A89F95]">
+              Şifre yok · Tek kullanımlık 6 haneli e-posta koduyla güvenli giriş.
+            </p>
+          </div>
+        </aside>
+
+        {/* Sağ: Sakin Giriş Formu */}
+        <div className="lg:col-span-7 p-6 sm:p-10 space-y-8">
+          <div className="space-y-2.5 border-b border-hairline pb-6">
+            <h1 className="font-serif font-medium text-[32px] sm:text-[38px] tracking-[-0.02em] text-ink leading-[1.12]">
             Tekrar hoş geldin.
           </h1>
           <p className="text-[15px] text-stone leading-[1.6]">
@@ -528,6 +553,7 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
           >
             Üye ol
           </button>
+        </div>
         </div>
       </div>
     </section>

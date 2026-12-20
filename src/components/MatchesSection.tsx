@@ -819,7 +819,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
           </button>
         </div>
       ) : visibleMatches.length > 0 ? (
-        <div className="divide-y divide-hairline border-t border-hairline">
+        <div className="space-y-6">
           {visibleMatches.map((item) => {
             const {
               candidate,
@@ -872,7 +872,13 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
             return (
               <article
                 key={candidate.id}
-                className="py-8 sm:py-10 space-y-5"
+                className={`rounded-lg border bg-elevated p-6 sm:p-8 space-y-5 transition-colors ${
+                  reqState === 'incoming_request'
+                    ? 'border-hairline border-l-4 border-l-cherry'
+                    : reqState === 'mutual_unlocked'
+                    ? 'border-hairline border-l-4 border-l-forest'
+                    : 'border-hairline'
+                }`}
               >
                 {/* Durum Satırı (Varsa — Sakin Cümle Düzeni) */}
                 {reqState === 'incoming_request' && (
