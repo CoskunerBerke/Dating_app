@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { ArrowRight, Clock, AlertCircle, CheckCircle2, Mail } from 'lucide-react';
+import { ArrowRight, Clock, AlertCircle, RefreshCw } from 'lucide-react';
 import { isValidEmail, sanitizeEmail } from '../utils/security';
 import {
   EmailOtpChallenge,
@@ -23,9 +23,13 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
   onSwitchToRegister,
 }) => {
   const [email, setEmail] = useState(() => sanitizeEmail(initialEmail || ''));
-  const [emailChallenge, setEmailChallenge] = useState<EmailOtpChallenge | null>(null);
+  const [emailChallenge, setEmailChallenge] = useState<EmailOtpChallenge | null>(
+    null
+  );
   const [otpInput, setOtpInput] = useState('');
-  const [sandboxPreviewCode, setSandboxPreviewCode] = useState<string | null>(null);
+  const [sandboxPreviewCode, setSandboxPreviewCode] = useState<string | null>(
+    null
+  );
   const [otpExpiresAtMs, setOtpExpiresAtMs] = useState<number>(0);
   const [otpCooldownUntilMs, setOtpCooldownUntilMs] = useState<number>(0);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -40,8 +44,17 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
   const [unregisteredVerified, setUnregisteredVerified] = useState<{
     email: string;
   } | null>(null);
+  // OTP doğrulaması başarılı olduktan sonra /api/login geçici ağ/5xx hatası verirse
+  // tek kullanımlık kanıtı yeniden denemek üzere bellekte tut
+  const [pendingRetryProof, setPendingRetryProof] = useState<{
+    email: string;
+    proof: string;
+  } | null>(null);
 
-  const otpCooldownSec = Math.max(0, Math.ceil((otpCooldownUntilMs - nowMs) / 1000));
+  const otpCooldownSec = Math.max(
+    0,
+    Math.ceil((otpCooldownUntilMs - nowMs) / 1000)
+  );
   const otpExpirySec = Math.max(0, Math.ceil((otpExpiresAtMs - nowMs) / 1000));
 
   useEffect(() => {
@@ -57,17 +70,21 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
       setErrorMessage(null);
       setNotRegisteredOnSend(false);
       setUnregisteredVerified(null);
+      setPendingRetryProof(null);
     }
   }, [initialEmail]);
 
-  // Gerçek saat (wall-clock) tabanlı sayaç: mobilde Mail uygulamasına geçilince donmaz ve süre bitince kendiliğinden durur
   useEffect(() => {
     if (otpExpiresAtMs <= Date.now() && otpCooldownUntilMs <= Date.now()) return;
     let timer: ReturnType<typeof setInterval> | null = null;
     const syncNow = () => {
       const current = Date.now();
       setNowMs(current);
-      if (current >= otpExpiresAtMs && current >= otpCooldownUntilMs && timer !== null) {
+      if (
+        current >= otpExpiresAtMs &&
+        current >= otpCooldownUntilMs &&
+        timer !== null
+      ) {
         clearInterval(timer);
         timer = null;
       }
@@ -83,12 +100,53 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
     };
   }, [otpExpiresAtMs, otpCooldownUntilMs]);
 
+  const executeServerLoginWithProof = async (
+    targetEmail: string,
+    proof: string
+  ) => {
+    const loginResp = await loginOnTurkiyeServer(targetEmail, proof);
+
+    if (loginResp.ok) {
+      setPendingRetryProof(null);
+      onLoginSuccess(loginResp);
+      return;
+    }
+
+    if (loginResp.notRegistered) {
+      setPendingRetryProof(null);
+      setUnregisteredVerified({ email: targetEmail });
+      setSandboxPreviewCode(null);
+      return;
+    }
+
+    if (loginResp.proofExpired) {
+      setPendingRetryProof(null);
+      setEmailChallenge(null);
+      setOtpInput('');
+      setSandboxPreviewCode(null);
+      setOtpExpiresAtMs(0);
+      setErrorMessage(
+        loginResp.errorMessage ||
+          'Doğrulama kanıtının süresi doldu. Lütfen yeni bir kod iste.'
+      );
+      return;
+    }
+
+    if (loginResp.retryable) {
+      setPendingRetryProof({ email: targetEmail, proof });
+    } else {
+      setPendingRetryProof(null);
+    }
+    setErrorMessage(loginResp.errorMessage || 'Giriş yapılamadı.');
+  };
+
   const handleSendOtp = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (isDispatchingRef.current || isVerifyingRef.current) return;
     setErrorMessage(null);
     setNotRegisteredOnSend(false);
     setUnregisteredVerified(null);
+    setPendingRetryProof(null);
 
     const cleanEmail = sanitizeEmail(email);
     if (!isValidEmail(cleanEmail)) {
@@ -130,6 +188,24 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
     }
   };
 
+  const handleRetryLoginWithProof = async () => {
+    if (!pendingRetryProof || isVerifyingRef.current || isDispatchingRef.current) {
+      return;
+    }
+    setErrorMessage(null);
+    isVerifyingRef.current = true;
+    setIsVerifyingAndLoggingIn(true);
+    try {
+      await executeServerLoginWithProof(
+        pendingRetryProof.email,
+        pendingRetryProof.proof
+      );
+    } finally {
+      isVerifyingRef.current = false;
+      setIsVerifyingAndLoggingIn(false);
+    }
+  };
+
   const handleVerifyAndLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isVerifyingRef.current || isDispatchingRef.current) return;
@@ -161,41 +237,16 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
 
       if (!verifyResult.verificationProof) {
         setErrorMessage(
-          'Yerel geliştirme modunda sunucu oturumu aktif değil. Yeni kayıt ekranından devam edebilirsin.'
+          'Yerel geliştirme modunda sunucu oturumu aktif değil. Yeni üyelik ekranından devam edebilirsin.'
         );
-        setUnregisteredVerified({
-          email: cleanEmail,
-        });
+        setUnregisteredVerified({ email: cleanEmail });
         return;
       }
 
-      const loginResp = await loginOnTurkiyeServer(
+      await executeServerLoginWithProof(
         cleanEmail,
         verifyResult.verificationProof
       );
-
-      if (loginResp.ok) {
-        onLoginSuccess(loginResp);
-        return;
-      }
-
-      if (loginResp.notRegistered) {
-        // Güvenlik: Giriş (purpose='login') kanıtı kayıt uç noktasına aktarılmaz; sadece e-posta önceden doldurulur
-        setUnregisteredVerified({
-          email: cleanEmail,
-        });
-        setSandboxPreviewCode(null);
-        return;
-      }
-
-      if (loginResp.proofExpired) {
-        setEmailChallenge(null);
-        setOtpInput('');
-        setSandboxPreviewCode(null);
-        setOtpExpiresAtMs(0);
-      }
-
-      setErrorMessage(loginResp.errorMessage || 'Giriş yapılamadı.');
     } finally {
       isVerifyingRef.current = false;
       setIsVerifyingAndLoggingIn(false);
@@ -203,39 +254,35 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
   };
 
   return (
-    <section className="max-w-lg mx-auto px-4 sm:px-6 py-10 sm:py-16 animate-section-enter">
-      <div className="bg-white border border-neutral-200/90 rounded-2xl shadow-sm p-6 sm:p-8 space-y-6">
-        <div className="border-b border-neutral-100 pb-5">
-          <p className="text-xs font-semibold text-[#B91C3C]">
-            Bu devirde bulmak zor.
-          </p>
-          <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-[-0.025em] text-[#111113] mt-1">
-            Hesabına devam et
+    <section className="max-w-md mx-auto px-5 sm:px-6 py-12 sm:py-20 animate-section-enter">
+      <div className="space-y-8">
+        <div className="space-y-2.5 border-b border-hairline pb-6">
+          <h1 className="font-serif font-medium text-[32px] sm:text-[38px] tracking-[-0.02em] text-ink leading-[1.12]">
+            Tekrar hoş geldin.
           </h1>
-          <p className="text-xs sm:text-sm text-neutral-500 mt-1.5 leading-relaxed">
-            BuDevir’de şifre gerekmez ve şifre unutma derdi yoktur. Kayıtlı e-posta adresini gir, gelen 6 haneli tek kullanımlık doğrulama koduyla kaldığın yerden güvenle devam et.
+          <p className="text-[15px] text-stone leading-[1.6]">
+            Kayıtlı e-posta adresine gelen 6 haneli tek kullanımlık kodla kaldığın yerden devam edebilirsin.
           </p>
         </div>
 
-        {/* Kayıt Bulunamadı — Doğrulanmış E-posta ile Hemen Kayıt Seçeneği */}
+        {/* Kayıt Bulunamadı */}
         {unregisteredVerified ? (
-          <div className="space-y-4 animate-section-enter">
-            <div className="p-4 rounded-xl bg-neutral-50 border border-neutral-200 space-y-1.5">
-              <div className="flex items-center gap-2 text-xs font-semibold text-[#047857]">
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span>E-posta adresin doğrulandı: {unregisteredVerified.email}</span>
-              </div>
-              <p className="text-xs text-neutral-600 leading-relaxed">
-                Bu e-posta adresiyle kayıtlı bir hesap bulunamadı. Yeni üyelik ekranına geçip kayıt doğrulama koduyla hemen hesabını oluşturabilirsin.
+          <div className="space-y-5 animate-section-enter">
+            <div className="p-4 rounded-md bg-surface border border-hairline space-y-1.5">
+              <p className="text-sm font-semibold text-forest">
+                E-posta adresin doğrulandı: {unregisteredVerified.email}
+              </p>
+              <p className="text-sm text-stone leading-relaxed">
+                Bu e-posta adresiyle kayıtlı bir hesap bulunamadı. Yeni üyelik ekranına geçerek hesabını oluşturabilirsin.
               </p>
             </div>
 
             <button
               type="button"
               onClick={() => onSwitchToRegister(unregisteredVerified)}
-              className="w-full py-3.5 px-5 rounded-xl bg-[#B91C3C] hover:bg-[#9F1239] text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+              className="w-full min-h-[48px] px-5 rounded-md bg-cherry hover:bg-cherry-hover text-white text-[15px] font-semibold inline-flex items-center justify-center gap-2 transition-colors"
             >
-              <span>Bu E-posta ile Yeni Üyelik Oluştur</span>
+              <span>Bu e-posta ile üye ol</span>
               <ArrowRight className="w-4 h-4 shrink-0" />
             </button>
 
@@ -244,22 +291,23 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
               onClick={() => {
                 setUnregisteredVerified(null);
                 setEmailChallenge(null);
+                setPendingRetryProof(null);
                 setOtpInput('');
               }}
-              className="w-full py-2.5 text-xs font-semibold text-neutral-500 hover:text-[#111113]"
+              className="w-full py-2 text-sm font-medium text-stone hover:text-ink underline underline-offset-4 decoration-hairline"
             >
               Farklı bir e-posta adresi dene
             </button>
           </div>
         ) : (
-          <div className="space-y-5">
+          <div className="space-y-6">
             {/* E-posta Adresi */}
-            <form onSubmit={handleSendOtp} className="space-y-2">
+            <form onSubmit={handleSendOtp} className="space-y-2.5">
               <label
                 htmlFor="login-email"
-                className="block text-xs font-semibold text-[#111113]"
+                className="block text-sm font-medium text-ink"
               >
-                E-posta Adresin
+                E-posta adresin
               </label>
               <div className="flex flex-col sm:flex-row gap-2.5">
                 <input
@@ -273,10 +321,16 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
                     const nextEmail = sanitizeEmail(e.target.value);
                     setErrorMessage(null);
                     setNotRegisteredOnSend(false);
+                    setPendingRetryProof(null);
                     setEmail(nextEmail);
-                    setOtpCooldownUntilMs(cooldownByEmailRef.current[nextEmail] || 0);
+                    setOtpCooldownUntilMs(
+                      cooldownByEmailRef.current[nextEmail] || 0
+                    );
                     setNowMs(Date.now());
-                    if (emailChallenge && nextEmail !== emailChallenge.normalizedEmail) {
+                    if (
+                      emailChallenge &&
+                      nextEmail !== emailChallenge.normalizedEmail
+                    ) {
                       setEmailChallenge(null);
                       setOtpInput('');
                       setSandboxPreviewCode(null);
@@ -284,7 +338,7 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
                     }
                   }}
                   placeholder="ornek@eposta.com"
-                  className="flex-1 px-3.5 py-3 text-base sm:text-sm rounded-xl border border-neutral-300 bg-neutral-50 font-medium text-[#111113] focus:outline-none focus:border-[#111113] focus:bg-white transition-colors"
+                  className="flex-1 min-h-[48px] px-4 text-base rounded-md border border-hairline bg-elevated text-ink placeholder:text-stone/60 focus:outline-none focus:border-ink transition-colors"
                 />
                 <button
                   type="submit"
@@ -294,126 +348,169 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
                     otpCooldownSec > 0 ||
                     !isValidEmail(email)
                   }
-                  className="px-4 py-3 rounded-xl bg-[#111113] hover:bg-neutral-800 disabled:opacity-40 text-white text-xs font-semibold whitespace-nowrap transition-colors shrink-0"
+                  className="min-h-[48px] px-5 rounded-md border border-ink bg-ink hover:bg-ink/90 disabled:opacity-40 text-paper text-sm font-semibold whitespace-nowrap transition-colors shrink-0"
                 >
                   {isDispatchingOtp
                     ? 'Gönderiliyor...'
                     : otpCooldownSec > 0
-                    ? `Tekrar Gönder (${otpCooldownSec}s)`
+                    ? `Tekrar (${otpCooldownSec}s)`
                     : emailChallenge
-                    ? 'Yeni Kod Gönder'
-                    : 'Kod Gönder'}
+                    ? 'Yeni kod gönder'
+                    : 'Kod gönder'}
                 </button>
               </div>
             </form>
 
-            {/* Sandbox Test Bildirimi */}
-            {sandboxPreviewCode && emailChallenge && !emailChallenge.lockedOut && (
-              <div className="p-3.5 rounded-xl bg-[#111113] text-white flex flex-wrap items-center justify-between gap-3 text-xs animate-section-enter">
-                <div>
-                  <span className="text-[10px] uppercase tracking-[0.12em] text-neutral-400 block">
-                    Test Doğrulama Kodu
-                  </span>
-                  <span className="font-mono text-sm font-semibold tracking-widest">
-                    {sandboxPreviewCode}
-                  </span>
-                </div>
+            {/* Doğrulanmış Kanıt ile Hızlı Yeniden Deneme (Ağ/5xx Hatası Sonrası) */}
+            {pendingRetryProof && (
+              <div className="p-4 rounded-md bg-elevated border border-hairline space-y-3 animate-section-enter">
+                <p className="text-sm text-ink leading-relaxed">
+                  Doğrulama kodun onaylandı ancak sunucuya geçici olarak ulaşılamadı. Yeni kod istemeden girişi tekrar deneyebilirsin.
+                </p>
                 <button
                   type="button"
-                  onClick={() => setOtpInput(sandboxPreviewCode)}
-                  className="px-3 py-1.5 rounded-lg border border-white/25 hover:bg-white/10 text-white text-xs font-medium shrink-0"
+                  disabled={isVerifyingAndLoggingIn}
+                  onClick={() => void handleRetryLoginWithProof()}
+                  className="w-full min-h-[48px] px-5 rounded-md bg-cherry hover:bg-cherry-hover disabled:opacity-50 text-white text-[15px] font-semibold inline-flex items-center justify-center gap-2 transition-colors"
                 >
-                  Kodu Doldur
+                  <RefreshCw
+                    className={`w-4 h-4 shrink-0 ${
+                      isVerifyingAndLoggingIn ? 'animate-spin' : ''
+                    }`}
+                  />
+                  <span>
+                    {isVerifyingAndLoggingIn
+                      ? 'Giriş yapılıyor...'
+                      : 'Girişi tekrar dene'}
+                  </span>
                 </button>
               </div>
             )}
 
-            {/* 6 Haneli E-posta Doğrulama Kodu */}
-            {emailChallenge && !emailChallenge.lockedOut && (
-              <form
-                onSubmit={handleVerifyAndLogin}
-                className="space-y-3 pt-2 border-t border-neutral-100 animate-section-enter"
-              >
-                {!sandboxPreviewCode && (
-                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-start gap-2">
-                    <Mail className="w-4 h-4 shrink-0 mt-0.5" />
-                    <span>
-                      6 haneli kod <strong>{emailChallenge.normalizedEmail}</strong> adresine gönderildi. Gelen kutusu veya Gereksiz/Spam klasörünü kontrol et.
+            {/* Yerel Test Kodu */}
+            {sandboxPreviewCode &&
+              emailChallenge &&
+              !emailChallenge.lockedOut &&
+              !pendingRetryProof && (
+                <div className="p-4 rounded-md bg-surface border border-hairline flex flex-wrap items-center justify-between gap-3 text-sm animate-section-enter">
+                  <div>
+                    <span className="text-[13px] text-stone block">
+                      Test doğrulama kodu
+                    </span>
+                    <span className="font-mono text-base font-semibold tracking-widest text-ink">
+                      {sandboxPreviewCode}
                     </span>
                   </div>
-                )}
-
-                <div className="flex items-center justify-between text-xs text-neutral-500">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5" />
-                    <span>Kalan süre: {otpExpirySec} sn</span>
-                  </span>
-                  <span>
-                    Kalan hak:{' '}
-                    {Math.max(0, emailChallenge.maxAttempts - emailChallenge.attempts)} /{' '}
-                    {emailChallenge.maxAttempts}
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setOtpInput(sandboxPreviewCode)}
+                    className="px-3.5 py-2 rounded-md border border-hairline bg-elevated hover:border-ink text-ink text-sm font-medium shrink-0"
+                  >
+                    Kodu doldur
+                  </button>
                 </div>
+              )}
 
-                <input
-                  ref={otpInputRef}
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  aria-label="6 haneli doğrulama kodu"
-                  maxLength={6}
-                  disabled={isVerifyingAndLoggingIn || isDispatchingOtp}
-                  value={otpInput}
-                  onChange={(e) => {
-                    setErrorMessage(null);
-                    setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6));
-                  }}
-                  placeholder="6 Haneli Kod"
-                  className="w-full px-4 py-3 rounded-xl border border-neutral-300 bg-white font-mono text-base tracking-[0.3em] font-semibold text-center text-[#111113] focus:outline-none focus:border-[#B91C3C] disabled:opacity-60"
-                />
-
-                {otpExpirySec === 0 && (
-                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
-                    Bu kodun süresi doldu. Yukarıdan <strong>Yeni Kod Gönder</strong> butonuna tıklayarak yeni kod isteyebilirsin.
-                  </div>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={
-                    isVerifyingAndLoggingIn ||
-                    isDispatchingOtp ||
-                    otpInput.length !== 6 ||
-                    otpExpirySec === 0
-                  }
-                  className="w-full py-3.5 px-5 rounded-xl bg-[#B91C3C] hover:bg-[#9F1239] disabled:opacity-45 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+            {/* 6 Haneli Kod Girişi */}
+            {emailChallenge &&
+              !emailChallenge.lockedOut &&
+              !pendingRetryProof && (
+                <form
+                  onSubmit={handleVerifyAndLogin}
+                  className="space-y-4 pt-5 border-t border-hairline animate-section-enter"
                 >
-                  <span>
-                    {isVerifyingAndLoggingIn
-                      ? 'Giriş Yapılıyor...'
-                      : 'Doğrula ve Giriş Yap'}
-                  </span>
-                  <ArrowRight className="w-4 h-4 shrink-0" />
-                </button>
-              </form>
-            )}
+                  {!sandboxPreviewCode && (
+                    <p className="text-sm text-forest bg-forest-soft border border-[#C9DBD1] rounded-md px-4 py-3 leading-relaxed">
+                      6 haneli kod <strong>{emailChallenge.normalizedEmail}</strong> adresine gönderildi. Gelen kutusu veya Gereksiz/Spam klasörünü kontrol et.
+                    </p>
+                  )}
+
+                  <div className="flex items-center justify-between text-[13px] text-stone">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5" />
+                      <span>Kalan süre: {otpExpirySec} sn</span>
+                    </span>
+                    <span>
+                      Kalan hak:{' '}
+                      {Math.max(
+                        0,
+                        emailChallenge.maxAttempts - emailChallenge.attempts
+                      )}{' '}
+                      / {emailChallenge.maxAttempts}
+                    </span>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="login-otp"
+                      className="block text-sm font-medium text-ink mb-2"
+                    >
+                      6 haneli doğrulama kodu
+                    </label>
+                    <input
+                      id="login-otp"
+                      ref={otpInputRef}
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      disabled={isVerifyingAndLoggingIn || isDispatchingOtp}
+                      value={otpInput}
+                      onChange={(e) => {
+                        setErrorMessage(null);
+                        setOtpInput(
+                          e.target.value.replace(/\D/g, '').slice(0, 6)
+                        );
+                      }}
+                      placeholder="000000"
+                      className="w-full min-h-[50px] px-4 rounded-md border border-hairline bg-elevated font-mono text-lg tracking-[0.28em] font-semibold text-center text-ink focus:outline-none focus:border-cherry disabled:opacity-60"
+                    />
+                  </div>
+
+                  {otpExpirySec === 0 && (
+                    <p className="text-sm text-stone bg-surface border border-hairline rounded-md px-4 py-3">
+                      Bu kodun süresi doldu. Yukarıdan <strong>Yeni kod gönder</strong> düğmesiyle yeni kod isteyebilirsin.
+                    </p>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={
+                      isVerifyingAndLoggingIn ||
+                      isDispatchingOtp ||
+                      otpInput.length !== 6 ||
+                      otpExpirySec === 0
+                    }
+                    className="w-full min-h-[48px] px-5 rounded-md bg-cherry hover:bg-cherry-hover disabled:opacity-45 text-white text-[15px] font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <span>
+                      {isVerifyingAndLoggingIn
+                        ? 'Giriş yapılıyor...'
+                        : 'Giriş yap'}
+                    </span>
+                    <ArrowRight className="w-4 h-4 shrink-0" />
+                  </button>
+                </form>
+              )}
 
             {errorMessage && (
               <div
                 role="alert"
-                className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 space-y-2.5"
+                className="p-4 rounded-md bg-cherry-soft border border-[#E3C5C9] text-sm text-cherry-hover space-y-3"
               >
-                <div className="flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <div className="flex items-start gap-2.5">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-1" />
                   <span>{errorMessage}</span>
                 </div>
                 {notRegisteredOnSend && (
                   <button
                     type="button"
-                    onClick={() => onSwitchToRegister({ email: sanitizeEmail(email) })}
-                    className="px-3.5 py-2 rounded-lg bg-[#B91C3C] hover:bg-[#9F1239] text-white text-xs font-semibold transition-colors"
+                    onClick={() =>
+                      onSwitchToRegister({ email: sanitizeEmail(email) })
+                    }
+                    className="px-4 py-2 rounded-md bg-cherry hover:bg-cherry-hover text-white text-sm font-semibold transition-colors"
                   >
-                    Bu E-posta ile Yeni Üyelik Oluştur →
+                    Bu e-posta ile üye ol →
                   </button>
                 )}
               </div>
@@ -421,14 +518,14 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
           </div>
         )}
 
-        <div className="pt-4 border-t border-neutral-100 flex items-center justify-between text-xs text-neutral-500">
-          <span>Henüz hesabın yok mu?</span>
+        <div className="pt-6 border-t border-hairline flex items-center justify-between gap-3 text-sm text-stone">
+          <span>İlk kez mi buradasın?</span>
           <button
             type="button"
             onClick={() => onSwitchToRegister()}
-            className="font-semibold text-[#B91C3C] hover:underline"
+            className="font-semibold text-cherry hover:text-cherry-hover underline underline-offset-4"
           >
-            Yeni Üyelik Oluştur
+            Üye ol
           </button>
         </div>
       </div>

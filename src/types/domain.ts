@@ -1,4 +1,4 @@
-import { EncryptedIdentityEnvelope } from '../utils/cryptoVault';
+import type { EncryptedIdentityEnvelope } from '../utils/cryptoVault';
 
 export type QuestionCategory =
   | 'iliski_beklenti'
@@ -64,6 +64,16 @@ export interface UserAnswer {
   excludedRedIds: string[];
 }
 
+export type Gender = 'erkek' | 'kadin';
+
+export type MatchRelationState =
+  | 'none'
+  | 'incoming_request'
+  | 'requested'
+  | 'mutual_unlocked';
+
+export type MatchActionType = 'interested' | 'passed' | 'blocked' | 'withdraw';
+
 export type ContactPlatformChoice = 'whatsapp' | 'instagram' | 'email';
 
 export interface UserSelfProfile {
@@ -75,8 +85,8 @@ export interface UserSelfProfile {
   birthDate: string; // Doğum Tarihi (YYYY-MM-DD - Zorunlu)
   hometown: string; // Nereli Olduğu / Memleket (Zorunlu)
   city: string; // Yaşadığı Şehir (Zorunlu)
-  gender: 'erkek' | 'kadin';
-  lookingFor: 'kadin' | 'erkek';
+  gender: Gender | '';
+  lookingFor: Gender | '';
   age: number;
   heightCm: number;
   bodyType: string;
@@ -102,7 +112,6 @@ export interface UserSelfProfile {
 export interface KvkkConsentRecord {
   generalIlluminationAccepted: boolean;
   specialCategoryExplicitConsent: boolean;
-  zeroRetentionPdfAccepted: boolean;
   trServerTransferAccepted: boolean;
   consentTimestamp?: string;
   consentId?: string;
@@ -112,10 +121,10 @@ export interface CandidateProfile {
   id: string;
   poolCode: string;
   isRealUser?: boolean;
-  relationState?: 'none' | 'requested' | 'mutual_unlocked';
+  relationState?: MatchRelationState;
   firstName: string;
   lastNameInitial: string; // Örn: "Y."
-  gender: 'kadin' | 'erkek';
+  gender: Gender;
   age: number;
   birthYear: number;
   hometown: string; // Nereli olduğu (Örn: "Trabzon", "İzmir", "Kayseri")

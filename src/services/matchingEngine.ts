@@ -1,4 +1,4 @@
-import {
+import type {
   CandidateProfile,
   CategoryScoreBreakdown,
   MatchAnalysisResult,
@@ -233,10 +233,12 @@ export function analyzeCompatibility(
     } else if (
       uOpt === 'prefer_not_to_say' ||
       cOpt === 'prefer_not_to_say' ||
-      uOpt === 'other_custom'
+      uOpt === 'other_custom' ||
+      cOpt === 'other_custom'
     ) {
-      catBucket.points += 76;
-      if (topicBundle) matchedSet.add(topicBundle.main);
+      // Açıklanmayan ("Bahsetmek İstemiyorum") veya serbest metin ("Diğer") cevaplar
+      // nötr puan alır ancak asla "ortak / uyumlu konu" olarak gösterilmez.
+      catBucket.points += 74;
     } else if (candidate.allTraitIds.includes(uOpt)) {
       const userOptLabel = getOptionLabel(q.id, uOpt, ans?.customOtherText);
       catBucket.points += 100;
@@ -313,7 +315,9 @@ export function analyzeCompatibility(
       if (!uActive && !cActive) continue;
 
       catBucket.maxPoints += 35;
-      evaluatedCriteriaCount += 1;
+      if (uActive) {
+        evaluatedCriteriaCount += 1;
+      }
 
       if (fBlock.id === 'f_karsi_giyim_beklentisi') {
         const s1 = scoreClothingExpectation(subSelectedId, cOpt || undefined);
@@ -408,31 +412,31 @@ export function analyzeCompatibility(
   if (overallScore >= 88) {
     tier = 'yuksek_uyum';
     verdictBadge = 'Çok yüksek uyum';
-    topPercentileLabel = 'adaylarınız arasında ilk %2';
-    verdictHeadline = `Yüzde ${overallScore} uyumlu: İlişki beklentiniz ve yaşam ritminiz neredeyse birebir örtüşüyor.`;
+    topPercentileLabel = 'çok güçlü ortak zemin';
+    verdictHeadline = 'Hayata benzer yerlerden bakıyorsunuz.';
     verdictAdvice =
-      'İlişki amacı, iletişim tarzı, alışkanlıklar ve yaşam çizginiz son derece uyumlu.';
+      'Ortak noktalarınızdan birini seçip sohbeti oradan başlatabilirsiniz.';
   } else if (overallScore >= 78) {
     tier = 'ciddi_uyum';
     verdictBadge = 'Yüksek uyum';
-    topPercentileLabel = 'adaylarınız arasında ilk %5';
-    verdictHeadline = `Yüzde ${overallScore} uyumlu: Çok sağlam ve dengeli bir tanışma potansiyeli var.`;
+    topPercentileLabel = 'güçlü ortak zemin';
+    verdictHeadline = 'Pek çok konuda aynı çizgidesiniz.';
     verdictAdvice =
-      'Ana çizgileriniz güçlü biçimde uyuşuyor. Ufak ritim farkları sohbetinize zenginlik katacaktır.';
+      'Sizin için önemli bir konunun günlük hayatta nasıl karşılık bulduğunu konuşabilirsiniz.';
   } else if (overallScore >= 60) {
     tier = 'sans_denenebilir';
     verdictBadge = 'Dengeli uyum';
-    topPercentileLabel = 'adaylarınız arasında ilk %15';
-    verdictHeadline = `Yüzde ${overallScore} uyumlu: Bir kahve içip tanışmaya değer ortak noktalarınız var.`;
+    topPercentileLabel = 'dengeli ortak zemin';
+    verdictHeadline = 'Ortak noktalarınız da var, ayrıştığınız yerler de.';
     verdictAdvice =
-      'Birçok konuda ortak zemin var ancak farklı olduğunuz başlıkları baştan konuşmak faydalı olur.';
+      'Birbirinizin önceliklerini merak ederek başlayabilirsiniz.';
   } else {
     tier = 'dusuk_uyum';
-    verdictBadge = 'Düşük uyum';
-    topPercentileLabel = isBlockedByRedFilter ? 'kırmızı çizgi uyuşmazlığı' : 'düşük kriter uyumu';
-    verdictHeadline = `Yüzde ${overallScore} uyumlu: Seçtiğiniz kırmızı çizgilerde veya temel beklentilerde fark var.`;
+    verdictBadge = 'Farklı öncelikler';
+    topPercentileLabel = isBlockedByRedFilter ? 'kırmızı çizgi uyuşmazlığı' : 'farklı öncelikler';
+    verdictHeadline = 'Bazı konularda farklı düşünüyorsunuz.';
     verdictAdvice =
-      'Kesinlikle istemediğinizi belirttiğiniz kriterlerden en az biri bu adayda mevcut veya yaşam tarzlarınız uzak.';
+      'Sizin için vazgeçilmez olan konuları baştan konuşmak iyi olabilir.';
   }
 
   const firstMessageIdea = `"Selam ${candidate.firstName}! BuDevir'de uyum oranımız %${overallScore} çıkmış.${

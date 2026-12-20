@@ -1,5 +1,6 @@
-import {
+import type {
   ContactPlatformChoice,
+  MatchActionType,
   MatchAnalysisResult,
   UserAnswer,
   UserSelfProfile,
@@ -82,6 +83,13 @@ export async function registerUserOnTurkiyeServer(
       synced: false,
       proofExpired: true,
       errorMessage: 'E-posta doğrulaması eksik veya süresi doldu. Lütfen yeni doğrulama kodu iste.',
+    };
+  }
+
+  if (profile.gender !== 'erkek' && profile.gender !== 'kadin') {
+    return {
+      synced: false,
+      errorMessage: 'Kayıt için cinsiyet seçimi zorunludur.',
     };
   }
 
@@ -237,6 +245,8 @@ export interface LiveLoginResult {
   notRegistered?: boolean;
   proofExpired?: boolean;
   offlineFallback?: boolean;
+  networkError?: boolean;
+  retryable?: boolean;
   profile?: Partial<UserSelfProfile>;
   answers?: Record<string, UserAnswer>;
   errorMessage?: string;
@@ -250,6 +260,8 @@ export async function loginOnTurkiyeServer(
     return {
       ok: false,
       offlineFallback: true,
+      networkError: true,
+      retryable: true,
       errorMessage: 'İnternet bağlantısı yok. Bağlantın geri geldiğinde tekrar dene.',
     };
   }
@@ -272,6 +284,8 @@ export async function loginOnTurkiyeServer(
       return {
         ok: false,
         offlineFallback: resp.status !== 429,
+        networkError: true,
+        retryable: true,
         errorMessage: formatNonJsonHttpError(
           resp.status,
           'Giriş servisine şu an ulaşılamıyor. Lütfen tekrar deneyin.'
@@ -281,10 +295,15 @@ export async function loginOnTurkiyeServer(
 
     const data = await resp.json();
     if (!resp.ok || !data.ok) {
+      const notRegistered = Boolean(data?.notRegistered);
+      const proofExpired = resp.status === 401;
+      const retryable = !notRegistered && !proofExpired && (resp.status >= 500 || resp.status === 429 || resp.status === 408);
       return {
         ok: false,
-        notRegistered: Boolean(data?.notRegistered),
-        proofExpired: resp.status === 401,
+        notRegistered,
+        proofExpired,
+        retryable,
+        networkError: resp.status >= 500,
         errorMessage: data?.error || 'Giriş yapılamadı.',
       };
     }
@@ -301,6 +320,8 @@ export async function loginOnTurkiyeServer(
     return {
       ok: false,
       offlineFallback: true,
+      networkError: true,
+      retryable: true,
       errorMessage: formatNetworkError(
         err,
         'Sunucuya bağlanılamadı. İnternet bağlantınızı kontrol edin.'
@@ -311,7 +332,12 @@ export async function loginOnTurkiyeServer(
 
 export async function restoreSessionFromTurkiyeServer(): Promise<LiveLoginResult> {
   if (isBrowserOffline()) {
-    return { ok: false, offlineFallback: true };
+    return {
+      ok: false,
+      offlineFallback: true,
+      networkError: true,
+      errorMessage: 'İnternet bağlantısı yok. Oturum durumu doğrulanamadı.',
+    };
   }
   try {
     const resp = await fetchWithTimeout(
@@ -326,10 +352,33 @@ export async function restoreSessionFromTurkiyeServer(): Promise<LiveLoginResult
     );
     const contentType = resp.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
-      return { ok: false };
+      if (resp.status === 404 && isLocalDevelopmentHost()) {
+        return { ok: false };
+      }
+      if (resp.status === 401 || resp.status === 403) {
+        return { ok: false };
+      }
+      return {
+        ok: false,
+        networkError: true,
+        errorMessage: formatNonJsonHttpError(
+          resp.status,
+          'Sunucu geçici olarak yanıt vermedi. Oturumunu tekrar kontrol edebilirsin.'
+        ),
+      };
     }
     const data = await resp.json();
-    if (!resp.ok || !data.ok || !data.authenticated) {
+    if (resp.status === 401 || data?.authenticated === false) {
+      return { ok: false };
+    }
+    if (!resp.ok || !data.ok) {
+      return {
+        ok: false,
+        networkError: resp.status >= 500 || resp.status === 429 || resp.status === 408,
+        errorMessage: data?.error || 'Oturum durumu geçici olarak kontrol edilemedi.',
+      };
+    }
+    if (!data.authenticated) {
       return { ok: false };
     }
     return {
@@ -340,8 +389,18 @@ export async function restoreSessionFromTurkiyeServer(): Promise<LiveLoginResult
       profile: data.profile,
       answers: data.answers || {},
     };
-  } catch {
-    return { ok: false };
+  } catch (err) {
+    if (isLocalDevelopmentHost()) {
+      return { ok: false };
+    }
+    return {
+      ok: false,
+      networkError: true,
+      errorMessage: formatNetworkError(
+        err,
+        'Sunucuya ulaşılamadığı için mevcut oturum kontrol edilemedi.'
+      ),
+    };
   }
 }
 
@@ -398,22 +457,44 @@ export async function logoutOnTurkiyeServer(
   }
 }
 
+export interface SaveAnswersResult {
+  ok: boolean;
+  sessionExpired?: boolean;
+  hasIncompleteAnswers?: boolean;
+  sentCount?: number;
+  errorMessage?: string;
+}
+
 export async function saveAnswersOnTurkiyeServer(
   isAuthenticated: boolean | undefined,
   answers: Record<string, UserAnswer>
-): Promise<{ ok: boolean; sessionExpired?: boolean; errorMessage?: string }> {
-  if (!isAuthenticated) return { ok: true };
+): Promise<SaveAnswersResult> {
+  if (!isAuthenticated) return { ok: true, hasIncompleteAnswers: false, sentCount: 0 };
   if (isBrowserOffline()) {
     return {
       ok: false,
       errorMessage: 'İnternet bağlantısı yok. Cevapların kaydedilemedi; bağlantın gelince tekrar dene.',
     };
   }
+  const touchedCount = QUESTIONS.filter((q) => {
+    const a = answers[q.id];
+    if (!a) return false;
+    return Boolean(
+      a.selectedOptionId ||
+        a.customOtherText?.trim() ||
+        (a.excludedRedIds && a.excludedRedIds.length > 0) ||
+        Object.keys(a.followUpSingleAnswers || {}).length > 0 ||
+        Object.keys(a.followUpCustomTexts || {}).length > 0
+    );
+  }).length;
   const answersList = QUESTIONS.map((q) => {
     const a = answers[q.id];
     return a && isSingleQuestionValid(q, a) ? a : null;
   }).filter((a): a is UserAnswer => a !== null);
-  if (answersList.length === 0) return { ok: true };
+  const hasIncompleteAnswers = answersList.length < touchedCount;
+  if (answersList.length === 0) {
+    return { ok: true, sentCount: 0, hasIncompleteAnswers };
+  }
 
   try {
     const resp = await fetchWithTimeout('/api/answers', {
@@ -445,7 +526,11 @@ export async function saveAnswersOnTurkiyeServer(
         errorMessage: data?.error || 'Cevaplar kaydedilemedi.',
       };
     }
-    return { ok: true };
+    return {
+      ok: true,
+      sentCount: answersList.length,
+      hasIncompleteAnswers,
+    };
   } catch (err) {
     return {
       ok: false,
@@ -521,12 +606,13 @@ export async function fetchLiveMatchesFromTurkiyeServer(
 export async function sendMatchActionToTurkiyeServer(
   isAuthenticated: boolean | undefined,
   targetAliasCode: string,
-  action: 'interested' | 'passed' | 'blocked',
+  action: MatchActionType,
   compatibilityScore: number
 ): Promise<{
   ok: boolean;
   sessionExpired?: boolean;
-  status?: 'requested' | 'mutual_unlocked' | 'passed' | 'blocked';
+  alreadyMutual?: boolean;
+  status?: 'requested' | 'mutual_unlocked' | 'passed' | 'blocked' | 'withdrawn';
   unlockedContact?: { platform: ContactPlatformChoice; value: string };
   preferNotToSayTopics?: string[];
   errorMessage?: string;
@@ -567,10 +653,18 @@ export async function sendMatchActionToTurkiyeServer(
 
     const data = await resp.json();
     if (!resp.ok || !data.ok) {
+      const alreadyMutual =
+        resp.status === 409 &&
+        (data?.code === 'already_mutual' ||
+          data?.error === 'already_mutual' ||
+          String(data?.error || '').toLowerCase().includes('karşılıklı'));
       return {
         ok: false,
         sessionExpired: resp.status === 401,
-        errorMessage: data?.error || 'Eşleşme işlemi kaydedilemedi.',
+        alreadyMutual,
+        errorMessage: alreadyMutual
+          ? 'Bu sırada karşılıklı eşleştiniz; istek geri çekilemez.'
+          : data?.error || 'Eşleşme işlemi kaydedilemedi.',
       };
     }
 

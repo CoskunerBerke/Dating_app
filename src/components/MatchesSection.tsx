@@ -1,18 +1,17 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   ContactPlatformChoice,
+  MatchActionType,
   MatchAnalysisResult,
+  MatchRelationState,
   UserSelfProfile,
 } from '../types/domain';
 import {
-  Unlock,
   Phone,
   Instagram,
   Mail,
   ExternalLink,
   RotateCcw,
-  ChevronDown,
-  ChevronUp,
   Copy,
   Check,
   RefreshCw,
@@ -25,6 +24,8 @@ import {
 } from '../utils/security';
 import { formatPreferNotToSayLabel } from '../data/questionsData';
 
+type MatchFilterTab = 'all' | 'incoming' | 'requested' | 'mutual';
+
 interface MatchesSectionProps {
   profile: UserSelfProfile;
   liveMatches: MatchAnalysisResult[];
@@ -34,17 +35,30 @@ interface MatchesSectionProps {
   onRefreshLiveMatches: () => void;
   onSendRealMatchAction: (
     targetAliasCode: string,
-    action: 'interested' | 'passed' | 'blocked',
+    action: MatchActionType,
     compatibilityScore: number
   ) => Promise<{
     ok: boolean;
-    status?: 'requested' | 'mutual_unlocked' | 'passed' | 'blocked';
+    alreadyMutual?: boolean;
+    status?:
+      | 'requested'
+      | 'mutual_unlocked'
+      | 'passed'
+      | 'blocked'
+      | 'withdrawn';
     unlockedContact?: { platform: ContactPlatformChoice; value: string };
     preferNotToSayTopics?: string[];
     errorMessage?: string;
   }>;
   onGoToQuestionnaire: () => void;
 }
+
+const RELATION_PRIORITY: Record<MatchRelationState, number> = {
+  mutual_unlocked: 0,
+  incoming_request: 1,
+  requested: 2,
+  none: 3,
+};
 
 export const MatchesSection: React.FC<MatchesSectionProps> = ({
   profile,
@@ -57,8 +71,9 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
   onGoToQuestionnaire,
 }) => {
   const [showPreviewMode, setShowPreviewMode] = useState(false);
+  const [activeTab, setActiveTab] = useState<MatchFilterTab>('all');
   const [contactRequests, setContactRequests] = useState<
-    Record<string, 'none' | 'requested' | 'mutual_unlocked'>
+    Record<string, MatchRelationState>
   >({});
   const [unlockedLiveContacts, setUnlockedLiveContacts] = useState<
     Record<string, { platform: ContactPlatformChoice; value: string }>
@@ -67,24 +82,34 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
     Record<string, string[]>
   >({});
   const [busyById, setBusyById] = useState<Record<string, boolean>>({});
-  const [actionErrorById, setActionErrorById] = useState<Record<string, string>>({});
-  const [livePassedIds, setLivePassedIds] = useState<Record<string, 'passed' | 'blocked'>>({});
-  const [previewPassedIds, setPreviewPassedIds] = useState<Record<string, 'passed' | 'blocked'>>({});
-  const [expandedDetailIds, setExpandedDetailIds] = useState<Record<string, boolean>>({});
-  const [pendingBlockConfirmId, setPendingBlockConfirmId] = useState<string | null>(null);
+  const [actionErrorById, setActionErrorById] = useState<
+    Record<string, string>
+  >({});
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [livePassedIds, setLivePassedIds] = useState<
+    Record<string, 'passed' | 'blocked'>
+  >({});
+  const [previewPassedIds, setPreviewPassedIds] = useState<
+    Record<string, 'passed' | 'blocked'>
+  >({});
+  const [pendingBlockConfirmId, setPendingBlockConfirmId] = useState<
+    string | null
+  >(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
   // Filtreler
   const [hideRedBlocked, setHideRedBlocked] = useState(true);
   const [selectedCityFilter, setSelectedCityFilter] = useState<string>('ALL');
-  const [sortBy, setSortBy] = useState<'score' | 'age'>('score');
+  const [sortBy, setSortBy] = useState<'priority' | 'score' | 'age'>(
+    'priority'
+  );
 
   const isUsingPreview = showPreviewMode;
   const activePool = isUsingPreview ? previewMatches : liveMatches;
   const activePassedIds = isUsingPreview ? previewPassedIds : livePassedIds;
 
-  // Canlı liste sunucudan yenilendiğinde bayat yerel iletişim/durum/hata önbelleğini temizle
+  // Canlı liste sunucudan yenilendiğinde yerel geçici durumları tazele
   useEffect(() => {
     setUnlockedLiveContacts({});
     setUnlockedPreferNotToSayById({});
@@ -92,7 +117,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
     setActionErrorById({});
     setPendingBlockConfirmId(null);
     setContactRequests((prev) => {
-      const next: Record<string, 'none' | 'requested' | 'mutual_unlocked'> = {};
+      const next: Record<string, MatchRelationState> = {};
       for (const [k, v] of Object.entries(prev)) {
         if (!k.startsWith('UYE-')) next[k] = v;
       }
@@ -107,6 +132,12 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
       }
     };
   }, []);
+
+  const resolveRelationState = (item: MatchAnalysisResult): MatchRelationState => {
+    const localOverride = contactRequests[item.candidate.id];
+    if (localOverride !== undefined) return localOverride;
+    return item.candidate.relationState || 'none';
+  };
 
   const availableCities = useMemo(() => {
     const cities = Array.from(new Set(activePool.map((m) => m.candidate.city)));
@@ -123,20 +154,72 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
     [activePool, activePassedIds]
   );
 
+  const baseFilteredPool = useMemo(
+    () =>
+      nonPassedPool.filter((m) => {
+        if (hideRedBlocked && m.isBlockedByRedFilter) return false;
+        if (
+          effectiveCityFilter !== 'ALL' &&
+          m.candidate.city !== effectiveCityFilter
+        ) {
+          return false;
+        }
+        return true;
+      }),
+    [nonPassedPool, hideRedBlocked, effectiveCityFilter]
+  );
+
+  const incomingCount = useMemo(
+    () =>
+      baseFilteredPool.filter(
+        (m) => resolveRelationState(m) === 'incoming_request'
+      ).length,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [baseFilteredPool, contactRequests]
+  );
+  const requestedCount = useMemo(
+    () =>
+      baseFilteredPool.filter((m) => resolveRelationState(m) === 'requested')
+        .length,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [baseFilteredPool, contactRequests]
+  );
+  const mutualCount = useMemo(
+    () =>
+      baseFilteredPool.filter(
+        (m) => resolveRelationState(m) === 'mutual_unlocked'
+      ).length,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [baseFilteredPool, contactRequests]
+  );
+
+  const effectiveTab: MatchFilterTab =
+    (activeTab === 'incoming' && incomingCount === 0) ||
+    (activeTab === 'requested' && requestedCount === 0) ||
+    (activeTab === 'mutual' && mutualCount === 0)
+      ? 'all'
+      : activeTab;
+
   const visibleMatches = useMemo(() => {
-    const filtered = nonPassedPool.filter((m) => {
-      if (hideRedBlocked && m.isBlockedByRedFilter) return false;
-      if (effectiveCityFilter !== 'ALL' && m.candidate.city !== effectiveCityFilter) {
-        return false;
-      }
+    const byTab = baseFilteredPool.filter((m) => {
+      const state = resolveRelationState(m);
+      if (effectiveTab === 'incoming') return state === 'incoming_request';
+      if (effectiveTab === 'requested') return state === 'requested';
+      if (effectiveTab === 'mutual') return state === 'mutual_unlocked';
       return true;
     });
 
-    return [...filtered].sort((a, b) => {
+    return [...byTab].sort((a, b) => {
       if (sortBy === 'age') return a.candidate.age - b.candidate.age;
-      return b.overallScore - a.overallScore;
+      if (sortBy === 'score') return b.overallScore - a.overallScore;
+      const pa = RELATION_PRIORITY[resolveRelationState(a)];
+      const pb = RELATION_PRIORITY[resolveRelationState(b)];
+      if (pa !== pb) return pa - pb;
+      if (b.overallScore !== a.overallScore) return b.overallScore - a.overallScore;
+      return a.candidate.id.localeCompare(b.candidate.id, 'tr');
     });
-  }, [nonPassedPool, hideRedBlocked, effectiveCityFilter, sortBy]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [baseFilteredPool, effectiveTab, sortBy, contactRequests]);
 
   const blockedCount = nonPassedPool.filter((m) => m.isBlockedByRedFilter).length;
   const passedOrBlockedCount = Object.keys(previewPassedIds).length;
@@ -153,6 +236,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
   const handleRequestContact = async (item: MatchAnalysisResult) => {
     const { candidate, overallScore } = item;
     setActionErrorById((prev) => ({ ...prev, [candidate.id]: '' }));
+    setPendingBlockConfirmId(null);
 
     if (candidate.isRealUser) {
       setCardBusy(candidate.id, true);
@@ -169,7 +253,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
           }));
           return;
         }
-        const nextStatus =
+        const nextStatus: MatchRelationState =
           resp.status === 'mutual_unlocked' ? 'mutual_unlocked' : 'requested';
         setContactRequests((prev) => ({
           ...prev,
@@ -196,6 +280,51 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
     setContactRequests((prev) => ({
       ...prev,
       [candidate.id]: 'requested',
+    }));
+  };
+
+  const handleWithdrawRequest = async (item: MatchAnalysisResult) => {
+    const { candidate, overallScore } = item;
+    setActionErrorById((prev) => ({ ...prev, [candidate.id]: '' }));
+    setPendingBlockConfirmId(null);
+
+    if (candidate.isRealUser) {
+      setCardBusy(candidate.id, true);
+      try {
+        const resp = await onSendRealMatchAction(
+          candidate.poolCode,
+          'withdraw',
+          overallScore
+        );
+        if (!resp.ok) {
+          if (resp.alreadyMutual) {
+            setStatusNotice(
+              resp.errorMessage ||
+                'Bu sırada karşılıklı eşleştiniz; istek geri çekilemez.'
+            );
+            return;
+          }
+          setActionErrorById((prev) => ({
+            ...prev,
+            [candidate.id]:
+              resp.errorMessage ||
+              'İstek geri çekilemedi. Bağlantını kontrol edip tekrar dene.',
+          }));
+          return;
+        }
+        setContactRequests((prev) => ({
+          ...prev,
+          [candidate.id]: 'none',
+        }));
+      } finally {
+        setCardBusy(candidate.id, false);
+      }
+      return;
+    }
+
+    setContactRequests((prev) => ({
+      ...prev,
+      [candidate.id]: 'none',
     }));
   };
 
@@ -270,127 +399,172 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
   const resetAllFilters = () => {
     setHideRedBlocked(false);
     setSelectedCityFilter('ALL');
+    setActiveTab('all');
     if (isUsingPreview) {
       setPreviewPassedIds({});
     }
   };
 
   return (
-    <section className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-10 animate-section-enter space-y-6">
-      {/* Kullanıcının Kendi Profil Özeti */}
-      <div className="bg-white rounded-lg border border-[#E4E4E7] px-5 py-4 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3.5">
-          <div className="w-10 h-10 rounded-md bg-[#111113] text-[#F7F7F9] font-serif font-bold flex items-center justify-center text-lg shrink-0">
-            {profile.firstName ? profile.firstName[0].toLocaleUpperCase('tr-TR') : 'B'}
-          </div>
-          <div>
-            <div className="text-sm font-semibold text-[#111113]">
-              {profile.firstName}{' '}
-              {profile.lastName ? `${profile.lastName[0].toLocaleUpperCase('tr-TR')}.` : ''} ·{' '}
-              {profile.age} yaş · {profile.city} (Aslen {profile.hometown})
-            </div>
-            <div className="text-xs text-[#71717A] mt-0.5">
-              E-posta doğrulandı · 9 soru tamamlandı
-            </div>
-          </div>
-        </div>
-
+    <section className="max-w-3xl mx-auto px-5 sm:px-6 py-8 sm:py-12 animate-section-enter space-y-8">
+      {/* Üye Bağlam Satırı */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-5 border-b border-hairline text-sm text-stone">
+        <span>
+          <strong className="text-ink font-medium">{profile.firstName}</strong> ·{' '}
+          {profile.age} yaş · {profile.city} (Aslen {profile.hometown})
+        </span>
         <button
           type="button"
           onClick={onGoToQuestionnaire}
-          className="px-3.5 py-2 rounded-md border border-[#D4D4D8] bg-white hover:border-[#111113] text-[#3F3F46] text-xs font-semibold whitespace-nowrap transition-colors shrink-0"
+          className="text-sm font-medium text-ink hover:text-cherry underline underline-offset-4 decoration-hairline hover:decoration-cherry whitespace-nowrap transition-colors"
         >
-          Soruları Düzenle
+          9 soruyu düzenle
         </button>
       </div>
 
-      {/* Örnek Profil Modu Şeffaf Bilgilendirme Bandı */}
+      {/* Örnek Profil Önizleme Bildirimi */}
       {isUsingPreview && (
-        <div className="px-4 py-3 rounded-md bg-[#F8F8FA] border border-[#D4D4D8] flex flex-wrap items-center justify-between gap-3 text-xs text-[#52525B]">
+        <div className="px-4 py-3.5 rounded-md bg-surface border border-hairline flex flex-wrap items-center justify-between gap-3 text-sm text-stone">
           <span>
-            Şu an örnek profilleri inceliyorsun. Gerçek üyeler kayıt oldukça canlı havuzda listelenir.
+            Örnek profil önizlemesini görüntülüyorsun. Gerçek üyeler katıldıkça canlı aday listesinde görünür.
           </span>
           <button
             type="button"
             onClick={() => {
               setShowPreviewMode(false);
               setSelectedCityFilter('ALL');
+              setActiveTab('all');
               onRefreshLiveMatches();
             }}
-            className="font-semibold text-[#B91C3C] hover:underline whitespace-nowrap"
+            className="font-semibold text-cherry hover:text-cherry-hover underline underline-offset-4 whitespace-nowrap"
           >
-            Canlı Üye Havuzuna Dön
+            Adaylara dön
           </button>
         </div>
       )}
 
-      {/* Başlık ve Filtre Satırı */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-[#E4E4E7] pb-5">
-        <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#B91C3C]">
-            {isUsingPreview ? 'Örnek Profil Önizlemesi' : 'Adım 03 · Canlı Adaylar'}
-          </p>
-          <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#111113] mt-1">
-            Sana Uyumlu Adaylar
+      {/* Başlık */}
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-baseline justify-between gap-3">
+          <h1 className="font-serif font-medium text-[30px] sm:text-[38px] text-ink leading-[1.15] tracking-[-0.02em]">
+            {isUsingPreview ? 'Örnek profiller' : 'Adaylar'}
           </h1>
-          <p className="text-xs text-[#71717A] mt-1">
-            {!isUsingPreview && isLoadingLive
-              ? 'Canlı üye listesi güncelleniyor...'
-              : `${visibleMatches.length} aday listeleniyor · 9 soru ve kırmızı çizgi tercihlerine göre sıralandı`}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
           {!isUsingPreview && profile.serverAuthenticated && (
             <button
               type="button"
               disabled={isLoadingLive}
               onClick={onRefreshLiveMatches}
-              className="px-3 py-2 rounded-md border border-[#D4D4D8] bg-white hover:border-[#111113] text-[#3F3F46] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+              className="inline-flex items-center gap-1.5 text-sm font-medium text-stone hover:text-ink disabled:opacity-50 transition-colors"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 ${isLoadingLive ? 'animate-spin' : ''}`}
               />
-              <span>Yenile</span>
+              <span>{isLoadingLive ? 'Güncelleniyor...' : 'Yenile'}</span>
             </button>
           )}
+        </div>
+        <p className="text-[15px] text-stone leading-[1.6]">
+          Ortak noktalarınızı keşfedin, tanışmak istediğiniz kişilere karar verin.
+        </p>
+      </div>
 
-          {(isUsingPreview ? activePool.length > 0 : nonPassedPool.length > 0) && (
-            <>
-              <div className="inline-flex border border-[#D4D4D8] rounded-md bg-white overflow-hidden">
+      {/* Durum Sekmeleri ve Filtreler */}
+      {(isUsingPreview ? activePool.length > 0 : nonPassedPool.length > 0) && (
+        <div className="space-y-4">
+          {/* Alt Çizgili Durum Sekmeleri */}
+          {(incomingCount > 0 || requestedCount > 0 || mutualCount > 0) && (
+            <div
+              role="tablist"
+              aria-label="Aday filtreleri"
+              className="flex items-center gap-6 border-b border-hairline overflow-x-auto"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveTab === 'all'}
+                onClick={() => setActiveTab('all')}
+                className={`pb-3 text-[15px] border-b-2 whitespace-nowrap transition-colors ${
+                  effectiveTab === 'all'
+                    ? 'border-cherry text-cherry font-semibold'
+                    : 'border-transparent text-stone hover:text-ink font-medium'
+                }`}
+              >
+                Tümü ({baseFilteredPool.length})
+              </button>
+
+              {incomingCount > 0 && (
                 <button
                   type="button"
-                  onClick={() => setHideRedBlocked(true)}
-                  className={`px-3 py-2 text-xs font-semibold transition-colors ${
-                    hideRedBlocked || blockedCount === 0
-                      ? 'bg-[#111113] text-white'
-                      : 'text-[#52525B] hover:text-[#111113]'
+                  role="tab"
+                  aria-selected={effectiveTab === 'incoming'}
+                  onClick={() => setActiveTab('incoming')}
+                  className={`pb-3 text-[15px] border-b-2 whitespace-nowrap transition-colors ${
+                    effectiveTab === 'incoming'
+                      ? 'border-cherry text-cherry font-semibold'
+                      : 'border-transparent text-stone hover:text-ink font-medium'
                   }`}
                 >
-                  Uygunlar ({nonPassedPool.length - blockedCount})
+                  Gelen İstekler ({incomingCount})
                 </button>
-                {blockedCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setHideRedBlocked(false)}
-                    className={`px-3 py-2 text-xs font-semibold border-l border-[#D4D4D8] transition-colors ${
-                      !hideRedBlocked
-                        ? 'bg-[#111113] text-white'
-                        : 'text-[#52525B] hover:text-[#111113]'
-                    }`}
-                  >
-                    Tümü ({nonPassedPool.length})
-                  </button>
-                )}
-              </div>
+              )}
+
+              {requestedCount > 0 && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={effectiveTab === 'requested'}
+                  onClick={() => setActiveTab('requested')}
+                  className={`pb-3 text-[15px] border-b-2 whitespace-nowrap transition-colors ${
+                    effectiveTab === 'requested'
+                      ? 'border-cherry text-cherry font-semibold'
+                      : 'border-transparent text-stone hover:text-ink font-medium'
+                  }`}
+                >
+                  Gönderilenler ({requestedCount})
+                </button>
+              )}
+
+              {mutualCount > 0 && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={effectiveTab === 'mutual'}
+                  onClick={() => setActiveTab('mutual')}
+                  className={`pb-3 text-[15px] border-b-2 whitespace-nowrap transition-colors ${
+                    effectiveTab === 'mutual'
+                      ? 'border-cherry text-cherry font-semibold'
+                      : 'border-transparent text-stone hover:text-ink font-medium'
+                  }`}
+                >
+                  Eşleşmeler ({mutualCount})
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Şehir & Sıralama Kontrolleri */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              {blockedCount > 0 && (
+                <button
+                  type="button"
+                  aria-pressed={!hideRedBlocked}
+                  onClick={() => setHideRedBlocked((prev) => !prev)}
+                  className="min-h-[40px] px-3.5 rounded-md border border-hairline bg-elevated hover:border-ink text-sm text-ink transition-colors"
+                >
+                  {hideRedBlocked
+                    ? `Kırmızı çizgi dışındakileri de göster (+${blockedCount})`
+                    : 'Sadece uygunları göster'}
+                </button>
+              )}
 
               <select
                 aria-label="Şehir filtresi"
                 value={effectiveCityFilter}
                 onChange={(e) => setSelectedCityFilter(e.target.value)}
-                className="px-3 py-2 rounded-md text-base sm:text-xs font-semibold border border-[#D4D4D8] bg-white text-[#3F3F46] focus:outline-none focus:border-[#111113]"
+                className="min-h-[40px] px-3.5 rounded-md text-sm border border-hairline bg-elevated text-ink focus:outline-none focus:border-ink"
               >
-                <option value="ALL">Tüm Şehirler</option>
+                <option value="ALL">Tüm şehirler</option>
                 {availableCities.map((city) => (
                   <option key={city} value={city}>
                     {city}
@@ -401,113 +575,138 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
               <select
                 aria-label="Sıralama"
                 value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as 'score' | 'age')}
-                className="px-3 py-2 rounded-md text-base sm:text-xs font-semibold border border-[#D4D4D8] bg-white text-[#3F3F46] focus:outline-none focus:border-[#111113]"
+                onChange={(e) =>
+                  setSortBy(e.target.value as 'priority' | 'score' | 'age')
+                }
+                className="min-h-[40px] px-3.5 rounded-md text-sm border border-hairline bg-elevated text-ink focus:outline-none focus:border-ink"
               >
-                <option value="score">En Yüksek Uyum</option>
-                <option value="age">Yaşa Göre</option>
+                <option value="priority">Öncelikli sıralama</option>
+                <option value="score">En yüksek uyum</option>
+                <option value="age">Yaşa göre</option>
               </select>
+            </div>
 
-              {passedOrBlockedCount > 0 && isUsingPreview && (
-                <button
-                  type="button"
-                  onClick={() => setPreviewPassedIds({})}
-                  className="px-3 py-2 rounded-md text-xs font-semibold border border-[#D4D4D8] bg-white text-[#3F3F46] inline-flex items-center gap-1 hover:border-[#111113]"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Geri Al ({passedOrBlockedCount})</span>
-                </button>
-              )}
-            </>
-          )}
+            {passedOrBlockedCount > 0 && isUsingPreview && (
+              <button
+                type="button"
+                onClick={() => setPreviewPassedIds({})}
+                className="inline-flex items-center gap-1.5 text-sm font-medium text-stone hover:text-ink"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Geçilenleri geri al ({passedOrBlockedCount})</span>
+              </button>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
-      {liveError && !isUsingPreview && (
-        <div className="p-4 rounded-md bg-[#FDF2F2] border border-[#F2CACA] text-xs text-[#991B1B] flex items-center justify-between gap-3">
-          <span>{liveError}</span>
+      {/* Eşzamanlı Karşılıklı Eşleşme Bildirimi (409 already_mutual sonrası) */}
+      {statusNotice && !isUsingPreview && (
+        <div
+          role="status"
+          className="p-4 rounded-md bg-forest-soft border border-[#C9DBD1] text-sm text-forest flex flex-wrap items-center justify-between gap-3"
+        >
+          <span>{statusNotice}</span>
           <button
             type="button"
-            onClick={onRefreshLiveMatches}
-            className="font-semibold underline shrink-0"
+            onClick={() => setStatusNotice(null)}
+            className="font-medium underline underline-offset-4 shrink-0"
           >
-            Tekrar Dene
+            Tamam
           </button>
         </div>
       )}
 
-      {/* Yükleniyor Durumu */}
+      {/* Canlı Liste Hatası */}
+      {liveError && !isUsingPreview && (
+        <div
+          role="alert"
+          className="p-4 rounded-md bg-cherry-soft border border-[#E3C5C9] text-sm text-cherry-hover flex flex-wrap items-center justify-between gap-3"
+        >
+          <span className="inline-flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{liveError}</span>
+          </span>
+          <button
+            type="button"
+            onClick={onRefreshLiveMatches}
+            className="font-semibold underline underline-offset-4 shrink-0"
+          >
+            Tekrar dene
+          </button>
+        </div>
+      )}
+
+      {/* Yükleniyor / Boş Durumlar / Tek Sütun Editoryal Liste */}
       {!isUsingPreview && isLoadingLive && liveMatches.length === 0 ? (
-        <div className="bg-white rounded-lg border border-[#E4E4E7] p-10 text-center space-y-2">
-          <RefreshCw className="w-5 h-5 text-[#B91C3C] animate-spin mx-auto" />
-          <p className="text-sm font-semibold text-[#111113]">
-            Sana uyumlu canlı adaylar hazırlanıyor...
+        <div className="py-16 text-center space-y-2 border-y border-hairline">
+          <p className="font-serif text-xl font-medium text-ink">
+            Adaylar hazırlanıyor...
           </p>
-          <p className="text-xs text-[#71717A]">
-            9 soru ve kırmızı çizgi tercihlerin sunucuda güvenle değerlendiriliyor.
+          <p className="text-sm text-stone">
+            9 soru ve kırmızı çizgi tercihlerin sunucuda değerlendiriliyor.
           </p>
         </div>
       ) : !isUsingPreview && nonPassedPool.length === 0 && !liveError ? (
-        <div className="bg-white rounded-lg border border-[#E4E4E7] p-8 sm:p-12 text-center max-w-2xl mx-auto space-y-4">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#B91C3C]">
-            Canlı Üye Havuzu · Bu devirde bulmak zor.
-          </p>
-          <h2 className="font-serif text-2xl font-bold text-[#111113]">
+        <div className="py-14 border-y border-hairline space-y-5 max-w-xl">
+          <h2 className="font-serif font-medium text-[26px] sm:text-[30px] text-ink leading-snug">
             {liveMatches.length > 0
-              ? 'Şu an bekleyen yeni aday kalmadı'
-              : 'Tercihlerine uyan ilk üyeler bekleniyor'}
+              ? 'Şu anda gösterebileceğimiz yeni bir aday kalmadı.'
+              : 'Tercihlerine uyan ilk üyeler bekleniyor.'}
           </h2>
-          <p className="text-xs sm:text-sm text-[#52525B] leading-relaxed max-w-lg mx-auto">
-            Bu devirde iyi bir insan bulmak zor — profilin, 9 soru yanıtların ve kırmızı çizgilerin kaydedildi. Kriterlerine uyan gerçek üyeler katıldıkça burada listelenecek. Dilersen sistemin nasıl çalıştığını görmek için örnek profilleri inceleyebilirsin.
+          <p className="text-[15px] text-stone leading-[1.65]">
+            Profilin, dokuz soru yanıtın ve kırmızı çizgilerin kaydedildi. Kriterlerine uyan gerçek üyeler katıldıkça burada listelenecek. Dilersen uygulamanın nasıl işlediğini görmek için örnek profillere göz atabilirsin.
           </p>
-          <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
+          <div className="flex flex-wrap items-center gap-4 pt-1">
             {profile.serverAuthenticated && (
               <button
                 type="button"
                 onClick={onRefreshLiveMatches}
-                className="px-5 py-2.5 rounded-md bg-[#B91C3C] hover:bg-[#9F1239] text-white text-xs font-semibold inline-flex items-center gap-2 transition-colors"
+                className="min-h-[48px] px-6 rounded-md bg-cherry hover:bg-cherry-hover text-white text-sm font-semibold inline-flex items-center gap-2 transition-colors"
               >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>Listeyi Yenile</span>
+                <RefreshCw className="w-4 h-4" />
+                <span>Listeyi yenile</span>
               </button>
             )}
             <button
               type="button"
               onClick={() => {
                 setSelectedCityFilter('ALL');
+                setActiveTab('all');
                 setShowPreviewMode(true);
               }}
-              className="px-5 py-2.5 rounded-md border border-[#111113] text-[#111113] hover:bg-[#111113] hover:text-white text-xs font-semibold transition-colors"
+              className="min-h-[48px] px-5 rounded-md border border-ink text-ink hover:bg-ink hover:text-paper text-sm font-semibold transition-colors"
             >
-              Örnek Profilleri İncele
+              Örnek profilleri incele
             </button>
           </div>
         </div>
-      ) : visibleMatches.length === 0 && !isLoadingLive && (!liveError || isUsingPreview) ? (
-        <div className="bg-white rounded-lg border border-[#E4E4E7] p-10 text-center space-y-3">
-          <p className="font-serif text-lg font-bold text-[#111113]">
+      ) : visibleMatches.length === 0 &&
+        !isLoadingLive &&
+        (!liveError || isUsingPreview) ? (
+        <div className="py-14 border-y border-hairline space-y-4">
+          <p className="font-serif text-xl font-medium text-ink">
             Seçtiğin filtrelere uyan aday bulunamadı.
           </p>
-          <p className="text-xs sm:text-sm text-[#52525B] max-w-md mx-auto">
+          <p className="text-sm text-stone">
             Şehir veya kırmızı çizgi filtrelerini sıfırlayarak diğer adayları görebilirsin.
           </p>
           <button
             type="button"
             onClick={resetAllFilters}
-            className="px-5 py-2.5 rounded-md bg-[#111113] hover:bg-[#27272A] text-white text-xs font-semibold transition-colors"
+            className="min-h-[44px] px-5 rounded-md border border-ink text-ink hover:bg-ink hover:text-paper text-sm font-semibold transition-colors"
           >
-            Filtreleri Sıfırla
+            Filtreleri sıfırla
           </button>
         </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+      ) : visibleMatches.length > 0 ? (
+        <div className="divide-y divide-hairline border-t border-hairline">
           {visibleMatches.map((item) => {
             const {
               candidate,
               overallScore,
               isBlockedByRedFilter,
               blockedReasons,
-              verdictBadge,
               topPercentileLabel,
               commonInterests,
               matchedTopicsWithStar,
@@ -517,14 +716,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
               firstMessageIdea,
             } = item;
 
-            const serverState = candidate.relationState || 'none';
-            const localState = contactRequests[candidate.id] || 'none';
-            const reqState =
-              serverState === 'mutual_unlocked' || localState === 'mutual_unlocked'
-                ? 'mutual_unlocked'
-                : serverState === 'requested' || localState === 'requested'
-                ? 'requested'
-                : 'none';
+            const reqState = resolveRelationState(item);
             const liveUnlocked = unlockedLiveContacts[candidate.id];
             const effectivePlatform =
               liveUnlocked?.platform || candidate.preferredContactPlatform;
@@ -541,457 +733,613 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                 ? liveUnlocked.value
                 : candidate.emailAddress;
 
-            const isDetailExpanded = Boolean(expandedDetailIds[candidate.id]);
             const isBusy = Boolean(busyById[candidate.id]);
             const rowActionError = actionErrorById[candidate.id];
 
-            const safeWaUrl = effectiveWhatsapp
-              ? buildSafeContactUrl('whatsapp', effectiveWhatsapp)
-              : '';
-            const safeIgUrl = effectiveInstagram
-              ? buildSafeContactUrl('instagram', effectiveInstagram)
-              : '';
-            const safeEmailUrl = effectiveEmail
-              ? buildSafeContactUrl('email', effectiveEmail)
-              : '';
+            // SADECE gerçek kullanıcılar için dış iletişim URL'si üret (demo güvenliği!)
+            const safeWaUrl =
+              candidate.isRealUser && effectiveWhatsapp
+                ? buildSafeContactUrl('whatsapp', effectiveWhatsapp)
+                : '';
+            const safeIgUrl =
+              candidate.isRealUser && effectiveInstagram
+                ? buildSafeContactUrl('instagram', effectiveInstagram)
+                : '';
+            const safeEmailUrl =
+              candidate.isRealUser && effectiveEmail
+                ? buildSafeContactUrl('email', effectiveEmail)
+                : '';
 
             return (
               <article
                 key={candidate.id}
-                className="bg-white rounded-lg border border-[#E4E4E7] p-4 sm:p-6 flex flex-col justify-between transition-colors hover:border-[#A1A1AA]"
+                className="py-8 sm:py-10 space-y-5"
               >
-                <div>
-                  {/* Üst Satır: Sol (İsim & Bilgiler) | Sağ (% Uyum) */}
-                  <div className="flex items-start justify-between gap-4 pb-4 border-b border-[#ECECF0]">
-                    <div className="min-w-0">
-                      <h2 className="font-serif text-2xl font-bold text-[#111113] leading-tight">
-                        {candidate.firstName}
-                      </h2>
-                      <p className="text-xs sm:text-[13px] text-[#52525B] leading-relaxed mt-1">
-                        {candidate.age} yaş · {candidate.heightCm} cm ·{' '}
-                        {candidate.bodyType} · {candidate.city} (Aslen{' '}
-                        {candidate.hometown})
-                        {candidate.profession && candidate.profession !== 'Üye'
-                          ? ` · ${candidate.profession}`
-                          : ''}
-                      </p>
-                    </div>
-
-                    <div className="text-right shrink-0">
-                      <span
-                        className={`font-mono text-2xl sm:text-3xl font-bold leading-none block ${
-                          isBlockedByRedFilter
-                            ? 'text-[#991B1B]'
-                            : overallScore >= 78
-                            ? 'text-[#047857]'
-                            : 'text-[#8C5B1A]'
-                        }`}
-                      >
-                        %{overallScore}
-                      </span>
-                      <span className="text-xs font-semibold text-[#111113] block mt-1">
-                        {verdictBadge}
-                      </span>
-                      <span className="text-[11px] text-[#71717A] block">
-                        {topPercentileLabel}
-                      </span>
-                    </div>
+                {/* Durum Satırı (Varsa — Sakin Cümle Düzeni) */}
+                {reqState === 'incoming_request' && (
+                  <div className="border-l-2 border-cherry pl-3.5 py-0.5 text-sm font-medium text-cherry">
+                    Sana tanışma isteği gönderdi.
                   </div>
-
-                  {/* Kırmızı Çizgi Uyarısı */}
-                  {isBlockedByRedFilter && blockedReasons.length > 0 && (
-                    <div className="mt-4 p-3 rounded-md bg-[#FDF7F7] border-l-2 border-[#991B1B] text-xs text-[#7F1D1D]">
-                      <strong className="text-[#991B1B] block mb-0.5">
-                        Kırmızı Çizgi Uyuşmazlığı
-                      </strong>
-                      {blockedReasons[0]}
-                    </div>
-                  )}
-
-                  {/* Kişisel Kısa Tanıtım (İsteğe Bağlı Bio) */}
-                  {candidate.shortIntro && candidate.shortIntro.trim().length > 0 && (
-                    <p className="mt-4 text-xs sm:text-[13px] text-[#3F3B36] leading-relaxed bg-[#F8F8FA] border-l-2 border-[#D4D4D8] pl-3 py-2 rounded-r whitespace-pre-line break-words">
-                      {candidate.shortIntro}
-                    </p>
-                  )}
-
-                  {/* Kişisel Özellikler */}
-                  {candidate.characterTraits.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 mt-4">
-                      {candidate.characterTraits.map((trait) => (
-                        <span
-                          key={trait}
-                          className="px-2.5 py-1 rounded border border-[#E5E7EB] bg-[#F8F8FA] text-[#3F3F46] text-xs"
-                        >
-                          {trait}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Ortak İlgi Alanları */}
-                  <div className="mt-4">
-                    <h3 className="text-xs font-semibold text-[#111113] mb-2">
-                      Ortak ilgi alanları ({commonInterests.length})
-                    </h3>
-                    {commonInterests.length > 0 ? (
-                      <div className="flex flex-wrap gap-1.5">
-                        {commonInterests.map((interest) => (
-                          <span
-                            key={interest}
-                            className="px-2.5 py-1 rounded border border-[#FECDD3] bg-[#FFF1F2] text-[#B91C3C] text-xs font-medium"
-                          >
-                            {interest}
-                          </span>
-                        ))}
-                      </div>
-                    ) : (
-                      <p className="text-xs text-[#71717A]">
-                        {candidate.interests.length > 0
-                          ? `İlgi alanları: ${candidate.interests.slice(0, 4).join(', ')}`
-                          : 'Ortak ilgi alanı bilgisi henüz girilmedi.'}
-                      </p>
-                    )}
+                )}
+                {reqState === 'mutual_unlocked' && (
+                  <div className="border-l-2 border-forest pl-3.5 py-0.5 text-sm font-medium text-forest">
+                    Karşılıklı olarak tanışmak istediniz · İletişim açık.
                   </div>
-
-                  {/* Uyumlu & Farklı Konular */}
-                  {matchedTopicsWithStar.length > 0 && (
-                    <div className="mt-4 text-xs leading-relaxed text-[#3F3F46]">
-                      <strong className="text-[#B91C3C] font-semibold">
-                        Uyumlu konular:{' '}
-                      </strong>
-                      <span>{matchedTopicsWithStar.join(', ')}</span>
-                    </div>
-                  )}
-
-                  {differingTopicsWithStar.length > 0 && (
-                    <div className="mt-2 text-xs leading-relaxed text-[#3F3F46]">
-                      <strong className="text-[#8C5B1A] font-semibold">
-                        Farklı konular:{' '}
-                      </strong>
-                      <span>{differingTopicsWithStar.join(', ')}</span>
-                    </div>
-                  )}
-
-                  {/* Detaylı Uyum Analizi */}
-                  <div className="mt-4">
-                    <button
-                      type="button"
-                      aria-expanded={isDetailExpanded}
-                      onClick={() =>
-                        setExpandedDetailIds((prev) => ({
-                          ...prev,
-                          [candidate.id]: !prev[candidate.id],
-                        }))
-                      }
-                      className="text-xs font-semibold text-[#52525B] hover:text-[#111113] inline-flex items-center gap-1"
-                    >
-                      <span>
-                        {isDetailExpanded
-                          ? 'Kategori uyumunu gizle'
-                          : 'Kategori uyumunu incele'}
-                      </span>
-                      {isDetailExpanded ? (
-                        <ChevronUp className="w-3.5 h-3.5" />
-                      ) : (
-                        <ChevronDown className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-
-                    {isDetailExpanded && (
-                      <div className="mt-3 p-3.5 rounded-md bg-[#F8F8FA] border border-[#E5E7EB] space-y-2.5 animate-section-enter">
-                        {categoryScores.map((cat) => (
-                          <div key={cat.category} className="space-y-1">
-                            <div className="flex items-center justify-between text-[11px] font-medium text-[#3F3F46]">
-                              <span>{cat.label}</span>
-                              <span className="font-mono font-semibold text-[#111113]">
-                                %{cat.score}
-                              </span>
-                            </div>
-                            <div className="w-full h-1 bg-[#E5E7EB] overflow-hidden">
-                              <div
-                                className={`h-full transition-all duration-300 ${
-                                  cat.score >= 75
-                                    ? 'bg-[#B91C3C]'
-                                    : cat.score >= 55
-                                    ? 'bg-[#A1732E]'
-                                    : 'bg-[#991B1B]'
-                                }`}
-                                style={{ width: `${cat.score}%` }}
-                              />
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
+                )}
+                {reqState === 'requested' && (
+                  <div className="text-sm text-stone">
+                    Tanışma isteğin gönderildi.
                   </div>
+                )}
+                {!candidate.isRealUser && reqState === 'none' && (
+                  <div className="text-[13px] text-stone">
+                    Örnek profil · Önizleme
+                  </div>
+                )}
 
-                  <p className="mt-3 text-[11px] text-[#71717A]">
-                    {evaluatedTopicsCount} kriter üzerinden hesaplandı.
+                {/* İsim, Yaş, Şehir & Temel Profil Bilgisi */}
+                <div className="space-y-1">
+                  <h2 className="font-serif font-semibold text-[26px] sm:text-[32px] text-ink leading-[1.2] tracking-[-0.015em]">
+                    {candidate.firstName}, {candidate.age}
+                  </h2>
+                  <p className="text-sm text-stone leading-relaxed">
+                    {candidate.city} · Aslen {candidate.hometown} ·{' '}
+                    {candidate.heightCm} cm · {candidate.bodyType}
+                    {candidate.profession && candidate.profession !== 'Üye'
+                      ? ` · ${candidate.profession}`
+                      : ''}
                   </p>
                 </div>
 
-                {/* Alt Aksiyonlar: İlgileniyorum | Geç | Engelle */}
-                <div className="mt-5 pt-4 border-t border-[#ECECF0] space-y-2.5">
-                  {rowActionError && (
-                    <div className="p-2.5 rounded-md bg-[#FDF2F2] border border-[#F2CACA] text-xs text-[#991B1B] flex items-center gap-2">
-                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                      <span>{rowActionError}</span>
-                    </div>
+                {/* Adayın Kendi Sesi (Biyografi — Kartın Görsel Merkezi) */}
+                {candidate.shortIntro &&
+                  candidate.shortIntro.trim().length > 0 && (
+                    <blockquote className="font-serif italic text-[18px] sm:text-[19px] leading-[1.65] text-ink border-l-2 border-hairline pl-4 py-1 whitespace-pre-line break-words">
+                      “{candidate.shortIntro}”
+                    </blockquote>
                   )}
 
+                {/* Kırmızı Çizgi Uyarısı (Yalnızca önizlemede filtre kapalıysa görünür) */}
+                {isBlockedByRedFilter && blockedReasons.length > 0 && (
+                  <div className="px-4 py-3 rounded-md bg-cherry-soft border-l-2 border-cherry text-sm text-cherry-hover">
+                    <strong className="font-semibold block">
+                      Kırmızı çizgi uyuşmazlığı
+                    </strong>
+                    <span>{blockedReasons[0]}</span>
+                  </div>
+                )}
+
+                {/* Sakin ve Dürüst Uyum Özeti */}
+                <div className="space-y-3 pt-1">
+                  <p className="text-[15px] text-ink">
+                    {evaluatedTopicsCount === 0 ? (
+                      <span className="text-stone">
+                        Uyumu yorumlamak için henüz yeterli ortak yanıt yok.
+                      </span>
+                    ) : (
+                      <>
+                        <strong
+                          className={`font-semibold ${
+                            isBlockedByRedFilter ? 'text-cherry' : 'text-ink'
+                          }`}
+                        >
+                          {overallScore}/100 uyum puanı
+                        </strong>
+                        <span className="text-stone">
+                          {' '}
+                          · {topPercentileLabel}
+                        </span>
+                      </>
+                    )}
+                  </p>
+
+                  {matchedTopicsWithStar.length > 0 && (
+                    <p className="text-[15px] text-ink leading-[1.6]">
+                      <span className="font-medium text-forest">
+                        Ortak noktalarınız:{' '}
+                      </span>
+                      <span className="text-stone">
+                        {matchedTopicsWithStar.join(', ')}
+                      </span>
+                    </p>
+                  )}
+
+                  {differingTopicsWithStar.length > 0 && (
+                    <p className="text-[15px] text-ink leading-[1.6]">
+                      <span className="font-medium text-ink">
+                        Farklı düşündüğünüz konular:{' '}
+                      </span>
+                      <span className="text-stone">
+                        {differingTopicsWithStar.join(', ')}
+                      </span>
+                    </p>
+                  )}
+
+                  {commonInterests.length > 0 ? (
+                    <p className="text-sm text-stone leading-relaxed">
+                      <span className="font-medium text-ink">
+                        Ortak ilgi alanlarınız:{' '}
+                      </span>
+                      {commonInterests.join(', ')}
+                    </p>
+                  ) : candidate.interests.length > 0 ? (
+                    <p className="text-sm text-stone leading-relaxed">
+                      <span className="font-medium text-ink">
+                        İlgi alanları:{' '}
+                      </span>
+                      {candidate.interests.slice(0, 5).join(', ')}
+                    </p>
+                  ) : null}
+
+                  {candidate.characterTraits.length > 0 && (
+                    <p className="text-sm text-stone leading-relaxed">
+                      <span className="font-medium text-ink">
+                        Kendini tanımladığı özellikler:{' '}
+                      </span>
+                      {candidate.characterTraits.join(' · ')}
+                    </p>
+                  )}
+                </div>
+
+                {/* Nasıl Hesaplandı? (Doğal <details>) */}
+                <details className="group text-sm">
+                  <summary className="cursor-pointer select-none font-medium text-stone hover:text-ink inline-flex items-center gap-1.5 py-1 list-none">
+                    <span className="underline underline-offset-4 decoration-hairline group-hover:decoration-ink">
+                      Nasıl hesaplandı?
+                    </span>
+                  </summary>
+
+                  <div className="mt-3 p-4 sm:p-5 rounded-md bg-surface border border-hairline space-y-4">
+                    <p className="text-sm text-stone leading-relaxed">
+                      Uyum puanı, ikinizin de verdiği yanıtlar karşılaştırılarak hesaplanır. Paylaşılmayan (“Bahsetmek istemiyorum”) veya özel olarak yazılan yanıtlar benzerlik ya da farklılık olarak gösterilmez; puana nötr değerle katılır.
+                    </p>
+
+                    <div className="space-y-2.5">
+                      {categoryScores.map((cat) => (
+                        <div key={cat.category} className="space-y-1">
+                          <div className="flex items-center justify-between text-sm">
+                            <span className="text-ink">{cat.label}</span>
+                            <span className="font-mono text-[13px] text-stone">
+                              {cat.score}/100
+                            </span>
+                          </div>
+                          <div className="w-full h-[3px] bg-hairline overflow-hidden rounded-full">
+                            <div
+                              className={`h-full ${
+                                cat.score >= 75
+                                  ? 'bg-cherry'
+                                  : cat.score >= 55
+                                  ? 'bg-stone'
+                                  : 'bg-cherry/50'
+                              }`}
+                              style={{ width: `${cat.score}%` }}
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <p className="text-[13px] text-stone">
+                      {evaluatedTopicsCount} kriter üzerinden değerlendirildi.
+                    </p>
+                  </div>
+                </details>
+
+                {/* İşlem Hatası */}
+                {rowActionError && (
+                  <div
+                    role="alert"
+                    className="p-3.5 rounded-md bg-cherry-soft border border-[#E3C5C9] text-sm text-cherry-hover flex items-start gap-2"
+                  >
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{rowActionError}</span>
+                  </div>
+                )}
+
+                {/* Duruma Özel Aksiyonlar */}
+                <div className="pt-2">
+                  {/* 1. HENÜZ İŞLEM YAPILMAMIŞ */}
                   {reqState === 'none' && (
-                    <div className="grid grid-cols-12 gap-1.5 sm:gap-2">
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => handleRequestContact(item)}
-                        className={`col-span-5 sm:col-span-6 py-2.5 px-2.5 sm:px-3 rounded-md text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors ${
-                          isBusy
-                            ? 'bg-[#E5E7EB] text-[#A1A1AA] cursor-not-allowed'
-                            : 'bg-[#B91C3C] hover:bg-[#9F1239] text-white'
-                        }`}
-                      >
-                        {isBusy ? 'Gönderiliyor...' : 'İlgileniyorum'}
-                      </button>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleRequestContact(item)}
+                          className="min-h-[48px] px-6 rounded-md bg-cherry hover:bg-cherry-hover disabled:opacity-50 text-white text-[15px] font-semibold whitespace-nowrap transition-colors"
+                        >
+                          {isBusy ? 'Gönderiliyor...' : 'Tanışmak isterim'}
+                        </button>
 
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => handlePassCandidate(item, 'passed')}
-                        className="col-span-3 py-2.5 px-2 rounded-md border border-[#D4D4D8] bg-white hover:border-[#111113] text-[#3F3F46] text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors"
-                      >
-                        Geç
-                      </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handlePassCandidate(item, 'passed')}
+                          className="min-h-[48px] px-5 rounded-md border border-hairline bg-elevated hover:border-ink text-ink text-[15px] font-medium whitespace-nowrap transition-colors"
+                        >
+                          Geç
+                        </button>
+                      </div>
 
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => handlePassCandidate(item, 'blocked')}
-                        className="col-span-4 sm:col-span-3 py-2.5 px-2 rounded-md border border-[#D4D4D8] bg-white hover:border-[#991B1B] hover:text-[#991B1B] text-[#3F3F46] text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors"
-                      >
-                        Engelle
-                      </button>
+                      <div className="flex items-center gap-3 text-sm">
+                        {pendingBlockConfirmId === candidate.id ? (
+                          <>
+                            <span className="text-stone">Engellensin mi?</span>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                handlePassCandidate(item, 'blocked')
+                              }
+                              className="font-semibold text-cherry hover:underline"
+                            >
+                              Evet, engelle
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPendingBlockConfirmId(null)}
+                              className="text-stone hover:text-ink"
+                            >
+                              Vazgeç
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              setPendingBlockConfirmId(candidate.id)
+                            }
+                            className="text-stone hover:text-cherry underline underline-offset-4 decoration-hairline hover:decoration-cherry transition-colors py-2"
+                          >
+                            Engelle
+                          </button>
+                        )}
+                      </div>
                     </div>
                   )}
 
+                  {/* 2. GELEN TANIŞMA İSTEĞİ */}
+                  {reqState === 'incoming_request' && (
+                    <div className="space-y-4">
+                      <p className="text-sm text-stone">
+                        {candidate.firstName} seninle tanışmak istiyor. Kabul edersen seçtiğiniz iletişim kanalları karşılıklı açılacak.
+                      </p>
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleRequestContact(item)}
+                            className="min-h-[48px] px-6 rounded-md bg-cherry hover:bg-cherry-hover disabled:opacity-50 text-white text-[15px] font-semibold whitespace-nowrap transition-colors"
+                          >
+                            {isBusy ? 'Onaylanıyor...' : 'İsteği Kabul Et'}
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handlePassCandidate(item, 'passed')}
+                            className="min-h-[48px] px-5 rounded-md border border-hairline bg-elevated hover:border-ink text-ink text-[15px] font-medium whitespace-nowrap transition-colors"
+                          >
+                            Geç
+                          </button>
+                        </div>
+
+                        <div className="flex items-center gap-3 text-sm">
+                          {pendingBlockConfirmId === candidate.id ? (
+                            <>
+                              <span className="text-stone">Engellensin mi?</span>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() =>
+                                  handlePassCandidate(item, 'blocked')
+                                }
+                                className="font-semibold text-cherry hover:underline"
+                              >
+                                Evet, engelle
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setPendingBlockConfirmId(null)}
+                                className="text-stone hover:text-ink"
+                              >
+                                Vazgeç
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                setPendingBlockConfirmId(candidate.id)
+                              }
+                              className="text-stone hover:text-cherry underline underline-offset-4 decoration-hairline hover:decoration-cherry transition-colors py-2"
+                            >
+                              Engelle
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 3. GÖNDERİLMİŞ BEKLEYEN İSTEK */}
                   {reqState === 'requested' && (
-                    <div className="space-y-2.5 animate-section-enter">
-                      <div className="p-3 rounded-md bg-[#F8F8FA] border border-[#E4E4E7] text-xs text-[#3F3F46]">
-                        <strong className="text-[#111113]">
+                    <div className="space-y-4">
+                      <p className="text-sm text-stone bg-surface border border-hairline rounded-md px-4 py-3 leading-relaxed">
+                        <strong className="text-ink font-medium">
                           Tanışma isteğin gönderildi.
                         </strong>{' '}
                         {candidate.firstName} de onayladığında seçtiği iletişim kanalı burada açılacak.
-                      </div>
+                      </p>
 
                       {!candidate.isRealUser && (
                         <button
                           type="button"
                           onClick={() => handleConfirmMutualDemo(candidate.id)}
-                          className="w-full py-2.5 px-4 rounded-md border border-[#B91C3C] bg-[#FFF1F2] text-[#B91C3C] text-xs font-semibold hover:bg-[#FFE4E6] transition-colors"
+                          className="min-h-[44px] px-5 rounded-md border border-cherry text-cherry hover:bg-cherry-soft text-sm font-semibold transition-colors"
                         >
-                          Karşılıklı Onay Önizlemesini Aç →
+                          Karşılıklı onay önizlemesini aç →
                         </button>
                       )}
 
-                      <div className="flex items-center justify-end gap-3">
-                        {pendingBlockConfirmId === candidate.id ? (
-                          <>
-                            <span className="text-[11px] text-[#71717A]">
-                              Kalıcı engellensin mi?
-                            </span>
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleWithdrawRequest(item)}
+                          className="min-h-[44px] px-4 rounded-md border border-hairline bg-elevated hover:border-ink disabled:opacity-50 text-ink text-sm font-medium transition-colors"
+                        >
+                          {isBusy ? 'Geri çekiliyor...' : 'İsteği Geri Çek'}
+                        </button>
+
+                        <div className="flex items-center gap-3 text-sm">
+                          {pendingBlockConfirmId === candidate.id ? (
+                            <>
+                              <span className="text-stone">
+                                Kalıcı engellensin mi?
+                              </span>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() =>
+                                  handlePassCandidate(item, 'blocked')
+                                }
+                                className="font-semibold text-cherry hover:underline"
+                              >
+                                Evet, engelle
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setPendingBlockConfirmId(null)}
+                                className="text-stone hover:text-ink"
+                              >
+                                Vazgeç
+                              </button>
+                            </>
+                          ) : (
                             <button
                               type="button"
                               disabled={isBusy}
-                              onClick={() => handlePassCandidate(item, 'blocked')}
-                              className="text-[11px] font-semibold text-[#991B1B] hover:underline"
+                              onClick={() =>
+                                setPendingBlockConfirmId(candidate.id)
+                              }
+                              className="text-stone hover:text-cherry underline underline-offset-4 decoration-hairline hover:decoration-cherry transition-colors py-2"
                             >
-                              Evet, Engelle
+                              Engelle
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => setPendingBlockConfirmId(null)}
-                              className="text-[11px] font-medium text-[#52525B] hover:underline"
-                            >
-                              Vazgeç
-                            </button>
-                          </>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => setPendingBlockConfirmId(candidate.id)}
-                            className="text-[11px] font-medium text-[#71717A] hover:text-[#991B1B] underline underline-offset-2"
-                          >
-                            İsteği iptal et ve bu kişiyi engelle
-                          </button>
-                        )}
+                          )}
+                        </div>
                       </div>
                     </div>
                   )}
 
-                  {reqState === 'mutual_unlocked' && (() => {
-                    const disclosedPrivateTopics =
-                      unlockedPreferNotToSayById[candidate.id] ??
-                      candidate.preferNotToSayTopics ??
-                      [];
-                    return (
-                    <div className="p-4 rounded-xl bg-[#111113] text-white space-y-3 animate-section-enter">
-                      <div className="flex items-center justify-between text-[11px] font-medium text-neutral-300">
-                        <span className="inline-flex items-center gap-1.5 text-[#FB7185]">
-                          <Unlock className="w-3.5 h-3.5" />
-                          <span>Karşılıklı eşleşme onaylandı</span>
-                        </span>
-                        <span className="text-emerald-400 font-semibold">İletişim açık</span>
-                      </div>
-
-                      {/* Zorunlu Şeffaflık Bildirimi: Bahsetmek İstemediği Konular */}
-                      {disclosedPrivateTopics.length > 0 ? (
-                        <div className="p-3 rounded bg-[#FAF5EB] text-[#5C3D0E] border border-[#E6D6B5] text-xs space-y-1.5">
-                          <div className="font-semibold text-[#111113]">
-                            Şeffaflık Bildirimi: {candidate.firstName} şu{' '}
-                            {disclosedPrivateTopics.length === 1 ? 'konuda' : 'konularda'}{' '}
-                            “Bahsetmek İstemiyorum” seçeneğini işaretledi:
+                  {/* 4. KARŞILIKLI EŞLEŞME — İLETİŞİM AÇIK */}
+                  {reqState === 'mutual_unlocked' &&
+                    (() => {
+                      const disclosedPrivateTopics =
+                        unlockedPreferNotToSayById[candidate.id] ??
+                        candidate.preferNotToSayTopics ??
+                        [];
+                      return (
+                        <div className="p-5 sm:p-6 rounded-lg bg-elevated border border-[#C9DBD1] space-y-4 animate-section-enter">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                            <span className="font-semibold text-forest">
+                              Karşılıklı eşleşme onaylandı
+                            </span>
+                            <span className="text-stone">
+                              {candidate.isRealUser
+                                ? 'İletişim açık'
+                                : 'Önizleme'}
+                            </span>
                           </div>
-                          <div className="flex flex-wrap gap-1.5">
-                            {disclosedPrivateTopics.map((topicId) => (
-                              <span
-                                key={topicId}
-                                className="px-2 py-0.5 rounded bg-white border border-[#DEC9A2] text-[#4A310B] text-[11px] font-semibold"
-                              >
-                                {formatPreferNotToSayLabel(topicId)}
-                              </span>
-                            ))}
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="px-3 py-2 rounded bg-black/15 text-[11px] text-[#FFE4E6]">
-                          Şeffaflık Bildirimi: {candidate.firstName} tüm soruları açıkça yanıtladı (“Bahsetmek İstemiyorum” seçimi yok).
-                        </div>
-                      )}
 
-                      {/* İlk Mesaj Önerisi */}
-                      <div className="p-2.5 rounded bg-black/20 text-[11px] text-[#FFF1F2] flex items-start justify-between gap-2">
-                        <span className="leading-relaxed italic">{firstMessageIdea}</span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleCopyIcebreaker(candidate.id, firstMessageIdea)
-                          }
-                          aria-label="İlk mesaj önerisini kopyala"
-                          title="İlk mesaj önerisini kopyala"
-                          className="p-1.5 rounded bg-white/15 hover:bg-white/25 text-white shrink-0"
-                        >
-                          {copiedId === candidate.id ? (
-                            <Check className="w-3.5 h-3.5" />
+                          {/* Şeffaflık Bildirimi */}
+                          {disclosedPrivateTopics.length > 0 ? (
+                            <div className="p-3.5 rounded-md bg-surface border border-hairline text-sm text-ink space-y-2">
+                              <p className="font-medium">
+                                Şeffaflık bildirimi: {candidate.firstName} şu{' '}
+                                {disclosedPrivateTopics.length === 1
+                                  ? 'konuda'
+                                  : 'konularda'}{' '}
+                                “Bahsetmek istemiyorum” seçeneğini işaretledi:
+                              </p>
+                              <p className="text-stone">
+                                {disclosedPrivateTopics
+                                  .map((topicId) =>
+                                    formatPreferNotToSayLabel(topicId)
+                                  )
+                                  .join(', ')}
+                              </p>
+                            </div>
                           ) : (
-                            <Copy className="w-3.5 h-3.5" />
+                            <p className="text-sm text-stone">
+                              Şeffaflık bildirimi: {candidate.firstName} tüm soruları açıkça yanıtladı (“Bahsetmek istemiyorum” seçimi yok).
+                            </p>
                           )}
-                        </button>
-                      </div>
 
-                      <div className="space-y-1.5">
-                        {effectivePlatform === 'whatsapp' && safeWaUrl && (
-                          <a
-                            href={safeWaUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="w-full py-2.5 px-3 rounded bg-white text-[#111113] text-xs font-semibold flex items-center justify-between gap-2"
-                          >
-                            <span className="flex items-center gap-2 min-w-0">
-                              <Phone className="w-3.5 h-3.5 text-[#B91C3C] shrink-0" />
-                              <span className="truncate">
-                                WhatsApp: {formatTurkishMobileInput(effectiveWhatsapp) || effectiveWhatsapp}
-                              </span>
-                            </span>
-                            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                          </a>
-                        )}
-
-                        {effectivePlatform === 'instagram' && safeIgUrl && (
-                          <a
-                            href={safeIgUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="w-full py-2.5 px-3 rounded bg-white text-[#111113] text-xs font-semibold flex items-center justify-between gap-2"
-                          >
-                            <span className="flex items-center gap-2 min-w-0">
-                              <Instagram className="w-3.5 h-3.5 shrink-0" />
-                              <span className="truncate">
-                                Instagram: @{sanitizeInstagramHandle(effectiveInstagram)}
-                              </span>
-                            </span>
-                            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                          </a>
-                        )}
-
-                        {effectivePlatform === 'email' && safeEmailUrl && (
-                          <a
-                            href={safeEmailUrl}
-                            className="w-full py-2.5 px-3 rounded bg-white text-[#111113] text-xs font-semibold flex items-center justify-between gap-2"
-                          >
-                            <span className="flex items-center gap-2 min-w-0">
-                              <Mail className="w-3.5 h-3.5 text-[#B91C3C] shrink-0" />
-                              <span className="truncate">E-posta: {effectiveEmail}</span>
-                            </span>
-                            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                          </a>
-                        )}
-
-                        {!(
-                          (effectivePlatform === 'whatsapp' && safeWaUrl) ||
-                          (effectivePlatform === 'instagram' && safeIgUrl) ||
-                          (effectivePlatform === 'email' && safeEmailUrl)
-                        ) && (
-                          <div className="w-full py-2.5 px-3 rounded bg-white/10 text-neutral-200 text-xs">
-                            İletişim bilgisi şu an görüntülenemedi — yukarıdan listeyi yenilemeyi dene.
+                          {/* İlk Mesaj Önerisi */}
+                          <div className="p-3.5 rounded-md bg-surface border border-hairline flex items-start justify-between gap-3">
+                            <p className="font-serif italic text-[15px] text-ink leading-relaxed">
+                              {firstMessageIdea}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleCopyIcebreaker(
+                                  candidate.id,
+                                  firstMessageIdea
+                                )
+                              }
+                              aria-label="İlk mesaj önerisini kopyala"
+                              title="İlk mesaj önerisini kopyala"
+                              className="p-2 rounded-md border border-hairline bg-elevated hover:border-ink text-ink shrink-0 transition-colors"
+                            >
+                              {copiedId === candidate.id ? (
+                                <Check className="w-4 h-4 text-forest" />
+                              ) : (
+                                <Copy className="w-4 h-4" />
+                              )}
+                            </button>
                           </div>
-                        )}
-                      </div>
 
-                      {/* Eşleşme Sonrası Güvenlik: Kötüye Kullanımda Anında İletişimi Kes ve Engelle */}
-                      <div className="pt-1 flex items-center justify-end gap-3">
-                        {pendingBlockConfirmId === candidate.id ? (
-                          <>
-                            <span className="text-[11px] text-neutral-300">
-                              Kalıcı engellensin mi?
-                            </span>
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => handlePassCandidate(item, 'blocked')}
-                              className="text-[11px] font-semibold text-[#FB7185] hover:text-white underline underline-offset-2"
-                            >
-                              Evet, Engelle
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setPendingBlockConfirmId(null)}
-                              className="text-[11px] font-medium text-neutral-300 hover:text-white underline underline-offset-2"
-                            >
-                              Vazgeç
-                            </button>
-                          </>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => setPendingBlockConfirmId(candidate.id)}
-                            className="text-[11px] font-medium text-[#FECDD3] hover:text-white underline underline-offset-2"
-                          >
-                            Bu kişiyi engelle ve eşleşmeyi kapat
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                    );
-                  })()}
+                          {/* İletişim Kanalı: Gerçek üye -> canlı bağlantı | Demo -> ASLA dış link açılmaz! */}
+                          {!candidate.isRealUser ? (
+                            <div className="p-4 rounded-md bg-surface border border-hairline space-y-1.5 text-sm">
+                              <p className="font-medium text-ink">
+                                Örnek profil önizlemesi — gerçek eşleşmelerde tek tıkla iletişim açılır.
+                              </p>
+                              <p className="text-stone font-mono text-[13px]">
+                                {effectivePlatform === 'whatsapp' &&
+                                  `WhatsApp: ${effectiveWhatsapp} (Örnek)`}
+                                {effectivePlatform === 'instagram' &&
+                                  `Instagram: @${effectiveInstagram} (Örnek)`}
+                                {effectivePlatform === 'email' &&
+                                  `E-posta: ${effectiveEmail} (Örnek)`}
+                              </p>
+                            </div>
+                          ) : (
+                            <div className="space-y-2">
+                              {effectivePlatform === 'whatsapp' && safeWaUrl && (
+                                <a
+                                  href={safeWaUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="w-full min-h-[48px] px-4 rounded-md bg-forest hover:bg-forest/90 text-white text-sm font-semibold flex items-center justify-between gap-2 transition-colors"
+                                >
+                                  <span className="flex items-center gap-2.5 min-w-0">
+                                    <Phone className="w-4 h-4 shrink-0" />
+                                    <span className="truncate">
+                                      WhatsApp:{' '}
+                                      {formatTurkishMobileInput(
+                                        effectiveWhatsapp
+                                      ) || effectiveWhatsapp}
+                                    </span>
+                                  </span>
+                                  <ExternalLink className="w-4 h-4 shrink-0" />
+                                </a>
+                              )}
+
+                              {effectivePlatform === 'instagram' &&
+                                safeIgUrl && (
+                                  <a
+                                    href={safeIgUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="w-full min-h-[48px] px-4 rounded-md bg-forest hover:bg-forest/90 text-white text-sm font-semibold flex items-center justify-between gap-2 transition-colors"
+                                  >
+                                    <span className="flex items-center gap-2.5 min-w-0">
+                                      <Instagram className="w-4 h-4 shrink-0" />
+                                      <span className="truncate">
+                                        Instagram: @
+                                        {sanitizeInstagramHandle(
+                                          effectiveInstagram
+                                        )}
+                                      </span>
+                                    </span>
+                                    <ExternalLink className="w-4 h-4 shrink-0" />
+                                  </a>
+                                )}
+
+                              {effectivePlatform === 'email' &&
+                                safeEmailUrl && (
+                                  <a
+                                    href={safeEmailUrl}
+                                    className="w-full min-h-[48px] px-4 rounded-md bg-forest hover:bg-forest/90 text-white text-sm font-semibold flex items-center justify-between gap-2 transition-colors"
+                                  >
+                                    <span className="flex items-center gap-2.5 min-w-0">
+                                      <Mail className="w-4 h-4 shrink-0" />
+                                      <span className="truncate">
+                                        E-posta: {effectiveEmail}
+                                      </span>
+                                    </span>
+                                    <ExternalLink className="w-4 h-4 shrink-0" />
+                                  </a>
+                                )}
+
+                              {!(
+                                (effectivePlatform === 'whatsapp' &&
+                                  safeWaUrl) ||
+                                (effectivePlatform === 'instagram' &&
+                                  safeIgUrl) ||
+                                (effectivePlatform === 'email' && safeEmailUrl)
+                              ) && (
+                                <p className="p-3.5 rounded-md bg-surface border border-hairline text-sm text-stone">
+                                  İletişim bilgisi şu an görüntülenemedi — yukarıdan listeyi yenilemeyi dene.
+                                </p>
+                              )}
+                            </div>
+                          )}
+
+                          {/* Eşleşme Sonrası Engelleme */}
+                          <div className="pt-1 flex items-center justify-end gap-3 text-sm">
+                            {pendingBlockConfirmId === candidate.id ? (
+                              <>
+                                <span className="text-stone">
+                                  Kalıcı engellensin mi?
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() =>
+                                    handlePassCandidate(item, 'blocked')
+                                  }
+                                  className="font-semibold text-cherry hover:underline"
+                                >
+                                  Evet, engelle
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setPendingBlockConfirmId(null)}
+                                  className="text-stone hover:text-ink"
+                                >
+                                  Vazgeç
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() =>
+                                  setPendingBlockConfirmId(candidate.id)
+                                }
+                                className="text-stone hover:text-cherry underline underline-offset-4 decoration-hairline hover:decoration-cherry transition-colors"
+                              >
+                                Bu kişiyi engelle ve eşleşmeyi kapat
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()}
                 </div>
               </article>
             );
           })}
         </div>
-      )}
+      ) : null}
     </section>
   );
 };

@@ -177,8 +177,21 @@ export function sanitizeEmail(input: string): string {
 }
 
 export function isValidEmail(input: string): boolean {
-  const clean = sanitizeEmail(input);
-  if (clean.length < 6 || clean.includes('..')) return false;
+  if (!input || typeof input !== 'string') return false;
+  // Sunucu (server/mailer.mjs) ile birebir: kısaltmadan önce uzunluk kontrolü yap
+  const rawNormalized = input
+    .normalize('NFC')
+    .replace(/\u0130/g, 'i')
+    .replace(/[\u0000-\u001F\u007F\r\n<>`'"\\;\s]/g, '')
+    .trim()
+    .toLowerCase()
+    .replace(/\u0307/g, '');
+  if (!rawNormalized || rawNormalized.length < 6 || rawNormalized.length > 100) {
+    return false;
+  }
+  const clean = sanitizeEmail(rawNormalized);
+  if (clean !== rawNormalized) return false;
+  if (clean.includes('..') || clean.startsWith('.') || clean.endsWith('.')) return false;
   const parts = clean.split('@');
   if (parts.length !== 2) return false;
   const [local, domain] = parts;
@@ -186,6 +199,8 @@ export function isValidEmail(input: string): boolean {
     local.startsWith('.') ||
     local.endsWith('.') ||
     local.startsWith('+') ||
+    local.endsWith('+') ||
+    local.startsWith('-') ||
     domain.startsWith('.') ||
     domain.endsWith('.') ||
     domain.startsWith('-') ||
@@ -233,6 +248,20 @@ export function getMaxAdultBirthDateIso(): string {
   const month = String(monthIdx + 1).padStart(2, '0');
   const day = String(safeDay).padStart(2, '0');
   return `${maxYear}-${month}-${day}`;
+}
+
+export function getMinAdultBirthDateIso(now: Date = new Date()): string {
+  // 90 yaşındaki kullanıcıların (91 yaşına girecekleri günden 1 gün öncesine kadar) tarih seçebilmesi gerekir
+  const y = now.getFullYear() - 91;
+  const m = now.getMonth();
+  const d = now.getDate();
+  const base = new Date(y, m, d);
+  const clamped =
+    base.getMonth() !== m ? new Date(y, m + 1, 1) : new Date(y, m, d + 1);
+  const yyyy = clamped.getFullYear();
+  const mm = String(clamped.getMonth() + 1).padStart(2, '0');
+  const dd = String(clamped.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
 }
 
 export function calculateAgeFromBirthDate(birthDateIso: string): number {

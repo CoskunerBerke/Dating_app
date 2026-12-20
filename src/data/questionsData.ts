@@ -1,4 +1,4 @@
-import { QuestionItem, UserAnswer } from '../types/domain';
+import type { QuestionItem, UserAnswer } from '../types/domain';
 
 export const QUESTIONS: QuestionItem[] = [
   {
