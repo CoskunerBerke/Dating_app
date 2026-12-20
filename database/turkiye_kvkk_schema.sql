@@ -3,7 +3,7 @@
 -- Fiziksel Konum Şartı: Türkiye Cumhuriyeti Sınırları İçi (İstanbul / Ankara TIER-III Veri Merkezi)
 -- Uyumluluk: 6698 Sayılı KVKK Madde 6 (Özel Nitelikli Veri), Madde 9 (Yurt İçi Veri Yerleşikliği) & TCK 135-138
 -- Güvenlik Mimarisi:
---   1. İstemci (WebCrypto AES-256-GCM) + Sunucu (pgcrypto AES-256) Çift Katmanlı Şifreleme
+--   1. TLS 1.3 Aktarım + Sunucu AES-256-GCM / İsteğe Bağlı RSA-2048-OAEP Hibrit (BDR2) Sütun Şifreleme
 --   2. Kör İndeks (HMAC-SHA256 blind_user_token) ile Kimlik Tablosu ve 9 Soru Cevap Tablosunun Fiziksel Ayrımı
 --   3. PostgreSQL Row-Level Security (RLS) Zorunluluğu (FORCE ROW LEVEL SECURITY)
 -- =============================================================================
@@ -61,7 +61,7 @@ CREATE TABLE IF NOT EXISTS kullanici_profilleri (
         preferred_contact_platform IN ('whatsapp', 'instagram', 'email', 'both')
     ),
     contact_preference_confirmed BOOLEAN NOT NULL DEFAULT TRUE,
-    -- SMS OTP Doğrulama Kanıtı (Kamera/biyometrik veri kesinlikle toplanmaz)
+    -- Doğrulama Kanıtı (E-posta OTP EMAIL-* önekiyle saklanır; geriye dönük uyumluluk için legacy sms_verified kısıtı korunur, kamera/biyometrik veri toplanmaz)
     sms_verified BOOLEAN NOT NULL DEFAULT TRUE,
     sms_verification_id VARCHAR(32) NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),

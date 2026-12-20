@@ -93,7 +93,7 @@ export function normalizeEmailInput(raw) {
 }
 
 export function isValidStrictEmail(email) {
-  if (!email || email.length < 6 || email.length > 100) return false;
+  if (typeof email !== 'string' || email.length < 6 || email.length > 100) return false;
   if (email.includes('..') || email.startsWith('.') || email.endsWith('.')) return false;
   const parts = email.split('@');
   if (parts.length !== 2) return false;
@@ -105,6 +105,7 @@ export function isValidStrictEmail(email) {
     local.endsWith('+') ||
     local.startsWith('-') ||
     domain.startsWith('.') ||
+    domain.endsWith('.') ||
     domain.startsWith('-') ||
     domain.endsWith('-') ||
     domain.split('.').some((label) => !label || label.startsWith('-') || label.endsWith('-'))

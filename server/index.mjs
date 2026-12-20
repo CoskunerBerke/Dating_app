@@ -22,6 +22,8 @@ import {
   VALID_FOLLOWUP_OPTIONS,
   VALID_OPTIONS_BY_QUESTION,
   VALID_REDS_BY_QUESTION,
+  compareMatchResults,
+  deriveMatchRelationState,
   isMutuallyBlockedByRedFilter,
   scoreLiveCandidateServerSide,
 } from './matching.mjs';
@@ -1216,6 +1218,11 @@ function normalizeContactPlatform(raw, fallback = 'email') {
   return ['whatsapp', 'instagram', 'email'].includes(raw) ? raw : fallback;
 }
 
+function isHonestSmsVerified(smsVerificationId) {
+  const id = String(smsVerificationId || '').trim();
+  return Boolean(id && !id.startsWith('EMAIL-'));
+}
+
 function logSafeRouteError(routeLabel, err) {
   const code =
     err && typeof err === 'object' && 'code' in err && err.code
@@ -1412,6 +1419,7 @@ async function handleApiRequest(req, res) {
         ok: true,
         region: SERVER_REGION,
         database: 'connected',
+        smtpConfigured: isSmtpConfigured(),
         kvkkResidency: 'TURKIYE',
       });
     } catch {
@@ -1424,6 +1432,7 @@ async function handleApiRequest(req, res) {
         ok: false,
         region: SERVER_REGION,
         database: 'unreachable',
+        smtpConfigured: isSmtpConfigured(),
       });
     }
   }
@@ -1546,7 +1555,13 @@ async function handleApiRequest(req, res) {
           bio: row.bio || '',
           preferredContactPlatform: normalizeContactPlatform(row.preferred_contact_platform, 'email'),
           emailVerified: true,
-          smsVerified: true,
+          ...(String(row.sms_verification_id || '').startsWith('EMAIL-')
+            ? { emailVerificationId: String(row.sms_verification_id) }
+            : {}),
+          smsVerified: isHonestSmsVerified(row.sms_verification_id),
+          ...(isHonestSmsVerified(row.sms_verification_id)
+            ? { smsVerificationId: String(row.sms_verification_id) }
+            : {}),
           registrationCompleted: true,
           serverAuthenticated: true,
         },
@@ -1621,12 +1636,14 @@ async function handleApiRequest(req, res) {
         });
       }
 
-      // Mevcut karşılıklı onay / istek ilişkisi olan üyeler yeni üye sınırı yüzünden ASLA listeden düşmez
+      // Mevcut karşılıklı onay / gelen istek / gönderilen istek ilişkisi olan üyeler yeni üye sınırı yüzünden düşmez;
+      // iki taraftan herhangi birinin 'passed' veya 'blocked' işaretlediği adaylar havuzdan çıkarılır.
       const candRes = await client.query(
         `SELECT
            p.alias_code, p.blind_user_token, p.first_name, p.gender, p.age,
            p.height_cm, p.body_type, p.city, p.hometown,
            p.character_traits, p.interests, p.bio, p.preferred_contact_platform,
+           p.sms_verification_id,
            p.encrypted_phone_number, p.encrypted_instagram, p.encrypted_email
          FROM kullanici_profilleri p
          WHERE p.gender = $1
@@ -1636,17 +1653,39 @@ async function handleApiRequest(req, res) {
            AND NOT EXISTS (
              SELECT 1 FROM eslesme_ve_iletisim_onaylari r
              WHERE (r.sender_alias = $4 AND r.receiver_alias = p.alias_code AND r.action_status IN ('passed', 'blocked'))
-                OR (r.sender_alias = p.alias_code AND r.receiver_alias = $4 AND r.action_status = 'blocked')
+                OR (r.sender_alias = p.alias_code AND r.receiver_alias = $4 AND r.action_status IN ('passed', 'blocked'))
            )
          ORDER BY
-           CASE WHEN EXISTS (
-             SELECT 1 FROM eslesme_ve_iletisim_onaylari e
-             WHERE ((e.sender_alias = $4 AND e.receiver_alias = p.alias_code)
-                 OR (e.sender_alias = p.alias_code AND e.receiver_alias = $4))
-               AND (e.mutual_contact_unlocked = TRUE OR e.action_status = 'interested')
-           ) THEN 0 ELSE 1 END,
-           p.created_at DESC
-         LIMIT 200`,
+           CASE
+             WHEN EXISTS (
+               SELECT 1 FROM eslesme_ve_iletisim_onaylari eo
+               JOIN eslesme_ve_iletisim_onaylari ei
+                 ON ei.sender_alias = eo.receiver_alias
+                AND ei.receiver_alias = eo.sender_alias
+               WHERE eo.sender_alias = $4
+                 AND eo.receiver_alias = p.alias_code
+                 AND eo.action_status = 'interested'
+                 AND ei.action_status = 'interested'
+                 AND eo.mutual_contact_unlocked = TRUE
+                 AND ei.mutual_contact_unlocked = TRUE
+             ) THEN 0
+             WHEN EXISTS (
+               SELECT 1 FROM eslesme_ve_iletisim_onaylari e
+               WHERE e.sender_alias = p.alias_code
+                 AND e.receiver_alias = $4
+                 AND e.action_status = 'interested'
+             ) THEN 1
+             WHEN EXISTS (
+               SELECT 1 FROM eslesme_ve_iletisim_onaylari e
+               WHERE e.sender_alias = $4
+                 AND e.receiver_alias = p.alias_code
+                 AND e.action_status = 'interested'
+             ) THEN 2
+             ELSE 3
+           END,
+           p.created_at DESC,
+           p.alias_code ASC
+         LIMIT 400`,
         [selfProfile.looking_for, session.blindUserToken, selfProfile.gender, session.aliasCode]
       );
 
@@ -1687,11 +1726,9 @@ async function handleApiRequest(req, res) {
       const matches = [];
       for (const row of candRes.rows) {
         const outgoing = outgoingMap.get(row.alias_code);
-        if (outgoing && (outgoing.action_status === 'passed' || outgoing.action_status === 'blocked')) {
-          continue;
-        }
         const incoming = incomingMap.get(row.alias_code);
-        if (incoming && incoming.action_status === 'blocked') {
+        const rel = deriveMatchRelationState(outgoing, incoming);
+        if (rel.excluded) {
           continue;
         }
 
@@ -1716,14 +1753,7 @@ async function handleApiRequest(req, res) {
           continue;
         }
 
-        const isMutual = Boolean(
-          outgoing?.mutual_contact_unlocked || incoming?.mutual_contact_unlocked
-        );
-        const relationState = isMutual
-          ? 'mutual_unlocked'
-          : outgoing?.action_status === 'interested'
-          ? 'requested'
-          : 'none';
+        const { isMutual, relationState } = rel;
 
         const unlockedContact = isMutual ? decryptChosenContact(row) : null;
         const preferNotToSayTopics = isMutual
@@ -1758,7 +1788,7 @@ async function handleApiRequest(req, res) {
           instagramHandle: unlockedContact?.platform === 'instagram' ? unlockedContact.value : '',
           emailAddress: unlockedContact?.platform === 'email' ? unlockedContact.value : '',
           encryptedContactHandle: 'Karşılıklı onayda açılır',
-          smsVerified: true,
+          smsVerified: isHonestSmsVerified(row.sms_verification_id),
           relationState,
           ...(isMutual ? { preferNotToSayTopics } : {}),
           tags: {
@@ -1781,7 +1811,7 @@ async function handleApiRequest(req, res) {
         });
       }
 
-      matches.sort((a, b) => b.overallScore - a.overallScore);
+      matches.sort(compareMatchResults);
 
       await client.query('COMMIT');
       return sendJson(res, 200, { ok: true, matches });
@@ -2454,8 +2484,10 @@ async function handleApiRequest(req, res) {
             preferredContactPlatform: normalizeContactPlatform(row.preferred_contact_platform, 'email'),
             emailVerified: true,
             emailVerificationId: emailProof.cid,
-            smsVerified: true,
-            smsVerificationId: emailProof.cid,
+            smsVerified: isHonestSmsVerified(row.sms_verification_id),
+            ...(isHonestSmsVerified(row.sms_verification_id)
+              ? { smsVerificationId: String(row.sms_verification_id) }
+              : {}),
             registrationCompleted: true,
             serverAuthenticated: true,
           },
@@ -2643,6 +2675,13 @@ async function handleApiRequest(req, res) {
         [consentCode, blindUserToken, ipHash, SERVER_REGION]
       );
 
+      const rawEmailCid = String(emailProof.cid || '').trim();
+      const storedEmailVerificationId = (
+        rawEmailCid.startsWith('EMAIL-') ? rawEmailCid : `EMAIL-${rawEmailCid}`
+      ).slice(0, 32);
+
+      // Eski chk_mandatory_sms_verification DB kısıtıyla geriye dönük uyum için sms_verified = TRUE tutulur;
+      // e-posta doğrulamaları EMAIL-* önekiyle saklanır ve API yanıtlarında smsVerified: false olarak dürüstçe dönülür.
       await client.query(
         `INSERT INTO kullanici_profilleri (
           alias_code, blind_user_token, phone_blind_hash, email_blind_hash, first_name,
@@ -2678,7 +2717,7 @@ async function handleApiRequest(req, res) {
           safeInterests,
           safeBio,
           preferredContact,
-          String(emailProof.cid),
+          storedEmailVerificationId,
         ]
       );
 
@@ -2702,6 +2741,8 @@ async function handleApiRequest(req, res) {
           aliasCode,
           consentCode,
           serverRegion: SERVER_REGION,
+          emailVerified: true,
+          smsVerified: false,
         },
         { 'Set-Cookie': buildSessionCookieHeader(req, sessionToken) }
       );
@@ -3103,7 +3144,7 @@ async function handleApiRequest(req, res) {
     if (
       !/^UYE-[A-F0-9]{6,16}$/.test(targetAlias) ||
       targetAlias === session.aliasCode ||
-      !['interested', 'passed', 'blocked'].includes(actionStatus)
+      !['interested', 'passed', 'blocked', 'withdraw'].includes(actionStatus)
     ) {
       return sendJson(res, 400, { ok: false, error: 'Geçersiz eşleşme işlemi.' });
     }
@@ -3143,15 +3184,35 @@ async function handleApiRequest(req, res) {
         return sendJson(res, 404, { ok: false, error: 'Hedef profil bulunamadı.' });
       }
 
+      // İki yönlü ilişki satırlarını işlem kilidi altında FOR UPDATE ile deterministik sırayla oku
+      const pairRowsRes = await client.query(
+        `SELECT sender_alias, receiver_alias, action_status, mutual_contact_unlocked
+         FROM eslesme_ve_iletisim_onaylari
+         WHERE (sender_alias = $1 AND receiver_alias = $2)
+            OR (sender_alias = $2 AND receiver_alias = $1)
+         ORDER BY sender_alias ASC, receiver_alias ASC
+         FOR UPDATE`,
+        [session.aliasCode, targetAlias]
+      );
+      const outgoingRow =
+        pairRowsRes.rows.find(
+          (r) => r.sender_alias === session.aliasCode && r.receiver_alias === targetAlias
+        ) || null;
+      const incomingRow =
+        pairRowsRes.rows.find(
+          (r) => r.sender_alias === targetAlias && r.receiver_alias === session.aliasCode
+        ) || null;
+
       // Engelleme işlemi cinsiyet veya 9 soru şartına takılmadan her zaman çalışır
       if (actionStatus === 'blocked') {
         await client.query(
           `INSERT INTO eslesme_ve_iletisim_onaylari (
-            sender_alias, receiver_alias, action_status, compatibility_score, mutual_contact_unlocked
-          ) VALUES ($1, $2, 'blocked', 0, FALSE)
+            sender_alias, receiver_alias, action_status, compatibility_score, mutual_contact_unlocked, unlocked_at
+          ) VALUES ($1, $2, 'blocked', 0, FALSE, NULL)
           ON CONFLICT (sender_alias, receiver_alias) DO UPDATE SET
             action_status = 'blocked',
-            mutual_contact_unlocked = FALSE`,
+            mutual_contact_unlocked = FALSE,
+            unlocked_at = NULL`,
           [session.aliasCode, targetAlias]
         );
         await client.query(
@@ -3166,6 +3227,33 @@ async function handleApiRequest(req, res) {
         return sendJson(res, 200, { ok: true, status: 'blocked' });
       }
 
+      // Bekleyen tek taraflı tanışma isteğini atomik olarak geri çek (karşılıklı açılmış eşleşmeyi asla silmez)
+      if (actionStatus === 'withdraw') {
+        if (outgoingRow?.mutual_contact_unlocked === true || incomingRow?.mutual_contact_unlocked === true) {
+          await client.query('ROLLBACK').catch(() => {});
+          return sendJson(res, 409, {
+            ok: false,
+            code: 'already_mutual',
+            status: 'mutual_unlocked',
+            error: 'Bu sırada karşılıklı eşleştiniz; istek geri çekilemez.',
+          });
+        }
+        const delRes = await client.query(
+          `DELETE FROM eslesme_ve_iletisim_onaylari
+           WHERE sender_alias = $1
+             AND receiver_alias = $2
+             AND action_status = 'interested'
+             AND mutual_contact_unlocked = FALSE
+           RETURNING sender_alias`,
+          [session.aliasCode, targetAlias]
+        );
+        if (delRes.rowCount > 0) {
+          await writeAuditLog(client, session.blindUserToken, 'MATCH_REQUEST_WITHDRAWN', ipHash);
+        }
+        await client.query('COMMIT');
+        return sendJson(res, 200, { ok: true, status: 'withdrawn' });
+      }
+
       if (
         targetProfileRes.rows[0].gender !== selfRes.rows[0].looking_for ||
         targetProfileRes.rows[0].looking_for !== selfRes.rows[0].gender
@@ -3174,13 +3262,13 @@ async function handleApiRequest(req, res) {
         return sendJson(res, 404, { ok: false, error: 'Hedef profil bulunamadı.' });
       }
 
-      const blockedCheck = await client.query(
-        `SELECT id FROM eslesme_ve_iletisim_onaylari
-         WHERE sender_alias = $1 AND receiver_alias = $2 AND action_status = 'blocked'
-         LIMIT 1`,
-        [targetAlias, session.aliasCode]
-      );
-      if (blockedCheck.rows.length > 0 && actionStatus === 'interested') {
+      if (incomingRow?.action_status === 'blocked' && actionStatus === 'interested') {
+        await client.query('ROLLBACK').catch(() => {});
+        return sendJson(res, 403, { ok: false, error: 'Bu işlem şu an gerçekleştirilemiyor.' });
+      }
+
+      // Mevcut bir engelleme kaydını yanlışlıkla 'passed' veya 'interested' ile düşürme
+      if (outgoingRow?.action_status === 'blocked') {
         await client.query('ROLLBACK').catch(() => {});
         return sendJson(res, 403, { ok: false, error: 'Bu işlem şu an gerçekleştirilemiyor.' });
       }
@@ -3220,6 +3308,12 @@ async function handleApiRequest(req, res) {
         return sendJson(res, 403, { ok: false, error: 'Bu işlem şu an gerçekleştirilemiyor.' });
       }
 
+      // Karşı taraf zaten 'passed' işaretlediyse ret oracle'ı oluşturmadan ve yeni satır yazmadan sessiz 'requested' dön
+      if (actionStatus === 'interested' && incomingRow?.action_status === 'passed') {
+        await client.query('COMMIT');
+        return sendJson(res, 200, { ok: true, status: 'requested' });
+      }
+
       const serverScore = scoreLiveCandidateServerSide(
         selfRes.rows[0],
         decodedSelfAnswers,
@@ -3229,19 +3323,24 @@ async function handleApiRequest(req, res) {
 
       await client.query(
         `INSERT INTO eslesme_ve_iletisim_onaylari (
-          sender_alias, receiver_alias, action_status, compatibility_score, mutual_contact_unlocked
-        ) VALUES ($1, $2, $3, $4, FALSE)
+          sender_alias, receiver_alias, action_status, compatibility_score, mutual_contact_unlocked, unlocked_at
+        ) VALUES ($1, $2, $3, $4, FALSE, NULL)
         ON CONFLICT (sender_alias, receiver_alias) DO UPDATE SET
           action_status = EXCLUDED.action_status,
           compatibility_score = EXCLUDED.compatibility_score,
           mutual_contact_unlocked = CASE
             WHEN EXCLUDED.action_status IN ('blocked', 'passed') THEN FALSE
             ELSE eslesme_ve_iletisim_onaylari.mutual_contact_unlocked
+          END,
+          unlocked_at = CASE
+            WHEN EXCLUDED.action_status IN ('blocked', 'passed') THEN NULL
+            ELSE eslesme_ve_iletisim_onaylari.unlocked_at
           END`,
         [session.aliasCode, targetAlias, actionStatus, serverScore]
       );
 
-      // Geçme (passed) halinde de önceden açılmış karşılıklı iletişim kilidini iki yönde iptal et
+      // Geçme (passed) halinde önceden açılmış karşılıklı iletişim kilidini iki yönde iptal et;
+      // karşı tarafın geçmiş 'interested' satırı korunur ve iki yönlü GET filtresi her iki tarafta adayı gizler.
       if (actionStatus === 'passed') {
         await client.query(
           `UPDATE eslesme_ve_iletisim_onaylari
@@ -3256,30 +3355,27 @@ async function handleApiRequest(req, res) {
       let unlockedContact = null;
       let preferNotToSayTopics = null;
 
-      if (actionStatus === 'interested') {
-        const reciprocal = await client.query(
-          `SELECT id FROM eslesme_ve_iletisim_onaylari
-           WHERE sender_alias = $1 AND receiver_alias = $2 AND action_status = 'interested'
-           LIMIT 1`,
-          [targetAlias, session.aliasCode]
+      if (actionStatus === 'interested' && incomingRow?.action_status === 'interested') {
+        const unlockRes = await client.query(
+          `UPDATE eslesme_ve_iletisim_onaylari
+           SET mutual_contact_unlocked = TRUE, unlocked_at = COALESCE(unlocked_at, NOW())
+           WHERE action_status = 'interested'
+             AND ((sender_alias = $1 AND receiver_alias = $2)
+               OR (sender_alias = $2 AND receiver_alias = $1))
+           RETURNING sender_alias`,
+          [session.aliasCode, targetAlias]
         );
 
-        if (reciprocal.rows.length > 0) {
-          await client.query(
-            `UPDATE eslesme_ve_iletisim_onaylari
-             SET mutual_contact_unlocked = TRUE, unlocked_at = COALESCE(unlocked_at, NOW())
-             WHERE action_status = 'interested'
-               AND ((sender_alias = $1 AND receiver_alias = $2)
-                 OR (sender_alias = $2 AND receiver_alias = $1))`,
-            [session.aliasCode, targetAlias]
-          );
-
-          unlockedContact = decryptChosenContact(targetProfileRes.rows[0]);
-          preferNotToSayTopics = extractPreferNotToSayTopics(decodedTargetAnswers);
-
-          resultStatus = 'mutual_unlocked';
-          await writeAuditLog(client, session.blindUserToken, 'MUTUAL_MATCH_UNLOCKED', ipHash);
+        if (unlockRes.rowCount !== 2) {
+          await client.query('ROLLBACK').catch(() => {});
+          return sendJson(res, 500, { ok: false, error: 'Karşılıklı eşleşme doğrulanamadı.' });
         }
+
+        unlockedContact = decryptChosenContact(targetProfileRes.rows[0]);
+        preferNotToSayTopics = extractPreferNotToSayTopics(decodedTargetAnswers);
+
+        resultStatus = 'mutual_unlocked';
+        await writeAuditLog(client, session.blindUserToken, 'MUTUAL_MATCH_UNLOCKED', ipHash);
       }
 
       await client.query('COMMIT');

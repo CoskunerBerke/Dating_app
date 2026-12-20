@@ -110,6 +110,6 @@ else
   echo "[$(date -Iseconds)] AES-256 şifreli yedek oluşturuldu: ${OUT_FILE}"
 fi
 
-# 14 günden eski şifreli yedekleri kalıcı olarak sil (TCK 138 saklama süresi sınırı) ve yarım kalmış .tmp dosyalarını temizle
-find "$BACKUP_DIR" -type f \( -name "*.enc" -o -name "*.bdr2" \) -mtime +14 -delete
+# 14 günü aşan şifreli yedekleri kalıcı olarak sil (TCK 138 saklama süresi sınırı: -mtime +13 => 14 tam günden eski) ve yarım kalmış .tmp dosyalarını temizle
+find "$BACKUP_DIR" -type f \( -name "*.enc" -o -name "*.bdr2" \) -mtime +13 -delete
 find "$BACKUP_DIR" -type f -name "*.tmp" -mtime +1 -delete

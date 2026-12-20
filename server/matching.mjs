@@ -489,8 +489,9 @@ export function scoreLiveCandidateServerSide(
       uOpt === 'other_custom' ||
       cOpt === 'other_custom'
     ) {
-      bucket.points += 76;
-      matchedSet.add(q.mainTopic);
+      // Açıklanmayan ("Bahsetmek İstemiyorum") veya serbest metin ("Diğer") yanıtlar
+      // nötr puanlanır; doğrulanmamış ortak konu olarak matchedSet'e eklenmez.
+      bucket.points += 74;
     } else if (uOpt === cOpt) {
       bucket.points += 100;
       matchedSet.add(q.mainTopic);
@@ -624,27 +625,27 @@ export function scoreLiveCandidateServerSide(
   if (overallScore >= 88) {
     tier = 'yuksek_uyum';
     verdictBadge = 'Çok yüksek uyum';
-    topPercentileLabel = 'adaylarınız arasında ilk %2';
-    verdictHeadline = `Yüzde ${overallScore} uyumlu: İlişki beklentiniz ve yaşam ritminiz neredeyse birebir örtüşüyor.`;
-    verdictAdvice = 'İlişki amacı, iletişim tarzı, alışkanlıklar ve yaşam çizginiz son derece uyumlu.';
+    topPercentileLabel = 'çok güçlü ortak zemin';
+    verdictHeadline = 'Hayata benzer yerlerden bakıyorsunuz.';
+    verdictAdvice = 'Ortak noktalarınızdan birini seçip sohbeti oradan başlatabilirsiniz.';
   } else if (overallScore >= 78) {
     tier = 'ciddi_uyum';
     verdictBadge = 'Yüksek uyum';
-    topPercentileLabel = 'adaylarınız arasında ilk %5';
-    verdictHeadline = `Yüzde ${overallScore} uyumlu: Sağlam ve dengeli bir tanışma potansiyeli var.`;
-    verdictAdvice = 'Ana çizgileriniz güçlü biçimde uyuşuyor.';
+    topPercentileLabel = 'güçlü ortak zemin';
+    verdictHeadline = 'Pek çok konuda aynı çizgidesiniz.';
+    verdictAdvice = 'Önem verdiğiniz konulardan birini günlük hayat üzerinden konuşabilirsiniz.';
   } else if (overallScore >= 60) {
     tier = 'sans_denenebilir';
     verdictBadge = 'Dengeli uyum';
-    topPercentileLabel = 'adaylarınız arasında ilk %15';
-    verdictHeadline = `Yüzde ${overallScore} uyumlu: Ortak noktalarınız güçlü.`;
-    verdictAdvice = 'Ortak zemin güçlü; farklı başlıkları sohbetle değerlendirebilirsiniz.';
+    topPercentileLabel = 'dengeli ortak zemin';
+    verdictHeadline = 'Ortak noktalarınız da var, ayrıştığınız yerler de.';
+    verdictAdvice = 'Birbirinizin önceliklerini merak ederek başlayabilirsiniz.';
   } else {
     tier = 'dusuk_uyum';
-    verdictBadge = 'Düşük uyum';
-    topPercentileLabel = 'düşük kriter uyumu';
-    verdictHeadline = `Yüzde ${overallScore} uyumlu: Temel beklentiler arasında belirgin farklar var.`;
-    verdictAdvice = 'Yaşam tarzı ve öncelikleriniz birbirinden uzak görünüyor.';
+    verdictBadge = 'Farklı öncelikler';
+    topPercentileLabel = 'farklı öncelikler';
+    verdictHeadline = 'Bazı konularda farklı düşünüyorsunuz.';
+    verdictAdvice = 'Sizin için vazgeçilmez olan konuları baştan konuşmak iyi olabilir.';
   }
 
   const firstMessageIdea = `"Selam ${candProfile.first_name}! BuDevir'de uyum oranımız %${overallScore} çıkmış.${
@@ -671,4 +672,46 @@ export function scoreLiveCandidateServerSide(
     sharedStrengths: [],
     talkingPoints: [],
   };
+}
+
+export const RELATION_SORT_RANK = Object.freeze({
+  mutual_unlocked: 0,
+  incoming_request: 1,
+  requested: 2,
+  none: 3,
+});
+
+export function deriveMatchRelationState(outgoing, incoming) {
+  if (
+    outgoing?.action_status === 'blocked' ||
+    incoming?.action_status === 'blocked' ||
+    outgoing?.action_status === 'passed'
+  ) {
+    return { excluded: true, isMutual: false, relationState: 'none' };
+  }
+  const isMutual =
+    outgoing?.action_status === 'interested' &&
+    incoming?.action_status === 'interested' &&
+    outgoing?.mutual_contact_unlocked === true &&
+    incoming?.mutual_contact_unlocked === true;
+  if (!isMutual && incoming?.action_status === 'passed') {
+    return { excluded: true, isMutual: false, relationState: 'none' };
+  }
+  const relationState = isMutual
+    ? 'mutual_unlocked'
+    : incoming?.action_status === 'interested'
+    ? 'incoming_request'
+    : outgoing?.action_status === 'interested'
+    ? 'requested'
+    : 'none';
+  return { excluded: false, isMutual, relationState };
+}
+
+export function compareMatchResults(a, b) {
+  const rankA = RELATION_SORT_RANK[a?.candidate?.relationState] ?? 3;
+  const rankB = RELATION_SORT_RANK[b?.candidate?.relationState] ?? 3;
+  if (rankA !== rankB) return rankA - rankB;
+  const scoreDiff = (b?.overallScore ?? 0) - (a?.overallScore ?? 0);
+  if (scoreDiff !== 0) return scoreDiff;
+  return String(a?.candidate?.id || '').localeCompare(String(b?.candidate?.id || ''), 'tr');
 }
