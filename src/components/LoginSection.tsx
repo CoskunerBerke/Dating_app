@@ -271,7 +271,7 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
           </div>
           <div className="space-y-2 pt-6 border-t border-white/10">
             <p className="font-serif italic text-[20px] leading-snug text-[#F7F3EC]">
-              “Bu devirde bulmak zor, ama doğru yerden başlamak sakin.”
+              “Bu devirde doğru insanı bulmak zor; ama acele etmeden, doğru yerden başlamak mümkün.”
             </p>
             <p className="text-[13px] text-[#A89F95]">
               Şifre yok · Tek kullanımlık 6 haneli e-posta koduyla güvenli giriş.
@@ -294,7 +294,7 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
         {unregisteredVerified ? (
           <div className="space-y-5 animate-section-enter">
             <div className="p-4 rounded-md bg-surface border border-hairline space-y-1.5">
-              <p className="text-sm font-semibold text-forest">
+              <p className="text-sm font-semibold text-forest [overflow-wrap:anywhere]">
                 E-posta adresin doğrulandı: {unregisteredVerified.email}
               </p>
               <p className="text-sm text-stone leading-relaxed">
@@ -327,7 +327,7 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
         ) : (
           <div className="space-y-6">
             {/* E-posta Adresi */}
-            <form onSubmit={handleSendOtp} className="space-y-2.5">
+            <form onSubmit={handleSendOtp} noValidate className="space-y-2.5">
               <label
                 htmlFor="login-email"
                 className="block text-sm font-medium text-ink"
@@ -364,7 +364,7 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
                     }
                   }}
                   placeholder="ornek@eposta.com"
-                  className="flex-1 min-h-[48px] px-4 text-base rounded-md border border-hairline bg-elevated text-ink placeholder:text-stone/60 focus:outline-none focus:border-ink transition-colors"
+                  className="flex-1 min-w-0 min-h-[48px] px-4 text-base rounded-md border border-[#8F857A] bg-elevated text-ink placeholder:text-stone/90 focus:outline-none focus:border-ink transition-colors"
                 />
                 <button
                   type="submit"
@@ -446,8 +446,8 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
                   className="space-y-4 pt-5 border-t border-hairline animate-section-enter"
                 >
                   {!sandboxPreviewCode && (
-                    <p className="text-sm text-forest bg-forest-soft border border-[#C9DBD1] rounded-md px-4 py-3 leading-relaxed">
-                      6 haneli kod <strong>{emailChallenge.normalizedEmail}</strong> adresine gönderildi. Gelen kutusu veya Gereksiz/Spam klasörünü kontrol et.
+                    <p className="text-sm text-forest bg-forest-soft border border-[#C9DBD1] rounded-md px-4 py-3 leading-relaxed [overflow-wrap:anywhere]">
+                      6 haneli kod <strong className="[overflow-wrap:anywhere]">{emailChallenge.normalizedEmail}</strong> adresine gönderildi. Gelen kutusu veya Gereksiz/Spam klasörünü kontrol et.
                     </p>
                   )}
 
@@ -489,7 +489,7 @@ export const LoginSection: React.FC<LoginSectionProps> = ({
                         );
                       }}
                       placeholder="000000"
-                      className="w-full min-h-[50px] px-4 rounded-md border border-hairline bg-elevated font-mono text-lg tracking-[0.28em] font-semibold text-center text-ink focus:outline-none focus:border-cherry disabled:opacity-60"
+                      className="w-full min-h-[50px] px-4 rounded-md border border-[#8F857A] bg-elevated font-mono text-lg tracking-[0.28em] font-semibold text-center text-ink placeholder:text-stone/90 focus:outline-none focus:border-cherry disabled:opacity-60"
                     />
                   </div>
 

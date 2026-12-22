@@ -39,8 +39,8 @@ const PREVIEW_BOUNDARIES = [
   },
   {
     id: 'niyet',
-    label: 'Belirsiz niyet / sadece arkadaşlık',
-    effect: 'Ciddi bir bağ aramayan profiller karşına çıkmadan filtrelenir.',
+    label: 'Yalnızca arkadaşlık veya sohbet arayanlar',
+    effect: 'Yalnızca arkadaşlık veya sohbet arayan profiller karşına çıkmadan filtrelenir.',
   },
 ] as const;
 
@@ -206,6 +206,8 @@ export const WelcomeSection: React.FC<WelcomeSectionProps> = ({
                     <img
                       src="/hero-istanbul.jpg"
                       alt="İstanbul'da bir kafede sohbet eden iki kişi"
+                      fetchPriority="high"
+                      decoding="async"
                       className="w-full h-full object-cover object-top"
                     />
                     <div className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-noir/65 via-noir/15 to-transparent" />
@@ -227,13 +229,13 @@ export const WelcomeSection: React.FC<WelcomeSectionProps> = ({
           <div className="max-w-6xl mx-auto px-5 sm:px-8">
             <div className="max-w-2xl space-y-3 mb-10 sm:mb-12">
               <p className="text-sm font-medium text-cherry">
-                Üye olmadan önce mantığını hisset
+                Üye olmadan önce nasıl işlediğini gör
               </p>
               <h2 className="font-serif font-medium text-[30px] sm:text-[40px] text-ink leading-[1.15] tracking-[-0.02em]">
                 Dokuz sorudan küçük bir kesit.
               </h2>
               <p className="text-base text-stone leading-[1.7]">
-                Bir seçeneğe ve bir kırmızı çizgiye dokun; BuDevir’in aday havuzunu senin için nasıl sakinleştirdiğini anında gör.
+                Bir seçeneğe ve bir kırmızı çizgiye dokun; BuDevir’in aday listeni senin için nasıl süzdüğünü anında gör.
               </p>
             </div>
 
@@ -262,7 +264,7 @@ export const WelcomeSection: React.FC<WelcomeSectionProps> = ({
                           <span
                             aria-hidden="true"
                             className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-colors ${
-                              active ? 'border-cherry bg-cherry' : 'border-stone/50'
+                              active ? 'border-cherry bg-cherry' : 'border-stone/70'
                             }`}
                           >
                             {active && (
@@ -325,7 +327,7 @@ export const WelcomeSection: React.FC<WelcomeSectionProps> = ({
                   </svg>
                 </div>
 
-                <div className="space-y-4">
+                <div className="space-y-4" aria-live="polite" aria-atomic="true">
                   <div className="border-l-2 border-ink pl-4 space-y-1">
                     <span className="text-[13px] font-medium text-stone block">
                       Yaşam ritmin
@@ -374,6 +376,8 @@ export const WelcomeSection: React.FC<WelcomeSectionProps> = ({
                   <img
                     src="/vibe-bosphorus.jpg"
                     alt="İstanbul sahilinde gün batımında yürüyen iki kişi"
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-cover"
                   />
                 </div>

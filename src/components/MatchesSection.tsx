@@ -439,7 +439,7 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
           {!isUsingPreview &&
             profile.serverAuthenticated &&
             profile.notifyOnMatchEmail &&
-            nonPassedPool.length > 0 &&
+            (nonPassedPool.length > 0 || Boolean(liveError)) &&
             onToggleMatchEmailAlert && (
               <button
                 type="button"
@@ -714,15 +714,15 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                   role="status"
                   className="p-4 sm:p-5 rounded-lg bg-forest-soft border border-[#C9DBD1] space-y-2.5"
                 >
-                  <div className="flex items-start gap-2.5 text-forest">
+                  <div className="flex items-start gap-2.5 text-forest min-w-0">
                     <Check className="w-4 h-4 shrink-0 mt-1" />
-                    <div className="space-y-1">
+                    <div className="space-y-1 min-w-0 flex-1">
                       <p className="text-[15px] font-semibold text-forest">
                         E-posta bildirimin açık.
                       </p>
-                      <p className="text-sm text-ink/85 leading-relaxed">
+                      <p className="text-sm text-ink/85 leading-relaxed [overflow-wrap:anywhere]">
                         Tercihlerine ve kırmızı çizgilerine uyan yeni biri katıldığında{' '}
-                        <strong className="font-medium text-ink">
+                        <strong className="font-medium text-ink [overflow-wrap:anywhere]">
                           {profile.email || 'kayıtlı e-posta adresine'}
                         </strong>{' '}
                         haber vereceğiz.
@@ -755,10 +755,10 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                         : 'Eşleşme olduğunda e-posta ile haber ver'}
                     </span>
                   </button>
-                  <p className="text-sm text-stone leading-relaxed">
+                  <p className="text-sm text-stone leading-relaxed [overflow-wrap:anywhere]">
                     Yalnızca kriterlerine uyan yeni biri katıldığında{' '}
                     {profile.email ? (
-                      <span className="text-ink font-medium">{profile.email}</span>
+                      <span className="text-ink font-medium [overflow-wrap:anywhere]">{profile.email}</span>
                     ) : (
                       'kayıtlı e-posta adresine'
                     )}{' '}
@@ -1015,38 +1015,46 @@ export const MatchesSection: React.FC<MatchesSectionProps> = ({
                   </summary>
 
                   <div className="mt-3 p-4 sm:p-5 rounded-md bg-surface border border-hairline space-y-4">
-                    <p className="text-sm text-stone leading-relaxed">
-                      Uyum puanı, ikinizin de verdiği yanıtlar karşılaştırılarak hesaplanır. Paylaşılmayan (“Bahsetmek istemiyorum”) veya özel olarak yazılan yanıtlar benzerlik ya da farklılık olarak gösterilmez; puana nötr değerle katılır.
-                    </p>
+                    {evaluatedTopicsCount === 0 ? (
+                      <p className="text-sm text-stone leading-relaxed">
+                        Dokuz sorudan en az ikisinde iki tarafın da paylaştığı somut yanıt bulunmadığı için sayısal uyum puanı hesaplanmadı. Paylaşılmayan (“Bahsetmek istemiyorum”) yanıtlar benzerlik veya farklılık olarak değerlendirilmez.
+                      </p>
+                    ) : (
+                      <>
+                        <p className="text-sm text-stone leading-relaxed">
+                          Uyum puanı, ikinizin de verdiği yanıtlar karşılaştırılarak hesaplanır. Paylaşılmayan (“Bahsetmek istemiyorum”) veya özel olarak yazılan yanıtlar benzerlik ya da farklılık olarak gösterilmez; puana nötr değerle katılır.
+                        </p>
 
-                    <div className="space-y-2.5">
-                      {categoryScores.map((cat) => (
-                        <div key={cat.category} className="space-y-1">
-                          <div className="flex items-center justify-between text-sm">
-                            <span className="text-ink">{cat.label}</span>
-                            <span className="font-mono text-[13px] text-stone">
-                              {cat.score}/100
-                            </span>
-                          </div>
-                          <div className="w-full h-[3px] bg-hairline overflow-hidden rounded-full">
-                            <div
-                              className={`h-full ${
-                                cat.score >= 75
-                                  ? 'bg-cherry'
-                                  : cat.score >= 55
-                                  ? 'bg-stone'
-                                  : 'bg-cherry/50'
-                              }`}
-                              style={{ width: `${cat.score}%` }}
-                            />
-                          </div>
+                        <div className="space-y-2.5">
+                          {categoryScores.map((cat) => (
+                            <div key={cat.category} className="space-y-1">
+                              <div className="flex items-center justify-between text-sm">
+                                <span className="text-ink">{cat.label}</span>
+                                <span className="font-mono text-[13px] text-stone">
+                                  {cat.score}/100
+                                </span>
+                              </div>
+                              <div className="w-full h-[3px] bg-hairline overflow-hidden rounded-full">
+                                <div
+                                  className={`h-full ${
+                                    cat.score >= 75
+                                      ? 'bg-cherry'
+                                      : cat.score >= 55
+                                      ? 'bg-stone'
+                                      : 'bg-cherry/50'
+                                  }`}
+                                  style={{ width: `${cat.score}%` }}
+                                />
+                              </div>
+                            </div>
+                          ))}
                         </div>
-                      ))}
-                    </div>
 
-                    <p className="text-[13px] text-stone">
-                      {evaluatedTopicsCount} kriter üzerinden değerlendirildi.
-                    </p>
+                        <p className="text-[13px] text-stone">
+                          {evaluatedTopicsCount} karşılaştırılabilir kriter üzerinden değerlendirildi.
+                        </p>
+                      </>
+                    )}
                   </div>
                 </details>
 

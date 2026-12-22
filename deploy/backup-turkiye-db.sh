@@ -20,11 +20,13 @@ TIMESTAMP="$(date +%Y%m%d_%H%M%S)"
 
 purge_expired_backups() {
   if [[ -d "$BACKUP_DIR" ]]; then
-    # TCK m.138 & KVKK 14 gün azami saklama süresi: 14 gün = 20160 dk; 60 dk cron sapma payı ile
-    # -mmin +20100 (13 gün 23 saat) kullanarak 14. gün gece çalışmasında kesin imha garantilenir.
+    # TCK m.138 & KVKK 14 gün azami saklama süresi: 14 gün = 20160 dk; 30 dk bağımsız --purge-only
+    # cron'u ve -mmin +20100 (13 gün 23 saat) eşiği ile manuel yedekler dahil 14 günü asla aşmaz.
     find "$BACKUP_DIR" -type f \( -name "*.enc" -o -name "*.bdr2" \) -mmin +20100 -delete
     find "$BACKUP_DIR" -type f -name "*.tmp" -mmin +1440 -delete
   fi
+  # Ani kesintide kalmış geçici döküm dosyalarını da temizle
+  find /tmp -maxdepth 1 -type f -name "budevir_dump_*.sql.gz" -mmin +240 -delete 2>/dev/null || true
 }
 
 # Süresi dolan yedeklerin imhası .env veya pg_dump hatalarından bağımsız olarak en başta çalışır

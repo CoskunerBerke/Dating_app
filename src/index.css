@@ -23,6 +23,7 @@
   --champagne: #C49E70;
   --stone: #645D56;
   --hairline: #DAD2C6;
+  --control-border: #8F857A;
   --cherry: #A62038;
   --cherry-hover: #84172C;
   --cherry-soft: rgb(166 32 56 / 0.08);
@@ -58,6 +59,12 @@
 
   :focus-visible {
     outline: 2px solid var(--cherry);
+    outline-offset: 3px;
+  }
+
+  .bg-noir :focus-visible,
+  .bg-noir:focus-visible {
+    outline: 2px solid #E5A0AA;
     outline-offset: 3px;
   }
 

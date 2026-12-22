@@ -46,7 +46,6 @@ import {
 } from '../utils/verificationSecurity';
 import {
   registerUserOnTurkiyeServer,
-  updateProfileOnTurkiyeServer,
 } from '../services/turkiyeApiClient';
 
 interface QuestionnaireSectionProps {
@@ -57,7 +56,9 @@ interface QuestionnaireSectionProps {
     consentCode?: string,
     consentTimestamp?: string
   ) => void;
-  onProfileUpdated: (updatedProfile: UserSelfProfile) => void | Promise<void>;
+  onProfileUpdated: (
+    updatedProfile: UserSelfProfile
+  ) => Promise<{ ok: boolean; errorMessage?: string }>;
   onGoToLogin: (prefillEmail?: string) => void;
   profile: UserSelfProfile;
   profileEditDraft: UserSelfProfile | null;
@@ -67,9 +68,8 @@ interface QuestionnaireSectionProps {
   onUpdateProfile: React.Dispatch<React.SetStateAction<UserSelfProfile>>;
   answers: Record<string, UserAnswer>;
   onUpdateAnswer: (questionId: string, updated: UserAnswer) => void;
-  onAutoSaveAnswers?: () => void;
+  onAutoSaveAnswers?: (force?: boolean) => void;
   autoSaveWarning?: string | null;
-  onSessionExpired?: () => void;
   isSavingAnswers?: boolean;
   saveAnswersError?: string | null;
   kvkkApproved: boolean;
@@ -92,7 +92,6 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
   onUpdateAnswer,
   onAutoSaveAnswers,
   autoSaveWarning = null,
-  onSessionExpired,
   isSavingAnswers = false,
   saveAnswersError = null,
   kvkkApproved,
@@ -481,20 +480,16 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
       };
 
       if (isEditingExistingProfile) {
-        const updResp = await updateProfileOnTurkiyeServer(true, nextProfile);
-        if (!updResp.ok) {
-          if (updResp.sessionExpired) {
-            onSessionExpired?.();
-          }
-          setValidationError(updResp.errorMessage || 'Profil güncellenemedi.');
-          return;
-        }
-        await onProfileUpdated({
+        const updResp = await onProfileUpdated({
           ...nextProfile,
           gender: profile.gender,
           lookingFor: profile.lookingFor,
+          notifyOnMatchEmail: profile.notifyOnMatchEmail,
           serverAuthenticated: true,
         });
+        if (!updResp.ok && updResp.errorMessage) {
+          setValidationError(updResp.errorMessage);
+        }
         return;
       }
 
@@ -841,7 +836,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                       }));
                     }}
                     placeholder="Örn: Deniz"
-                    className="w-full min-h-[48px] px-4 text-base rounded-md border border-hairline bg-elevated text-ink placeholder:text-stone/60 focus:outline-none focus:border-ink transition-colors"
+                    className="w-full min-h-[48px] px-4 text-base rounded-md border border-[#8F857A] bg-elevated text-ink placeholder:text-stone/90 focus:outline-none focus:border-ink transition-colors"
                   />
                 </div>
 
@@ -869,7 +864,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                       }));
                     }}
                     placeholder="Örn: Yılmaz"
-                    className="w-full min-h-[48px] px-4 text-base rounded-md border border-hairline bg-elevated text-ink placeholder:text-stone/60 focus:outline-none focus:border-ink transition-colors"
+                    className="w-full min-h-[48px] px-4 text-base rounded-md border border-[#8F857A] bg-elevated text-ink placeholder:text-stone/90 focus:outline-none focus:border-ink transition-colors"
                   />
                 </div>
 
@@ -909,7 +904,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         registrationCompleted: keepRegFlag,
                       }));
                     }}
-                    className="w-full min-h-[48px] min-w-0 px-4 text-base rounded-md border border-hairline bg-elevated text-ink focus:outline-none focus:border-ink transition-colors"
+                    className="w-full min-h-[48px] min-w-0 px-4 text-base rounded-md border border-[#8F857A] bg-elevated text-ink focus:outline-none focus:border-ink transition-colors"
                   />
                 </div>
               </div>
@@ -979,7 +974,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                           className={`w-[18px] h-[18px] rounded-full border flex items-center justify-center shrink-0 peer-focus-visible:ring-2 peer-focus-visible:ring-cherry peer-focus-visible:ring-offset-2 ${
                             active
                               ? 'border-cherry'
-                              : 'border-stone/50 bg-paper'
+                              : 'border-stone/70 bg-paper'
                           }`}
                         >
                           {active && (
@@ -1072,7 +1067,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                       }));
                     }}
                     placeholder="ornek@eposta.com"
-                    className={`flex-1 min-h-[48px] px-4 text-base rounded-md border border-hairline text-ink focus:outline-none focus:border-ink transition-colors ${
+                    className={`flex-1 min-w-0 min-h-[48px] px-4 text-base rounded-md border border-[#8F857A] text-ink placeholder:text-stone/90 focus:outline-none focus:border-ink transition-colors ${
                       isEditingExistingProfile
                         ? 'bg-surface text-stone cursor-not-allowed'
                         : 'bg-elevated'
@@ -1129,9 +1124,9 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     {emailChallenge && !emailChallenge.lockedOut && (
                       <div className="space-y-3 pt-2 animate-section-enter">
                         {!sandboxPreviewCode && (
-                          <p className="text-sm text-forest bg-forest-soft border border-[#C9DBD1] rounded-md px-4 py-3 leading-relaxed">
+                          <p className="text-sm text-forest bg-forest-soft border border-[#C9DBD1] rounded-md px-4 py-3 leading-relaxed [overflow-wrap:anywhere]">
                             6 haneli kod{' '}
-                            <strong>{emailChallenge.normalizedEmail}</strong>{' '}
+                            <strong className="[overflow-wrap:anywhere]">{emailChallenge.normalizedEmail}</strong>{' '}
                             adresine gönderildi. Gelen kutusu veya
                             Gereksiz/Spam klasörünü kontrol et.
                           </p>
@@ -1181,7 +1176,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                               );
                             }}
                             placeholder="6 haneli kod"
-                            className="flex-1 min-h-[48px] px-4 rounded-md border border-hairline bg-elevated font-mono text-lg tracking-[0.26em] font-semibold text-center text-ink focus:outline-none focus:border-cherry disabled:opacity-60"
+                            className="flex-1 min-h-[48px] px-4 rounded-md border border-[#8F857A] bg-elevated font-mono text-lg tracking-[0.26em] font-semibold text-center text-ink placeholder:text-stone/90 focus:outline-none focus:border-cherry disabled:opacity-60"
                           />
                           <button
                             type="button"
@@ -1314,7 +1309,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         registrationCompleted: keepRegFlag,
                       }));
                     }}
-                    className="w-full min-h-[48px] px-4 text-base rounded-md border border-hairline bg-elevated text-ink focus:outline-none focus:border-ink"
+                    className="w-full min-h-[48px] px-4 text-base rounded-md border border-[#8F857A] bg-elevated text-ink focus:outline-none focus:border-ink"
                   >
                     <option value="">Şehir seçiniz...</option>
                     {TURKIYE_ILLER.map((il) => (
@@ -1344,7 +1339,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         registrationCompleted: keepRegFlag,
                       }));
                     }}
-                    className="w-full min-h-[48px] px-4 text-base rounded-md border border-hairline bg-elevated text-ink focus:outline-none focus:border-ink"
+                    className="w-full min-h-[48px] px-4 text-base rounded-md border border-[#8F857A] bg-elevated text-ink focus:outline-none focus:border-ink"
                   >
                     <option value="">Memleket seçiniz...</option>
                     {TURKIYE_ILLER.map((il) => (
@@ -1396,33 +1391,33 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                   <legend className="text-sm font-medium text-ink mb-3">
                     Fiziksel yapın
                   </legend>
-                  <div
-                    role="radiogroup"
-                    aria-label="Fiziksel yapı"
-                    className="flex flex-wrap gap-2"
-                  >
+                  <div className="flex flex-wrap gap-2">
                     {AVAILABLE_BODY_TYPES.map((bt) => {
                       const active = formProfile.bodyType === bt;
                       return (
-                        <button
+                        <label
                           key={bt}
-                          type="button"
-                          role="radio"
-                          aria-checked={active}
-                          onClick={() =>
-                            updateFormProfile((prev) => ({
-                              ...prev,
-                              bodyType: bt,
-                            }))
-                          }
-                          className={`min-h-[42px] px-4 py-2 rounded-md text-sm font-medium border transition-colors ${
+                          className={`min-h-[42px] px-4 py-2 rounded-md text-sm font-medium border cursor-pointer inline-flex items-center transition-colors focus-within:ring-2 focus-within:ring-cherry focus-within:ring-offset-2 ${
                             active
                               ? 'border-cherry bg-cherry-soft text-cherry font-semibold'
-                              : 'border-hairline bg-elevated text-ink hover:border-stone'
+                              : 'border-[#8F857A] bg-elevated text-ink hover:border-ink'
                           }`}
                         >
-                          {bt}
-                        </button>
+                          <input
+                            type="radio"
+                            name="reg-body-type"
+                            value={bt}
+                            checked={active}
+                            onChange={() =>
+                              updateFormProfile((prev) => ({
+                                ...prev,
+                                bodyType: bt,
+                              }))
+                            }
+                            className="sr-only peer"
+                          />
+                          <span>{bt}</span>
+                        </label>
                       );
                     })}
                   </div>
@@ -1438,11 +1433,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                   İletişim bilgin yalnızca iki taraf da onay verdiğinde seçtiğin tek kanal üzerinden paylaşılır.
                 </p>
 
-                <div
-                  role="radiogroup"
-                  aria-label="İletişim kanalı"
-                  className="grid grid-cols-3 gap-2.5"
-                >
+                <div className="grid grid-cols-3 gap-2.5">
                   {[
                     { id: 'whatsapp' as const, label: 'WhatsApp', icon: Phone },
                     {
@@ -1456,21 +1447,25 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     const selected =
                       formProfile.preferredContactPlatform === ch.id;
                     return (
-                      <button
+                      <label
                         key={ch.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={selected}
-                        onClick={() => handleSelectContactPlatform(ch.id)}
-                        className={`min-h-[48px] px-3 rounded-md border text-sm font-medium flex flex-col sm:flex-row items-center justify-center gap-1.5 transition-colors ${
+                        className={`min-h-[48px] px-3 rounded-md border text-sm font-medium cursor-pointer flex flex-col sm:flex-row items-center justify-center gap-1.5 transition-colors focus-within:ring-2 focus-within:ring-cherry focus-within:ring-offset-2 ${
                           selected
                             ? 'border-cherry bg-cherry-soft text-cherry font-semibold'
-                            : 'border-hairline bg-elevated text-ink hover:border-stone'
+                            : 'border-[#8F857A] bg-elevated text-ink hover:border-ink'
                         }`}
                       >
+                        <input
+                          type="radio"
+                          name="reg-contact-platform"
+                          value={ch.id}
+                          checked={selected}
+                          onChange={() => handleSelectContactPlatform(ch.id)}
+                          className="sr-only peer"
+                        />
                         <Icon className="w-4 h-4 shrink-0" />
                         <span>{ch.label}</span>
-                      </button>
+                      </label>
                     );
                   })}
                 </div>
@@ -1502,7 +1497,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         }));
                       }}
                       placeholder="0532 123 45 67"
-                      className="w-full min-h-[48px] px-4 text-base rounded-md border border-hairline bg-elevated font-mono text-ink focus:outline-none focus:border-ink"
+                      className="w-full min-h-[48px] px-4 text-base rounded-md border border-[#8F857A] bg-elevated font-mono text-ink placeholder:text-stone/90 focus:outline-none focus:border-ink"
                     />
                   </div>
                 )}
@@ -1529,15 +1524,15 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         }));
                       }}
                       placeholder="kullanici_adin"
-                      className="w-full min-h-[48px] px-4 text-base rounded-md border border-hairline bg-elevated text-ink focus:outline-none focus:border-ink"
+                      className="w-full min-h-[48px] px-4 text-base rounded-md border border-[#8F857A] bg-elevated text-ink placeholder:text-stone/90 focus:outline-none focus:border-ink"
                     />
                   </div>
                 )}
 
                 {formProfile.preferredContactPlatform === 'email' && (
-                  <p className="px-4 py-3 rounded-md bg-surface border border-hairline text-sm text-stone">
+                  <p className="px-4 py-3 rounded-md bg-surface border border-hairline text-sm text-stone [overflow-wrap:anywhere]">
                     Karşılıklı eşleşmede doğruladığın e-posta adresin paylaşılır:{' '}
-                    <strong className="text-ink">{formProfile.email}</strong>
+                    <strong className="text-ink [overflow-wrap:anywhere]">{formProfile.email}</strong>
                   </p>
                 )}
               </fieldset>
@@ -1640,7 +1635,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                     }));
                   }}
                   placeholder="Örn: Pazar sabahları uzun kahvaltıları, sahilde yürümeyi ve plansız gelişen sohbetleri severim..."
-                  className="w-full px-4 py-3 text-base rounded-md border border-hairline bg-elevated text-ink placeholder:text-stone/60 focus:outline-none focus:border-ink transition-colors resize-y"
+                  className="w-full px-4 py-3 text-base rounded-md border border-[#8F857A] bg-elevated text-ink placeholder:text-stone/90 focus:outline-none focus:border-ink transition-colors resize-y"
                 />
                 <p className="text-[13px] text-stone">
                   Gizliliğin için bu alana telefon numarası, e-posta veya Instagram kullanıcı adı yazma.
@@ -1836,7 +1831,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         className={`mt-1 w-[18px] h-[18px] rounded-full border flex items-center justify-center shrink-0 transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-cherry peer-focus-visible:ring-offset-2 ${
                           isSelected
                             ? 'border-cherry'
-                            : 'border-stone/50 bg-paper'
+                            : 'border-stone/70 bg-paper'
                         }`}
                       >
                         {isSelected && (
@@ -1883,7 +1878,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 peer-focus-visible:ring-2 peer-focus-visible:ring-cherry peer-focus-visible:ring-offset-2 ${
                           currentAnswer.selectedOptionId === 'other_custom'
                             ? 'border-cherry'
-                            : 'border-stone/50'
+                            : 'border-stone/70'
                         }`}
                       >
                         {currentAnswer.selectedOptionId === 'other_custom' && (
@@ -1924,7 +1919,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                         className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 peer-focus-visible:ring-2 peer-focus-visible:ring-cherry peer-focus-visible:ring-offset-2 ${
                           currentAnswer.selectedOptionId === 'prefer_not_to_say'
                             ? 'border-ink'
-                            : 'border-stone/50'
+                            : 'border-stone/70'
                         }`}
                       >
                         {currentAnswer.selectedOptionId ===
@@ -1962,7 +1957,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                       })
                     }
                     placeholder="Kendi yanıtını kısaca yaz..."
-                    className="w-full min-h-[48px] px-4 rounded-md border border-hairline bg-elevated text-base text-ink placeholder:text-stone/60 focus:outline-none focus:border-ink disabled:opacity-60"
+                    className="w-full min-h-[48px] px-4 rounded-md border border-[#8F857A] bg-elevated text-base text-ink placeholder:text-stone/90 focus:outline-none focus:border-ink disabled:opacity-60"
                   />
                 </div>
               )}
@@ -2033,7 +2028,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                               className={`mt-1 w-[18px] h-[18px] rounded-[4px] border flex items-center justify-center shrink-0 transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-cherry peer-focus-visible:ring-offset-2 ${
                                 isRedSelected
                                   ? 'border-cherry bg-cherry text-white'
-                                  : 'border-stone/50 bg-paper'
+                                  : 'border-stone/70 bg-paper'
                               }`}
                             >
                               {isRedSelected && (
@@ -2144,7 +2139,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                             className={`mt-1 w-[18px] h-[18px] rounded-full border flex items-center justify-center shrink-0 transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-cherry peer-focus-visible:ring-offset-2 ${
                               isSingleSelected
                                 ? 'border-cherry'
-                                : 'border-stone/50 bg-paper'
+                                : 'border-stone/70 bg-paper'
                             }`}
                           >
                             {isSingleSelected && (
@@ -2192,7 +2187,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                             className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 peer-focus-visible:ring-2 peer-focus-visible:ring-cherry peer-focus-visible:ring-offset-2 ${
                               selectedSingle === 'other_custom'
                                 ? 'border-cherry'
-                                : 'border-stone/50'
+                                : 'border-stone/70'
                             }`}
                           >
                             {selectedSingle === 'other_custom' && (
@@ -2234,7 +2229,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                             className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 peer-focus-visible:ring-2 peer-focus-visible:ring-cherry peer-focus-visible:ring-offset-2 ${
                               selectedSingle === 'prefer_not_to_say'
                                 ? 'border-ink'
-                                : 'border-stone/50'
+                                : 'border-stone/70'
                             }`}
                           >
                             {selectedSingle === 'prefer_not_to_say' && (
@@ -2279,7 +2274,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                           })
                         }
                         placeholder="Kendi yanıtını kısaca yaz..."
-                        className="w-full min-h-[48px] px-4 rounded-md border border-hairline bg-elevated text-base text-ink placeholder:text-stone/60 focus:outline-none focus:border-ink disabled:opacity-60"
+                        className="w-full min-h-[48px] px-4 rounded-md border border-[#8F857A] bg-elevated text-base text-ink placeholder:text-stone/90 focus:outline-none focus:border-ink disabled:opacity-60"
                       />
                     </div>
                   )}
@@ -2298,7 +2293,7 @@ export const QuestionnaireSection: React.FC<QuestionnaireSectionProps> = ({
                   <button
                     type="button"
                     disabled={isSavingAnswers}
-                    onClick={() => onAutoSaveAnswers()}
+                    onClick={() => onAutoSaveAnswers(true)}
                     className="font-medium text-cherry hover:text-cherry-hover underline underline-offset-4 whitespace-nowrap"
                   >
                     Tekrar dene

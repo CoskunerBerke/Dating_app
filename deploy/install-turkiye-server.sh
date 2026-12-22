@@ -57,7 +57,7 @@ fi
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq ufw fail2ban python3-systemd nginx certbot python3-certbot-nginx curl ca-certificates gnupg openssl docker.io logrotate
+apt-get install -y -qq ufw fail2ban python3-systemd nginx certbot python3-certbot-nginx curl ca-certificates gnupg openssl docker.io logrotate cron
 
 # Docker Compose v2 kontrolü (Ubuntu 22.04 ve 24.04 tam uyumlu)
 if ! docker compose version >/dev/null 2>&1; then
@@ -94,7 +94,7 @@ ufw --force enable
 systemctl enable --now fail2ban
 systemctl enable --now docker
 systemctl enable --now nginx
-systemctl restart cron || true
+systemctl enable --now cron
 
 echo "[3/7] Arayüz derleniyor ve kriptografik 256-bit anahtarlar üretiliyor..."
 APP_DIR="/var/www/mizan"
@@ -200,9 +200,26 @@ else
   echo "  sudo DOMAIN_NAME=${DOMAIN_NAME} bash ${APP_DIR}/deploy/update-budevir.sh --no-pull"
 fi
 
-echo "[6/7] Günlük 03:00 (İstanbul) şifreli otomatik veritabanı yedekleme kuruluyor..."
+echo "[6/7] Günlük 03:00 (İstanbul) şifreli otomatik veritabanı yedekleme ve 30 dk imha görevi kuruluyor..."
 chmod +x "$APP_DIR/deploy/backup-turkiye-db.sh"
-( (crontab -l 2>/dev/null || true) | grep -v "backup-turkiye-db.sh" || true; echo "0 3 * * * /var/www/mizan/deploy/backup-turkiye-db.sh >>/var/log/mizan-backup.log 2>&1" ) | crontab -
+cat << 'EOF' > /etc/cron.d/budevir-backup
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+0 3 * * * root /var/www/mizan/deploy/backup-turkiye-db.sh >>/var/log/mizan-backup.log 2>&1
+*/30 * * * * root /var/www/mizan/deploy/backup-turkiye-db.sh --purge-only >>/var/log/mizan-backup.log 2>&1
+EOF
+chmod 644 /etc/cron.d/budevir-backup
+# Önceki kurulumlardan kalan kişisel root crontab girdisi varsa yalnızca mevcut crontab okunabildiyse temizle
+if EXISTING_CRON="$(crontab -l 2>/dev/null)"; then
+  CLEANED_CRON="$(printf '%s\n' "$EXISTING_CRON" | grep -Fv "/var/www/mizan/deploy/backup-turkiye-db.sh" || true)"
+  if [[ "$CLEANED_CRON" != "$EXISTING_CRON" ]]; then
+    if [[ -n "$CLEANED_CRON" ]]; then
+      printf '%s\n' "$CLEANED_CRON" | crontab -
+    else
+      crontab -r 2>/dev/null || true
+    fi
+  fi
+fi
 
 echo "[7/7] Sağlık kontrolü yapılıyor..."
 HEALTH_OK=0

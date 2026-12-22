@@ -119,7 +119,17 @@ const QUESTION_META = [
     id: 'q_hobi_kultur',
     category: 'sosyal_ritim',
     mainTopic: 'Hobiler & ortak keyifler',
-    subTopics: ['Aktif yaşam'],
+    subTopics: [],
+    optionSubTopics: {
+      hobi_fitness: 'Spor & aktif yaşam',
+      hobi_takim_spor: 'Spor & aktif yaşam',
+      hobi_seyahat: 'Gezi & keşif',
+      hobi_sanat: 'Kültür & sanat',
+      hobi_doga: 'Doğa & açık hava',
+      hobi_mutfak: 'Mutfak & gastronomi',
+      hobi_teknoloji: 'Teknoloji & oyun',
+      hobi_sakin: 'Evde dinginlik & sohbet',
+    },
     followUpSubTopics: { f_evcil_hayvan: 'Evcil hayvan yaklaşımı' },
     validOptions: [
       'hobi_fitness',
@@ -436,7 +446,7 @@ function scoreClothingExpectationAgainstPartnerStyle(expectationId, partnerStyle
     partnerStyleId === 'prefer_not_to_say' ||
     partnerStyleId === 'other_custom'
   ) {
-    return 28;
+    return 22;
   }
   if (expectationId === 'kb_karismam') return 35;
   if (expectationId === 'kb_dengeli') return 32;
@@ -450,7 +460,7 @@ function scoreClothingExpectationAgainstPartnerStyle(expectationId, partnerStyle
     if (partnerStyleId === 'giy_sade_olculu') return 24;
     return 12;
   }
-  return 28;
+  return 22;
 }
 
 export function scoreLiveCandidateServerSide(
@@ -477,13 +487,12 @@ export function scoreLiveCandidateServerSide(
 
   const matchedSet = new Set();
   const differingSet = new Set();
-  // Yalnızca kullanıcının kendi kırmızı çizgi sayısı dahil edilir (adayın gizli red sayısı sızdırılmaz)
-  let evaluatedCriteriaCount = userB.redExcludedIds.size;
+  let comparableMainCount = 0;
+  let comparableFollowUpCount = 0;
 
   for (const q of QUESTION_META) {
     const bucket = categoryMap[q.category];
     bucket.maxPoints += 100;
-    evaluatedCriteriaCount += 2;
 
     const uAns = userB.byQuestion.get(q.id);
     const cAns = candB.byQuestion.get(q.id);
@@ -491,7 +500,7 @@ export function scoreLiveCandidateServerSide(
     const cOpt = cAns?.selected_option_id || '';
 
     if (!uOpt || !cOpt) {
-      bucket.points += 72;
+      bucket.points += 62;
     } else if (
       uOpt === 'prefer_not_to_say' ||
       cOpt === 'prefer_not_to_say' ||
@@ -500,35 +509,42 @@ export function scoreLiveCandidateServerSide(
     ) {
       // Açıklanmayan ("Bahsetmek İstemiyorum") veya serbest metin ("Diğer") yanıtlar
       // nötr puanlanır; doğrulanmamış ortak konu olarak matchedSet'e eklenmez.
-      bucket.points += 74;
-    } else if (uOpt === cOpt) {
-      bucket.points += 100;
-      matchedSet.add(q.mainTopic);
-      q.subTopics.forEach((t) => matchedSet.add(t));
+      bucket.points += 62;
     } else {
-      const uGroup = q.groups[uOpt];
-      const cGroup = q.groups[cOpt];
-
-      if (uGroup && cGroup && uGroup === cGroup) {
-        bucket.points += 88;
+      comparableMainCount += 1;
+      if (uOpt === cOpt) {
+        bucket.points += 100;
         matchedSet.add(q.mainTopic);
-        q.subTopics.forEach((t) => matchedSet.add(t));
-      } else if (isCompatibleGroupPair(uGroup, cGroup)) {
-        bucket.points += 76;
-        matchedSet.add(q.mainTopic);
-        if (q.subTopics[0]) matchedSet.add(q.subTopics[0]);
-        if (q.subTopics[1]) differingSet.add(q.subTopics[1]);
-      } else if (q.id === 'q_hobi_kultur') {
-        bucket.points += 82;
-        matchedSet.add(q.mainTopic);
-        if (q.subTopics[0]) matchedSet.add(q.subTopics[0]);
-      } else if (q.category === 'sosyal_ritim' || q.category === 'kariyer_duzen') {
-        bucket.points += 64;
-        if (q.subTopics[0]) differingSet.add(q.subTopics[0]);
+        const optSub = q.optionSubTopics?.[uOpt];
+        if (optSub) {
+          matchedSet.add(optSub);
+        } else {
+          q.subTopics.forEach((t) => matchedSet.add(t));
+        }
       } else {
-        bucket.points += 38;
-        differingSet.add(q.mainTopic);
-        if (q.subTopics[0]) differingSet.add(q.subTopics[0]);
+        const uGroup = q.groups[uOpt];
+        const cGroup = q.groups[cOpt];
+
+        if (uGroup && cGroup && uGroup === cGroup) {
+          bucket.points += 88;
+          matchedSet.add(q.mainTopic);
+          q.subTopics.forEach((t) => matchedSet.add(t));
+        } else if (isCompatibleGroupPair(uGroup, cGroup)) {
+          bucket.points += 76;
+          matchedSet.add(q.mainTopic);
+          if (q.subTopics[0]) matchedSet.add(q.subTopics[0]);
+          if (q.subTopics[1]) differingSet.add(q.subTopics[1]);
+        } else if (q.id === 'q_hobi_kultur') {
+          // Farklı hobi tercihleri çatışma sayılmaz ancak sahte "ortak nokta / aktif yaşam" olarak da etiketlenmez
+          bucket.points += 70;
+        } else if (q.category === 'sosyal_ritim' || q.category === 'kariyer_duzen') {
+          bucket.points += 64;
+          if (q.subTopics[0]) differingSet.add(q.subTopics[0]);
+        } else {
+          bucket.points += 38;
+          differingSet.add(q.mainTopic);
+          if (q.subTopics[0]) differingSet.add(q.subTopics[0]);
+        }
       }
     }
 
@@ -569,37 +585,40 @@ export function scoreLiveCandidateServerSide(
 
       if (fKey === 'f_karsi_giyim_beklentisi') {
         bucket.maxPoints += 35;
-        // Adayın "Bahsetmek istemiyorum" sayısını sızdırmamak için yalnızca kullanıcının kendi aktif kriterini say
-        if (uActive) evaluatedCriteriaCount += 1;
         const s1 = scoreClothingExpectationAgainstPartnerStyle(uSubVal, cOpt);
         const s2 = scoreClothingExpectationAgainstPartnerStyle(cSubVal, uOpt);
         const avgClothing = Math.round((s1 + s2) / 2);
         bucket.points += avgClothing;
-        if (fuTopic && uActive && cActive && mainBothDisclosed) {
-          if (avgClothing >= 30) {
-            matchedSet.add(fuTopic);
-          } else if (avgClothing <= 22) {
-            differingSet.add(fuTopic);
+        if (uActive && cActive && mainBothDisclosed) {
+          comparableFollowUpCount += 1;
+          if (fuTopic) {
+            if (avgClothing >= 30) {
+              matchedSet.add(fuTopic);
+            } else if (avgClothing <= 22) {
+              differingSet.add(fuTopic);
+            }
           }
         }
         continue;
       }
 
       bucket.maxPoints += 35;
-      if (uActive) evaluatedCriteriaCount += 1;
       if (!uActive || !cActive) {
         // Bir taraf "Bahsetmek istemiyorum" veya "Diğer" seçtiyse ceza verme, nötr puanla;
         // alt konu başlığını uyumlu veya farklı olarak iddia etme.
-        bucket.points += 28;
-      } else if (cSubVal === uSubVal) {
-        bucket.points += 35;
-        if (fuTopic) matchedSet.add(fuTopic);
-      } else if (NEUTRAL_FOLLOWUP_IDS.has(uSubVal) || NEUTRAL_FOLLOWUP_IDS.has(cSubVal)) {
-        bucket.points += 30;
-        if (fuTopic) matchedSet.add(fuTopic);
+        bucket.points += 22;
       } else {
-        bucket.points += 15;
-        if (fuTopic) differingSet.add(fuTopic);
+        comparableFollowUpCount += 1;
+        if (cSubVal === uSubVal) {
+          bucket.points += 35;
+          if (fuTopic) matchedSet.add(fuTopic);
+        } else if (NEUTRAL_FOLLOWUP_IDS.has(uSubVal) || NEUTRAL_FOLLOWUP_IDS.has(cSubVal)) {
+          bucket.points += 30;
+          if (fuTopic) matchedSet.add(fuTopic);
+        } else {
+          bucket.points += 15;
+          if (fuTopic) differingSet.add(fuTopic);
+        }
       }
     }
   }
@@ -607,7 +626,6 @@ export function scoreLiveCandidateServerSide(
   const userInterests = Array.isArray(userProfile.interests) ? userProfile.interests : [];
   const candInterests = Array.isArray(candProfile.interests) ? candProfile.interests : [];
   const commonInterests = candInterests.filter((item) => userInterests.includes(item));
-  evaluatedCriteriaCount += candInterests.length;
 
   let locationBonus = 0;
   if (userProfile.city && candProfile.city === userProfile.city) {
@@ -625,13 +643,15 @@ export function scoreLiveCandidateServerSide(
 
   const categoryScores = Object.keys(categoryMap).map((cat) => {
     const b = categoryMap[cat];
-    const score = b.maxPoints > 0 ? Math.round((b.points / b.maxPoints) * 100) : 75;
+    const score = b.maxPoints > 0 ? Math.round((b.points / b.maxPoints) * 100) : 62;
     return {
       category: cat,
       label: CATEGORY_LABELS[cat],
       score,
     };
   });
+
+  const hasInsufficientComparableData = comparableMainCount < 2;
 
   let weightedTotal = 0;
   let weightSum = 0;
@@ -641,49 +661,76 @@ export function scoreLiveCandidateServerSide(
     weightSum += w;
   }
 
-  let rawOverall = (weightSum > 0 ? weightedTotal / weightSum : 75) + locationBonus;
-  if (commonInterests.length >= 3) rawOverall += 2;
-  if (isBlockedByRedFilter) rawOverall = Math.min(rawOverall - 32, 40);
-
-  const overallScore = Math.max(18, Math.min(97, Math.round(rawOverall)));
-
+  let overallScore = 0;
+  let evaluatedTopicsCount = 0;
   let tier;
   let verdictBadge;
   let topPercentileLabel;
   let verdictHeadline;
   let verdictAdvice;
 
-  if (overallScore >= 88) {
-    tier = 'yuksek_uyum';
-    verdictBadge = 'Çok yüksek uyum';
-    topPercentileLabel = 'çok güçlü ortak zemin';
-    verdictHeadline = 'Hayata benzer yerlerden bakıyorsunuz.';
-    verdictAdvice = 'Ortak noktalarınızdan birini seçip sohbeti oradan başlatabilirsiniz.';
-  } else if (overallScore >= 78) {
-    tier = 'ciddi_uyum';
-    verdictBadge = 'Yüksek uyum';
-    topPercentileLabel = 'güçlü ortak zemin';
-    verdictHeadline = 'Pek çok konuda aynı çizgidesiniz.';
-    verdictAdvice = 'Sizin için önemli bir konunun günlük hayatta nasıl karşılık bulduğunu konuşabilirsiniz.';
-  } else if (overallScore >= 60) {
+  if (hasInsufficientComparableData) {
+    // 9 sorudan en az 2'sinde karşılıklı somut yanıt olmadan sayısal uyum veya "Yüksek uyum" iddia etme
+    overallScore = 0;
+    evaluatedTopicsCount = 0;
     tier = 'sans_denenebilir';
-    verdictBadge = 'Dengeli uyum';
-    topPercentileLabel = 'dengeli ortak zemin';
-    verdictHeadline = 'Ortak noktalarınız da var, ayrıştığınız yerler de.';
-    verdictAdvice = 'Birbirinizin önceliklerini merak ederek başlayabilirsiniz.';
+    verdictBadge = 'Yeterli ortak yanıt yok';
+    topPercentileLabel = 'karşılaştırılabilir yanıt sınırlı';
+    verdictHeadline = 'Uyumu yorumlamak için henüz yeterli ortak yanıt yok.';
+    verdictAdvice = 'İki tarafın da paylaştığı soru yanıtları sınırlı olduğu için tanışarak birbirinizi keşfedebilirsiniz.';
   } else {
-    tier = 'dusuk_uyum';
-    verdictBadge = 'Farklı öncelikler';
-    topPercentileLabel = 'farklı öncelikler';
-    verdictHeadline = 'Bazı konularda farklı düşünüyorsunuz.';
-    verdictAdvice = 'Sizin için vazgeçilmez olan konuları baştan konuşmak iyi olabilir.';
+    const coverageRatio = comparableMainCount / QUESTION_META.length;
+    let rawOverall =
+      (weightSum > 0 ? weightedTotal / weightSum : 62) +
+      locationBonus * coverageRatio;
+    if (commonInterests.length >= 3) rawOverall += 2 * coverageRatio;
+    if (comparableMainCount < 4) {
+      rawOverall = Math.min(rawOverall, 74);
+    }
+    if (isBlockedByRedFilter) rawOverall = Math.min(rawOverall - 32, 40);
+
+    overallScore = Math.max(18, Math.min(97, Math.round(rawOverall)));
+    evaluatedTopicsCount =
+      comparableMainCount + comparableFollowUpCount + commonInterests.length;
+
+    if (overallScore >= 88) {
+      tier = 'yuksek_uyum';
+      verdictBadge = 'Çok yüksek uyum';
+      topPercentileLabel = 'çok güçlü ortak zemin';
+      verdictHeadline = 'Hayata benzer yerlerden bakıyorsunuz.';
+      verdictAdvice = 'Ortak noktalarınızdan birini seçip sohbeti oradan başlatabilirsiniz.';
+    } else if (overallScore >= 78) {
+      tier = 'ciddi_uyum';
+      verdictBadge = 'Yüksek uyum';
+      topPercentileLabel = 'güçlü ortak zemin';
+      verdictHeadline = 'Pek çok konuda aynı çizgidesiniz.';
+      verdictAdvice = 'Sizin için önemli bir konunun günlük hayatta nasıl karşılık bulduğunu konuşabilirsiniz.';
+    } else if (overallScore >= 60) {
+      tier = 'sans_denenebilir';
+      verdictBadge = 'Dengeli uyum';
+      topPercentileLabel = 'dengeli ortak zemin';
+      verdictHeadline = 'Ortak noktalarınız da var, ayrıştığınız yerler de.';
+      verdictAdvice = 'Birbirinizin önceliklerini merak ederek başlayabilirsiniz.';
+    } else {
+      tier = 'dusuk_uyum';
+      verdictBadge = 'Farklı öncelikler';
+      topPercentileLabel = 'farklı öncelikler';
+      verdictHeadline = 'Bazı konularda farklı düşünüyorsunuz.';
+      verdictAdvice = 'Sizin için vazgeçilmez olan konuları baştan konuşmak iyi olabilir.';
+    }
   }
 
-  const firstMessageIdea = `"Selam ${candProfile.first_name}! BuDevir'de uyum oranımız %${overallScore} çıkmış.${
-    commonInterests[0]
-      ? ` Özellikle "${commonInterests[0]}" ortak ilgimizi görünce selam vermek istedim.`
-      : ''
-  } Nasılsın?"`;
+  const firstMessageIdea = hasInsufficientComparableData
+    ? `"Selam ${candProfile.first_name}! BuDevir'de profilini gördüm.${
+        commonInterests[0]
+          ? ` Özellikle "${commonInterests[0]}" ortak ilgimiz dikkatimi çekti.`
+          : ''
+      } Kısaca tanışmak ister misin?"`
+    : `"Selam ${candProfile.first_name}! BuDevir'de uyum oranımız %${overallScore} çıkmış.${
+        commonInterests[0]
+          ? ` Özellikle "${commonInterests[0]}" ortak ilgimizi görünce selam vermek istedim.`
+          : ''
+      } Nasılsın?"`;
 
   return {
     overallScore,
@@ -698,7 +745,7 @@ export function scoreLiveCandidateServerSide(
     commonInterests,
     matchedTopicsWithStar: Array.from(matchedSet),
     differingTopicsWithStar: Array.from(differingSet),
-    evaluatedTopicsCount: Math.max(18, evaluatedCriteriaCount),
+    evaluatedTopicsCount,
     categoryScores,
     sharedStrengths: [],
     talkingPoints: [],

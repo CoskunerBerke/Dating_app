@@ -85,26 +85,37 @@ const SMS_GLOBAL_HOURLY_CAP = parseBoundedIntEnv('SMS_GLOBAL_HOURLY_CAP', 40, 5,
 const SMS_GLOBAL_DAILY_CAP = parseBoundedIntEnv('SMS_GLOBAL_DAILY_CAP', 200, 10, 10000);
 
 const { Pool } = pg;
-const dbPool = new Pool({
-  ...(process.env.DATABASE_URL ? { connectionString: process.env.DATABASE_URL } : {}),
-  ssl:
-    process.env.DATABASE_SSL === 'true'
-      ? { rejectUnauthorized: process.env.DATABASE_SSL_REJECT_UNAUTHORIZED !== 'false' }
-      : false,
-  max: 20,
-  idleTimeoutMillis: 30_000,
-  connectionTimeoutMillis: 5_000,
-  statement_timeout: 5_000,
-  query_timeout: 5_000,
-});
+function createDbPoolConfig(overrides = {}) {
+  return {
+    ...(process.env.DATABASE_URL ? { connectionString: process.env.DATABASE_URL } : {}),
+    ssl:
+      process.env.DATABASE_SSL === 'true'
+        ? { rejectUnauthorized: process.env.DATABASE_SSL_REJECT_UNAUTHORIZED !== 'false' }
+        : false,
+    max: 20,
+    idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 5_000,
+    statement_timeout: 5_000,
+    query_timeout: 5_000,
+    ...overrides,
+  };
+}
 
-dbPool.on('error', (err) => {
-  console.error('[BUDEVİR TR-API] PostgreSQL havuz uyarısı:', err.message);
-});
+let dbPool = new Pool(createDbPoolConfig());
+
+function attachPoolErrorHandler(pool) {
+  pool.on('error', (err) => {
+    console.error('[BUDEVİR TR-API] PostgreSQL havuz uyarısı:', err.message);
+  });
+}
+attachPoolErrorHandler(dbPool);
 
 // Canlı veritabanında sıfır kesintiyle çalışan idempotent şema & RLS göçü
 async function ensureSchemaMigrations() {
-  const client = await dbPool.connect();
+  const adminPool = dbPool;
+  let shouldDropToRuntimeUser = false;
+  let runtimeDbPassword = '';
+  const client = await adminPool.connect();
   try {
     await client.query(`
       ALTER TABLE kullanici_profilleri
@@ -135,6 +146,10 @@ async function ensureSchemaMigrations() {
     await client.query(`
       ALTER TABLE kullanici_profilleri
         ADD COLUMN IF NOT EXISTS last_match_notify_at TIMESTAMPTZ;
+    `);
+    await client.query(`
+      ALTER TABLE kullanici_profilleri
+        ADD COLUMN IF NOT EXISTS first_completed_at TIMESTAMPTZ;
     `);
     await client.query(`
       ALTER TABLE kullanici_cevaplari
@@ -175,6 +190,19 @@ async function ensureSchemaMigrations() {
         ON guvenlik_iptal_kayitlari (expires_at);
     `);
 
+    // Kalıcı Saatlik E-posta Bildirim Kotası Tablosu (Yeniden Başlatmada Sıfırlanmaz)
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS bildirim_kota_sayaclari (
+        bucket_key VARCHAR(32) PRIMARY KEY,
+        sent_count INTEGER NOT NULL DEFAULT 0,
+        expires_at TIMESTAMPTZ NOT NULL
+      );
+    `);
+    await client.query(`
+      CREATE INDEX IF NOT EXISTS idx_bildirim_kota_exp
+        ON bildirim_kota_sayaclari (expires_at);
+    `);
+
     await client.query(`
       ALTER TABLE kvkk_acik_riza_kayitlari ENABLE ROW LEVEL SECURITY;
       ALTER TABLE kvkk_acik_riza_kayitlari FORCE ROW LEVEL SECURITY;
@@ -188,26 +216,64 @@ async function ensureSchemaMigrations() {
       ALTER TABLE eslesme_ve_iletisim_onaylari FORCE ROW LEVEL SECURITY;
 
       DROP POLICY IF EXISTS rls_own_profile_isolation ON kullanici_profilleri;
-      CREATE POLICY rls_own_profile_isolation ON kullanici_profilleri
-        FOR ALL
+      DROP POLICY IF EXISTS rls_profile_select ON kullanici_profilleri;
+      DROP POLICY IF EXISTS rls_profile_insert ON kullanici_profilleri;
+      DROP POLICY IF EXISTS rls_profile_update ON kullanici_profilleri;
+      DROP POLICY IF EXISTS rls_profile_delete ON kullanici_profilleri;
+      CREATE POLICY rls_profile_select ON kullanici_profilleri
+        FOR SELECT
         USING (
           blind_user_token = current_setting('app.current_blind_user_token', true)
           OR current_setting('app.server_query_scope', true) IN ('login_lookup', 'match_engine_read')
+        );
+      CREATE POLICY rls_profile_insert ON kullanici_profilleri
+        FOR INSERT
+        WITH CHECK (
+          blind_user_token = current_setting('app.current_blind_user_token', true)
+        );
+      CREATE POLICY rls_profile_update ON kullanici_profilleri
+        FOR UPDATE
+        USING (
+          blind_user_token = current_setting('app.current_blind_user_token', true)
         )
         WITH CHECK (
+          blind_user_token = current_setting('app.current_blind_user_token', true)
+        );
+      CREATE POLICY rls_profile_delete ON kullanici_profilleri
+        FOR DELETE
+        USING (
           blind_user_token = current_setting('app.current_blind_user_token', true)
         );
     `);
 
     await client.query(`
       DROP POLICY IF EXISTS rls_own_answers_isolation ON kullanici_cevaplari;
-      CREATE POLICY rls_own_answers_isolation ON kullanici_cevaplari
-        FOR ALL
+      DROP POLICY IF EXISTS rls_answers_select ON kullanici_cevaplari;
+      DROP POLICY IF EXISTS rls_answers_insert ON kullanici_cevaplari;
+      DROP POLICY IF EXISTS rls_answers_update ON kullanici_cevaplari;
+      DROP POLICY IF EXISTS rls_answers_delete ON kullanici_cevaplari;
+      CREATE POLICY rls_answers_select ON kullanici_cevaplari
+        FOR SELECT
         USING (
           blind_user_token = current_setting('app.current_blind_user_token', true)
           OR current_setting('app.server_query_scope', true) = 'match_engine_read'
+        );
+      CREATE POLICY rls_answers_insert ON kullanici_cevaplari
+        FOR INSERT
+        WITH CHECK (
+          blind_user_token = current_setting('app.current_blind_user_token', true)
+        );
+      CREATE POLICY rls_answers_update ON kullanici_cevaplari
+        FOR UPDATE
+        USING (
+          blind_user_token = current_setting('app.current_blind_user_token', true)
         )
         WITH CHECK (
+          blind_user_token = current_setting('app.current_blind_user_token', true)
+        );
+      CREATE POLICY rls_answers_delete ON kullanici_cevaplari
+        FOR DELETE
+        USING (
           blind_user_token = current_setting('app.current_blind_user_token', true)
         );
     `);
@@ -322,7 +388,8 @@ async function ensureSchemaMigrations() {
         kullanici_cevaplari,
         eslesme_ve_iletisim_onaylari,
         adli_sicil_dogrulamalari,
-        guvenlik_iptal_kayitlari
+        guvenlik_iptal_kayitlari,
+        bildirim_kota_sayaclari
       TO budevir_runtime;
       GRANT SELECT, INSERT ON kvkk_acik_riza_kayitlari TO budevir_runtime;
       GRANT INSERT ON erisim_denetim_loglari, imha_denetim_kayitlari TO budevir_runtime;
@@ -363,16 +430,17 @@ async function ensureSchemaMigrations() {
       }
     }
 
-    // Eski test kayıtlarında email_blind_hash boşsa şifreli e-postadan güvenli backfill yap
+    // Mevcut tüm profillerde email_blind_hash değerini güncel RFC 5233 kanonikleştirme kuralıyla hizala
+    // (eski sürümde özel alan adlarındaki '+' etiketleri birleşmişse güvenli biçimde ayrıştırılır)
     await client.query('BEGIN');
     try {
       await client.query(`SELECT set_config('app.server_query_scope', 'login_lookup', true)`);
-      const missingRes = await client.query(
-        `SELECT id, blind_user_token, encrypted_email
-         FROM kullanici_profilleri
-         WHERE email_blind_hash IS NULL`
+      const allEmailRes = await client.query(
+        `SELECT id, blind_user_token, email_blind_hash, encrypted_email
+         FROM kullanici_profilleri`
       );
-      for (const row of missingRes.rows) {
+      let emailMigrationFailures = 0;
+      for (const row of allEmailRes.rows) {
         await client.query('SAVEPOINT sp_email_bf');
         try {
           const decEmail = decryptFieldAes256Gcm(row.encrypted_email);
@@ -382,6 +450,10 @@ async function ensureSchemaMigrations() {
             continue;
           }
           const eHash = hmacSha256Hex('EMAIL-BLIND-V1', canonicalizeEmailForBlindHash(clean));
+          if (row.email_blind_hash === eHash) {
+            await client.query('RELEASE SAVEPOINT sp_email_bf');
+            continue;
+          }
           await client.query(`SELECT set_config('app.current_blind_user_token', $1, true)`, [
             row.blind_user_token,
           ]);
@@ -391,10 +463,15 @@ async function ensureSchemaMigrations() {
           );
           await client.query('RELEASE SAVEPOINT sp_email_bf');
         } catch {
-          // Çakışan eski test satırı varsa yalnızca o satırı geri al, işlemi bozma
+          emailMigrationFailures += 1;
           await client.query('ROLLBACK TO SAVEPOINT sp_email_bf');
           await client.query('RELEASE SAVEPOINT sp_email_bf');
         }
+      }
+      if (emailMigrationFailures > 0 && process.env.NODE_ENV === 'production') {
+        throw new Error(
+          `KRİTİK GÖÇ HATASI: ${emailMigrationFailures} profilin email_blind_hash güncellemesi başarısız oldu (fail-closed).`
+        );
       }
       // Eski düz metin 9 soru cevapları varsa otomatik AES-256-GCM şifreleyip düz metin sütunları temizle
       await client.query(`SELECT set_config('app.server_query_scope', 'match_engine_read', true)`);
@@ -545,16 +622,197 @@ async function ensureSchemaMigrations() {
           }
         }
       }
+      // Mevcut 9/9 geçerli yanıtı olan profillerde first_completed_at alanını bir kez doldur (yalnızca isActiveValidAnswer >= 9)
+      await client.query('SAVEPOINT sp_first_comp_bf');
+      try {
+        await client.query(`SELECT set_config('app.server_query_scope', 'match_engine_read', true)`);
+        const completedProfRes = await client.query(
+          `SELECT p.id, p.blind_user_token, p.updated_at
+           FROM kullanici_profilleri p
+           WHERE p.first_completed_at IS NULL
+             AND (SELECT COUNT(*) FROM kullanici_cevaplari c WHERE c.blind_user_token = p.blind_user_token) >= 9`
+        );
+        if (completedProfRes.rows.length > 0) {
+          const candTokens = completedProfRes.rows.map((r) => r.blind_user_token);
+          const candAnsRes = await client.query(
+            `SELECT blind_user_token, question_id, selected_option_id, custom_text, follow_up_answers, excluded_red_ids, encrypted_payload
+             FROM kullanici_cevaplari
+             WHERE blind_user_token = ANY($1::varchar[])`,
+            [candTokens]
+          );
+          const validCountByToken = new Map();
+          for (const rawAns of candAnsRes.rows) {
+            const decoded = decodeStoredAnswerRow(rawAns);
+            if (!isActiveValidAnswer(decoded)) continue;
+            const seen = validCountByToken.get(rawAns.blind_user_token) || new Set();
+            seen.add(decoded.question_id);
+            validCountByToken.set(rawAns.blind_user_token, seen);
+          }
+          for (const cRow of completedProfRes.rows) {
+            const validCount = validCountByToken.get(cRow.blind_user_token)?.size || 0;
+            if (validCount < 9) continue;
+            await client.query(`SELECT set_config('app.current_blind_user_token', $1, true)`, [
+              cRow.blind_user_token,
+            ]);
+            await client.query(
+              `UPDATE kullanici_profilleri
+               SET first_completed_at = COALESCE($2, NOW())
+               WHERE id = $1 AND first_completed_at IS NULL`,
+              [cRow.id, cRow.updated_at]
+            );
+          }
+        }
+        await client.query('RELEASE SAVEPOINT sp_first_comp_bf');
+      } catch {
+        await client.query('ROLLBACK TO SAVEPOINT sp_first_comp_bf');
+        await client.query('RELEASE SAVEPOINT sp_first_comp_bf');
+      }
+
       await client.query('COMMIT');
     } catch (err) {
       await client.query('ROLLBACK').catch(() => {});
+      if (process.env.NODE_ENV === 'production') {
+        throw err;
+      }
       console.error(
         '[BUDEVİR TR-API] Veri göçü uyarısı:',
         err && typeof err === 'object' && 'code' in err ? String(err.code) : 'MIGRATION_WARN'
       );
     }
+
+    // Süper kullanıcı OLMAYAN (NOSUPERUSER NOBYPASSRLS) API çalışma hesabını hazırla ve göç sonrası bağlantıyı buna düşür
+    // Üretimde (NODE_ENV=production) bu geçiş ZORUNLUDUR (DISABLE_RUNTIME_ROLE_DROP veya DATABASE_URL ile atlanamaz)
+    const isProdEnv = process.env.NODE_ENV === 'production';
+    const allowSkipRoleDrop = !isProdEnv && process.env.DISABLE_RUNTIME_ROLE_DROP === 'true';
+    let dbPasswordSeed = process.env.PGPASSWORD || '';
+    if (!dbPasswordSeed && process.env.DATABASE_URL) {
+      try {
+        dbPasswordSeed = decodeURIComponent(new URL(process.env.DATABASE_URL).password || '');
+      } catch {
+        dbPasswordSeed = '';
+      }
+    }
+
+    if (!allowSkipRoleDrop && dbPasswordSeed && process.env.VAULT_MASTER_KEY_HEX) {
+      runtimeDbPassword = hmacSha256Hex(
+        'PG-RUNTIME-API-USER-V1',
+        `${dbPasswordSeed}|${process.env.VAULT_MASTER_KEY_HEX}`
+      ).slice(0, 48);
+      if (/^[0-9a-f]{48}$/.test(runtimeDbPassword)) {
+        try {
+          await client.query(`
+            DO $$
+            BEGIN
+              IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'budevir_api_user') THEN
+                EXECUTE format(
+                  'CREATE ROLE budevir_api_user LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS INHERIT PASSWORD %L',
+                  '${runtimeDbPassword}'
+                );
+              ELSE
+                EXECUTE format(
+                  'ALTER ROLE budevir_api_user LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS INHERIT PASSWORD %L',
+                  '${runtimeDbPassword}'
+                );
+              END IF;
+              GRANT budevir_runtime TO budevir_api_user;
+              EXECUTE format('GRANT CONNECT ON DATABASE %I TO budevir_api_user', current_database());
+            END
+            $$;
+          `);
+          shouldDropToRuntimeUser = true;
+        } catch (roleErr) {
+          if (isProdEnv) {
+            throw new Error(
+              `KRİTİK GÜVENLİK HATASI: budevir_api_user (NOSUPERUSER NOBYPASSRLS) oluşturulamadı: ${roleErr?.message || 'ERR'}`
+            );
+          }
+          console.warn(
+            '[BUDEVİR TR-API] budevir_api_user ayrımı atlandı (SET LOCAL ROLE budevir_runtime aktif):',
+            roleErr?.message || 'ERR'
+          );
+        }
+      }
+    } else if (isProdEnv) {
+      throw new Error(
+        'KRİTİK GÜVENLİK HATASI: Üretim ortamında veritabanı parolası/VAULT_MASTER_KEY_HEX eksik olduğu için budevir_api_user rol geçişi yapılamadı.'
+      );
+    }
   } finally {
     client.release();
+  }
+
+  if (shouldDropToRuntimeUser && runtimeDbPassword) {
+    const isProdEnv = process.env.NODE_ENV === 'production';
+    let runtimeOverrides = {
+      user: 'budevir_api_user',
+      password: runtimeDbPassword,
+    };
+    if (process.env.DATABASE_URL) {
+      try {
+        const parsedUrl = new URL(process.env.DATABASE_URL);
+        parsedUrl.searchParams.delete('user');
+        parsedUrl.searchParams.delete('password');
+        parsedUrl.username = 'budevir_api_user';
+        parsedUrl.password = runtimeDbPassword;
+        runtimeOverrides = {
+          connectionString: parsedUrl.toString(),
+          user: 'budevir_api_user',
+          password: runtimeDbPassword,
+        };
+      } catch (urlErr) {
+        if (isProdEnv) {
+          throw new Error(
+            `KRİTİK GÜVENLİK HATASI: DATABASE_URL runtime kullanıcı dönüşümü başarısız: ${urlErr?.message || 'ERR'}`
+          );
+        }
+      }
+    }
+    const runtimePool = new Pool(createDbPoolConfig(runtimeOverrides));
+    attachPoolErrorHandler(runtimePool);
+    try {
+      const verifyClient = await runtimePool.connect();
+      try {
+        await verifyClient.query('BEGIN');
+        const roleInfo = await verifyClient.query(
+          `SELECT current_user AS active_user, session_user AS sess_user, rolsuper, rolbypassrls
+           FROM pg_roles
+           WHERE rolname = session_user`
+        );
+        const r = roleInfo.rows[0];
+        if (
+          !r ||
+          r.active_user !== 'budevir_api_user' ||
+          r.sess_user !== 'budevir_api_user' ||
+          r.rolsuper === true ||
+          r.rolbypassrls === true
+        ) {
+          throw new Error('RUNTIME_ROLE_NOT_RESTRICTED');
+        }
+        await verifyClient.query('SET LOCAL ROLE budevir_runtime');
+        await verifyClient.query('SELECT 1 FROM guvenlik_iptal_kayitlari LIMIT 1');
+        await verifyClient.query('SELECT 1 FROM bildirim_kota_sayaclari LIMIT 1');
+        await verifyClient.query('SELECT 1 FROM kullanici_profilleri LIMIT 1');
+        await verifyClient.query('COMMIT');
+      } catch (verifyErr) {
+        await verifyClient.query('ROLLBACK').catch(() => {});
+        throw verifyErr;
+      } finally {
+        verifyClient.release();
+      }
+      dbPool = runtimePool;
+      await adminPool.end().catch(() => {});
+    } catch (connErr) {
+      await runtimePool.end().catch(() => {});
+      if (isProdEnv) {
+        throw new Error(
+          `KRİTİK GÜVENLİK HATASI: budevir_api_user yetki/bağlantı doğrulaması başarısız (fail-closed): ${connErr?.message || 'ERR'}`
+        );
+      }
+      console.warn(
+        '[BUDEVİR TR-API] budevir_api_user bağlantısı doğrulanamadı (SET LOCAL ROLE aktif):',
+        connErr?.message || 'ERR'
+      );
+    }
   }
 }
 
@@ -799,6 +1057,7 @@ async function purgeExpiredBlacklists() {
   purgeExpiredDekCache();
   try {
     await dbPool.query(`DELETE FROM guvenlik_iptal_kayitlari WHERE expires_at < NOW()`);
+    await dbPool.query(`DELETE FROM bildirim_kota_sayaclari WHERE expires_at < NOW()`);
   } catch {
     // Bir sonraki döngüde tekrar denenir
   }
@@ -1066,8 +1325,23 @@ function calculateVerifiedAdultAge(birthDateIso) {
   if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < d)) {
     age -= 1;
   }
-  if (age < 18 || age > 90) return null;
+  if (age < 18 || age > 99) return null;
   return age;
+}
+
+function assertExpectedSessionAlias(req, res, session) {
+  const expectedAlias = cleanSafeText(req.headers['x-budevir-alias'], 32);
+  if (!expectedAlias || !timingSafeEqualStr(expectedAlias, session.aliasCode)) {
+    sendJson(res, 409, {
+      ok: false,
+      code: 'session_account_mismatch',
+      sessionMismatch: true,
+      error:
+        'Başka bir sekmede farklı bir hesaba geçildiği veya sekme oturumu güncellendiği için bu işlem iptal edildi. Lütfen sayfayı yenileyin.',
+    });
+    return false;
+  }
+  return true;
 }
 
 // Salt HttpOnly çerez oturum doğrulaması (Bearer/JS bellek erişimi kapalı + hesap bazlı iptal kontrolü)
@@ -1403,18 +1677,11 @@ function extractPreferNotToSayTopics(answerRows) {
 
 const MATCH_ALERT_HOURLY_CAP = parseBoundedIntEnv('MATCH_ALERT_HOURLY_CAP', 40, 5, 500);
 const MAX_MATCH_ALERTS_PER_JOIN = 15;
-let matchAlertHourWindow = { windowStart: 0, count: 0 };
+const MATCH_ALERT_SCAN_BATCH_SIZE = 50;
+const MATCH_ALERT_MAX_SCAN_BATCHES = 10;
 
-function consumeMatchAlertQuota() {
-  const now = Date.now();
-  if (now - matchAlertHourWindow.windowStart >= 3_600_000) {
-    matchAlertHourWindow = { windowStart: now, count: 0 };
-  }
-  if (matchAlertHourWindow.count >= MATCH_ALERT_HOURLY_CAP) {
-    return false;
-  }
-  matchAlertHourWindow.count += 1;
-  return true;
+function getCurrentMatchAlertHourBucketKey() {
+  return `hour:${new Date().toISOString().slice(0, 13)}`;
 }
 
 // Yeni bir üye ilk kez 9 soruyu tamamladığında, e-posta bildirimi açık ve kırmızı çizgisi uyumlu bekleyenlere bilgi ver
@@ -1456,26 +1723,50 @@ async function notifyWaitingCompatibleUsersAsync(newBlindUserToken, newAliasCode
       return;
     }
 
-    const waitingRes = await client.query(
-      `SELECT p.alias_code, p.blind_user_token, p.first_name, p.encrypted_email
-       FROM kullanici_profilleri p
-       WHERE p.gender = $1
-         AND p.looking_for = $2
-         AND p.blind_user_token <> $3
-         AND p.notify_on_match_email = TRUE
-         AND (p.last_match_notify_at IS NULL OR p.last_match_notify_at < NOW() - INTERVAL '24 hours')
-         AND (SELECT COUNT(*) FROM kullanici_cevaplari c WHERE c.blind_user_token = p.blind_user_token) >= 9
-         AND NOT EXISTS (
-           SELECT 1 FROM eslesme_ve_iletisim_onaylari r
-           WHERE (r.sender_alias = $4 AND r.receiver_alias = p.alias_code AND r.action_status IN ('passed', 'blocked'))
-              OR (r.sender_alias = p.alias_code AND r.receiver_alias = $4 AND r.action_status IN ('passed', 'blocked'))
-         )
-       ORDER BY p.created_at ASC
-       LIMIT 50`,
-      [newUser.looking_for, newUser.gender, newBlindUserToken, newAliasCode]
-    );
+    // Kırmızı çizgiler ilk 50 adayı elerse 51. uygun üye kaçmasın diye kayıpsız mikrosaniye ISO metin cursor ile tara
+    let cursorCreatedAtIso = null;
+    let cursorAlias = '';
+    for (let batch = 0; batch < MATCH_ALERT_MAX_SCAN_BATCHES; batch += 1) {
+      if (recipientsToNotify.length >= MAX_MATCH_ALERTS_PER_JOIN) break;
 
-    if (waitingRes.rows.length > 0) {
+      const waitingRes = await client.query(
+        `SELECT p.alias_code, p.blind_user_token, p.first_name, p.encrypted_email,
+                to_char(p.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_iso
+         FROM kullanici_profilleri p
+         WHERE p.gender = $1
+           AND p.looking_for = $2
+           AND p.blind_user_token <> $3
+           AND p.notify_on_match_email = TRUE
+           AND (p.last_match_notify_at IS NULL OR p.last_match_notify_at < NOW() - INTERVAL '24 hours')
+           AND (SELECT COUNT(*) FROM kullanici_cevaplari c WHERE c.blind_user_token = p.blind_user_token) >= 9
+           AND NOT EXISTS (
+             SELECT 1 FROM eslesme_ve_iletisim_onaylari r
+             WHERE (r.sender_alias = $4 AND r.receiver_alias = p.alias_code AND r.action_status IN ('passed', 'blocked'))
+                OR (r.sender_alias = p.alias_code AND r.receiver_alias = $4 AND r.action_status IN ('passed', 'blocked'))
+           )
+           AND (
+             $5::timestamptz IS NULL
+             OR (p.created_at, p.alias_code) > ($5::timestamptz, $6::varchar)
+           )
+         ORDER BY p.created_at ASC, p.alias_code ASC
+         LIMIT $7`,
+        [
+          newUser.looking_for,
+          newUser.gender,
+          newBlindUserToken,
+          newAliasCode,
+          cursorCreatedAtIso,
+          cursorAlias,
+          MATCH_ALERT_SCAN_BATCH_SIZE,
+        ]
+      );
+
+      if (waitingRes.rows.length === 0) break;
+
+      const lastRow = waitingRes.rows[waitingRes.rows.length - 1];
+      cursorCreatedAtIso = lastRow.created_at_iso;
+      cursorAlias = lastRow.alias_code;
+
       const waitingTokens = waitingRes.rows.map((r) => r.blind_user_token);
       const waitAnsRes = await client.query(
         `SELECT blind_user_token, question_id, selected_option_id, custom_text, follow_up_answers, excluded_red_ids, encrypted_payload
@@ -1498,6 +1789,8 @@ async function notifyWaitingCompatibleUsersAsync(newBlindUserToken, newAliasCode
         if (isMutuallyBlockedByRedFilter(newAnswers, wAnswers)) continue;
         recipientsToNotify.push(wRow);
       }
+
+      if (waitingRes.rows.length < MATCH_ALERT_SCAN_BATCH_SIZE) break;
     }
 
     await client.query('COMMIT');
@@ -1509,46 +1802,136 @@ async function notifyWaitingCompatibleUsersAsync(newBlindUserToken, newAliasCode
     client.release();
   }
 
-  // Her uygun bekleyen için 24 saatlik bildirim slotunu atomik rezerve edip gizli bilgi sızdırmadan e-posta yolla
+  // Her uygun bekleyen için 24 saatlik bildirim slotunu + kalıcı saatlik kotayı tek atomik işlemde rezerve et
   for (const target of recipientsToNotify) {
-    if (!consumeMatchAlertQuota()) break;
     const decEmail = normalizeEmailInput(decryptFieldAes256Gcm(target.encrypted_email) || '');
     if (!isValidStrictEmail(decEmail)) continue;
 
     const claimClient = await dbPool.connect().catch(() => null);
     if (!claimClient) break;
     let claimed = false;
+    let quotaExhausted = false;
+    let prevNotifyIso = null;
+    let claimedAtIso = null;
+    const hourBucketKey = getCurrentMatchAlertHourBucketKey();
+
     try {
       await claimClient.query('BEGIN');
       await claimClient.query('SET LOCAL ROLE budevir_runtime');
       await claimClient.query(`SELECT set_config('app.current_blind_user_token', $1, true)`, [
         target.blind_user_token,
       ]);
-      const claimRes = await claimClient.query(
-        `UPDATE kullanici_profilleri
-         SET last_match_notify_at = NOW()
-         WHERE blind_user_token = $1
-           AND alias_code = $2
-           AND notify_on_match_email = TRUE
-           AND (last_match_notify_at IS NULL OR last_match_notify_at < NOW() - INTERVAL '24 hours')
-         RETURNING alias_code`,
-        [target.blind_user_token, target.alias_code]
+      await claimClient.query(`SELECT set_config('app.current_alias_code', $1, true)`, [
+        target.alias_code,
+      ]);
+
+      // Gönderim öncesi izin, 24 saat kuralı ve arada eklenmiş engel/geçme kararını kilitli olarak yeniden doğrula
+      const lockRes = await claimClient.query(
+        `SELECT to_char(p.last_match_notify_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS prev_notify_iso
+         FROM kullanici_profilleri p
+         WHERE p.blind_user_token = $1
+           AND p.alias_code = $2
+           AND p.notify_on_match_email = TRUE
+           AND (p.last_match_notify_at IS NULL OR p.last_match_notify_at < NOW() - INTERVAL '24 hours')
+           AND NOT EXISTS (
+             SELECT 1 FROM eslesme_ve_iletisim_onaylari r
+             WHERE (r.sender_alias = $3 AND r.receiver_alias = p.alias_code AND r.action_status IN ('passed', 'blocked'))
+                OR (r.sender_alias = p.alias_code AND r.receiver_alias = $3 AND r.action_status IN ('passed', 'blocked'))
+           )
+         FOR UPDATE`,
+        [target.blind_user_token, target.alias_code, newAliasCode]
       );
-      claimed = claimRes.rowCount > 0;
-      await claimClient.query('COMMIT');
+
+      if (lockRes.rowCount === 0) {
+        await claimClient.query('ROLLBACK').catch(() => {});
+        continue;
+      }
+
+      prevNotifyIso = lockRes.rows[0].prev_notify_iso ?? null;
+
+      const quotaRes = await claimClient.query(
+        `INSERT INTO bildirim_kota_sayaclari (bucket_key, sent_count, expires_at)
+         VALUES ($1, 1, NOW() + INTERVAL '2 hours')
+         ON CONFLICT (bucket_key) DO UPDATE
+           SET sent_count = bildirim_kota_sayaclari.sent_count + 1,
+               expires_at = GREATEST(bildirim_kota_sayaclari.expires_at, EXCLUDED.expires_at)
+           WHERE bildirim_kota_sayaclari.sent_count < $2
+         RETURNING sent_count`,
+        [hourBucketKey, MATCH_ALERT_HOURLY_CAP]
+      );
+
+      if (quotaRes.rowCount === 0) {
+        await claimClient.query('ROLLBACK').catch(() => {});
+        quotaExhausted = true;
+      } else {
+        const claimRes = await claimClient.query(
+          `UPDATE kullanici_profilleri
+           SET last_match_notify_at = NOW()
+           WHERE blind_user_token = $1
+             AND alias_code = $2
+             AND notify_on_match_email = TRUE
+             AND (last_match_notify_at IS NULL OR last_match_notify_at < NOW() - INTERVAL '24 hours')
+           RETURNING to_char(last_match_notify_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS claimed_at_iso`,
+          [target.blind_user_token, target.alias_code]
+        );
+        if (claimRes.rowCount === 0) {
+          await claimClient.query('ROLLBACK').catch(() => {});
+        } else {
+          const tentativeClaimedIso = claimRes.rows[0].claimed_at_iso;
+          await claimClient.query('COMMIT');
+          // YALNIZCA başarılı COMMIT sonrası gönderime izin ver
+          claimedAtIso = tentativeClaimedIso;
+          claimed = true;
+        }
+      }
     } catch (err) {
       await claimClient.query('ROLLBACK').catch(() => {});
       logSafeRouteError('notifyWaitingCompatibleUsersAsync.claim', err);
+      claimed = false;
+      continue;
     } finally {
       claimClient.release();
     }
 
+    if (quotaExhausted) break;
     if (!claimed) continue;
 
     try {
       await sendBuDevirNewMatchAlertEmail(decEmail, target.first_name);
     } catch (err) {
       logSafeRouteError('notifyWaitingCompatibleUsersAsync.smtp', err);
+      // Geçici SMTP hatasında 24 saatlik slotu kayıpsız mikrosaniye ISO ile geri al; yalnızca slot gerçekten geri alındıysa kotayı iade et
+      const revertClient = await dbPool.connect().catch(() => null);
+      if (revertClient) {
+        try {
+          await revertClient.query('BEGIN');
+          await revertClient.query('SET LOCAL ROLE budevir_runtime');
+          await revertClient.query(`SELECT set_config('app.current_blind_user_token', $1, true)`, [
+            target.blind_user_token,
+          ]);
+          const revertProfRes = await revertClient.query(
+            `UPDATE kullanici_profilleri
+             SET last_match_notify_at = $3::timestamptz
+             WHERE blind_user_token = $1
+               AND alias_code = $2
+               AND last_match_notify_at = $4::timestamptz`,
+            [target.blind_user_token, target.alias_code, prevNotifyIso, claimedAtIso]
+          );
+          if (revertProfRes.rowCount > 0) {
+            await revertClient.query(
+              `UPDATE bildirim_kota_sayaclari
+               SET sent_count = GREATEST(0, sent_count - 1)
+               WHERE bucket_key = $1`,
+              [hourBucketKey]
+            );
+          }
+          await revertClient.query('COMMIT');
+        } catch {
+          await revertClient.query('ROLLBACK').catch(() => {});
+        } finally {
+          revertClient.release();
+        }
+      }
     }
   }
 }
@@ -1625,13 +2008,8 @@ async function handleApiRequest(req, res) {
     }
     const session = authRes.session;
     if (!session) {
-      const hadCookie = Boolean(parseCookieValue(req, SESSION_COOKIE_NAME));
-      return sendJson(
-        res,
-        401,
-        { ok: false, authenticated: false },
-        hadCookie ? { 'Set-Cookie': buildClearSessionCookieHeader(req) } : {}
-      );
+      // Başka sekmede az önce tamamlanan yeni giriş çerezini yarışla silmemek için GET /api/me 401 yanıtında Set-Cookie gönderilmez
+      return sendJson(res, 401, { ok: false, authenticated: false });
     }
 
     const client = await dbPool.connect();
@@ -1648,12 +2026,7 @@ async function handleApiRequest(req, res) {
       );
       if (userRes.rows.length === 0) {
         await client.query('COMMIT');
-        return sendJson(
-          res,
-          401,
-          { ok: false, authenticated: false },
-          { 'Set-Cookie': buildClearSessionCookieHeader(req) }
-        );
+        return sendJson(res, 401, { ok: false, authenticated: false });
       }
 
       const row = userRes.rows[0];
@@ -1763,6 +2136,9 @@ async function handleApiRequest(req, res) {
     if (!session) {
       return sendJson(res, 401, { ok: false, error: 'Oturum gerekli.' });
     }
+    if (!assertExpectedSessionAlias(req, res, session)) {
+      return;
+    }
     if (!allowRate(sessionMatchReadRate, session.aliasCode, 20, 5 * 60_000)) {
       return sendJson(res, 429, {
         ok: false,
@@ -1811,76 +2187,6 @@ async function handleApiRequest(req, res) {
         });
       }
 
-      // Mevcut karşılıklı onay / gelen istek / gönderilen istek ilişkisi olan üyeler yeni üye sınırı yüzünden düşmez;
-      // iki taraftan herhangi birinin 'passed' veya 'blocked' işaretlediği adaylar havuzdan çıkarılır.
-      const candRes = await client.query(
-        `SELECT
-           p.alias_code, p.blind_user_token, p.first_name, p.gender, p.age,
-           p.height_cm, p.body_type, p.city, p.hometown,
-           p.character_traits, p.interests, p.bio, p.preferred_contact_platform,
-           p.sms_verification_id,
-           p.encrypted_phone_number, p.encrypted_instagram, p.encrypted_email
-         FROM kullanici_profilleri p
-         WHERE p.gender = $1
-           AND p.looking_for = $3
-           AND p.blind_user_token <> $2
-           AND (SELECT COUNT(*) FROM kullanici_cevaplari c WHERE c.blind_user_token = p.blind_user_token) >= 9
-           AND NOT EXISTS (
-             SELECT 1 FROM eslesme_ve_iletisim_onaylari r
-             WHERE (r.sender_alias = $4 AND r.receiver_alias = p.alias_code AND r.action_status IN ('passed', 'blocked'))
-                OR (r.sender_alias = p.alias_code AND r.receiver_alias = $4 AND r.action_status IN ('passed', 'blocked'))
-           )
-         ORDER BY
-           CASE
-             WHEN EXISTS (
-               SELECT 1 FROM eslesme_ve_iletisim_onaylari eo
-               JOIN eslesme_ve_iletisim_onaylari ei
-                 ON ei.sender_alias = eo.receiver_alias
-                AND ei.receiver_alias = eo.sender_alias
-               WHERE eo.sender_alias = $4
-                 AND eo.receiver_alias = p.alias_code
-                 AND eo.action_status = 'interested'
-                 AND ei.action_status = 'interested'
-                 AND eo.mutual_contact_unlocked = TRUE
-                 AND ei.mutual_contact_unlocked = TRUE
-             ) THEN 0
-             WHEN EXISTS (
-               SELECT 1 FROM eslesme_ve_iletisim_onaylari e
-               WHERE e.sender_alias = p.alias_code
-                 AND e.receiver_alias = $4
-                 AND e.action_status = 'interested'
-             ) THEN 1
-             WHEN EXISTS (
-               SELECT 1 FROM eslesme_ve_iletisim_onaylari e
-               WHERE e.sender_alias = $4
-                 AND e.receiver_alias = p.alias_code
-                 AND e.action_status = 'interested'
-             ) THEN 2
-             ELSE 3
-           END,
-           p.created_at DESC,
-           p.alias_code ASC
-         LIMIT 400`,
-        [selfProfile.looking_for, session.blindUserToken, selfProfile.gender, session.aliasCode]
-      );
-
-      const candTokens = candRes.rows.map((r) => r.blind_user_token);
-      const answersByToken = new Map();
-      if (candTokens.length > 0) {
-        const ansRes = await client.query(
-          `SELECT blind_user_token, question_id, selected_option_id, follow_up_answers, excluded_red_ids, encrypted_payload
-           FROM kullanici_cevaplari
-           WHERE blind_user_token = ANY($1::varchar[])`,
-          [candTokens]
-        );
-        for (const row of ansRes.rows) {
-          if (!answersByToken.has(row.blind_user_token)) {
-            answersByToken.set(row.blind_user_token, []);
-          }
-          answersByToken.get(row.blind_user_token).push(decodeStoredAnswerRow(row));
-        }
-      }
-
       const relRes = await client.query(
         `SELECT sender_alias, receiver_alias, action_status, mutual_contact_unlocked
          FROM eslesme_ve_iletisim_onaylari
@@ -1898,92 +2204,184 @@ async function handleApiRequest(req, res) {
         }
       }
 
+      // Küçük sayfalarda (100 aday) kademeli tarama: ilk grup kırmızı çizgiyle elense dahi sonraki uygun adaylar
+      // kaybolmaz ve gruplar arasında event loop nefes alır.
+      const MATCHES_BATCH_SIZE = 100;
+      const MATCHES_MAX_BATCHES = 6;
+      const MATCHES_TARGET_COUNT = 60;
       const matches = [];
-      for (const row of candRes.rows) {
-        const outgoing = outgoingMap.get(row.alias_code);
-        const incoming = incomingMap.get(row.alias_code);
-        const rel = deriveMatchRelationState(outgoing, incoming);
-        if (rel.excluded) {
-          continue;
-        }
+      const seenAliases = new Set();
 
-        const candAnswers = (answersByToken.get(row.blind_user_token) || []).filter(
-          isActiveValidAnswer
+      for (let page = 0; page < MATCHES_MAX_BATCHES; page += 1) {
+        if (matches.length >= MATCHES_TARGET_COUNT) break;
+
+        const candRes = await client.query(
+          `SELECT
+             p.alias_code, p.blind_user_token, p.first_name, p.gender, p.age,
+             p.height_cm, p.body_type, p.city, p.hometown,
+             p.character_traits, p.interests, p.bio, p.preferred_contact_platform,
+             p.sms_verification_id,
+             p.encrypted_phone_number, p.encrypted_instagram, p.encrypted_email
+           FROM kullanici_profilleri p
+           WHERE p.gender = $1
+             AND p.looking_for = $3
+             AND p.blind_user_token <> $2
+             AND (SELECT COUNT(*) FROM kullanici_cevaplari c WHERE c.blind_user_token = p.blind_user_token) >= 9
+             AND NOT EXISTS (
+               SELECT 1 FROM eslesme_ve_iletisim_onaylari r
+               WHERE (r.sender_alias = $4 AND r.receiver_alias = p.alias_code AND r.action_status IN ('passed', 'blocked'))
+                  OR (r.sender_alias = p.alias_code AND r.receiver_alias = $4 AND r.action_status IN ('passed', 'blocked'))
+             )
+           ORDER BY
+             CASE
+               WHEN EXISTS (
+                 SELECT 1 FROM eslesme_ve_iletisim_onaylari eo
+                 JOIN eslesme_ve_iletisim_onaylari ei
+                   ON ei.sender_alias = eo.receiver_alias
+                  AND ei.receiver_alias = eo.sender_alias
+                 WHERE eo.sender_alias = $4
+                   AND eo.receiver_alias = p.alias_code
+                   AND eo.action_status = 'interested'
+                   AND ei.action_status = 'interested'
+                   AND eo.mutual_contact_unlocked = TRUE
+                   AND ei.mutual_contact_unlocked = TRUE
+               ) THEN 0
+               WHEN EXISTS (
+                 SELECT 1 FROM eslesme_ve_iletisim_onaylari e
+                 WHERE e.sender_alias = p.alias_code
+                   AND e.receiver_alias = $4
+                   AND e.action_status = 'interested'
+               ) THEN 1
+               WHEN EXISTS (
+                 SELECT 1 FROM eslesme_ve_iletisim_onaylari e
+                 WHERE e.sender_alias = $4
+                   AND e.receiver_alias = p.alias_code
+                   AND e.action_status = 'interested'
+               ) THEN 2
+               ELSE 3
+             END,
+             p.created_at DESC,
+             p.alias_code ASC
+           LIMIT $5 OFFSET $6`,
+          [
+            selfProfile.looking_for,
+            session.blindUserToken,
+            selfProfile.gender,
+            session.aliasCode,
+            MATCHES_BATCH_SIZE,
+            page * MATCHES_BATCH_SIZE,
+          ]
         );
-        // 9 soruyu henüz bitirmemiş yarım profilleri havuzda gösterme
-        if (candAnswers.length < 9) {
-          continue;
-        }
 
-        const analysis = scoreLiveCandidateServerSide(
-          selfProfile,
-          selfAnswers,
-          row,
-          candAnswers
+        if (candRes.rows.length === 0) break;
+
+        const candTokens = candRes.rows.map((r) => r.blind_user_token);
+        const answersByToken = new Map();
+        const ansRes = await client.query(
+          `SELECT blind_user_token, question_id, selected_option_id, follow_up_answers, excluded_red_ids, encrypted_payload
+           FROM kullanici_cevaplari
+           WHERE blind_user_token = ANY($1::varchar[])`,
+          [candTokens]
         );
-
-        // KRİTİK KVKK & GİZLİLİK KURALI:
-        // Kırmızı çizgisi uyuşmayan adaylar sunucuda tamamen elenir; tarayıcıya ASLA gönderilmez!
-        if (analysis.isBlockedByRedFilter) {
-          continue;
+        for (const row of ansRes.rows) {
+          if (!answersByToken.has(row.blind_user_token)) {
+            answersByToken.set(row.blind_user_token, []);
+          }
+          answersByToken.get(row.blind_user_token).push(decodeStoredAnswerRow(row));
         }
 
-        const { isMutual, relationState } = rel;
+        for (const row of candRes.rows) {
+          if (seenAliases.has(row.alias_code)) continue;
+          seenAliases.add(row.alias_code);
 
-        const unlockedContact = isMutual ? decryptChosenContact(row) : null;
-        const preferNotToSayTopics = isMutual
-          ? extractPreferNotToSayTopics(candAnswers)
-          : undefined;
+          const outgoing = outgoingMap.get(row.alias_code);
+          const incoming = incomingMap.get(row.alias_code);
+          const rel = deriveMatchRelationState(outgoing, incoming);
+          if (rel.excluded) {
+            continue;
+          }
 
-        const candLiveAge = Number(row.age) || 18;
+          const candAnswers = (answersByToken.get(row.blind_user_token) || []).filter(
+            isActiveValidAnswer
+          );
+          // 9 soruyu henüz bitirmemiş yarım profilleri havuzda gösterme
+          if (candAnswers.length < 9) {
+            continue;
+          }
 
-        const candidate = {
-          id: row.alias_code,
-          poolCode: row.alias_code,
-          isRealUser: true,
-          firstName: row.first_name,
-          lastNameInitial: '',
-          gender: row.gender,
-          age: candLiveAge,
-          birthYear: new Date().getFullYear() - candLiveAge,
-          hometown: row.hometown,
-          heightCm: row.height_cm,
-          bodyType: row.body_type,
-          city: row.city,
-          profession: 'Üye',
-          personaTitle: `${row.city}`,
-          relationshipDynamic: 'Ciddi Tanışma',
-          shortIntro: row.bio || '',
-          characterTraits: row.character_traits || [],
-          interests: row.interests || [],
-          favoriteVibe: '',
-          preferredContactPlatform:
-            unlockedContact?.platform || normalizeContactPlatform(row.preferred_contact_platform, 'whatsapp'),
-          whatsappNumber: unlockedContact?.platform === 'whatsapp' ? unlockedContact.value : '',
-          instagramHandle: unlockedContact?.platform === 'instagram' ? unlockedContact.value : '',
-          emailAddress: unlockedContact?.platform === 'email' ? unlockedContact.value : '',
-          encryptedContactHandle: 'Karşılıklı onayda açılır',
-          smsVerified: isHonestSmsVerified(row.sms_verification_id),
-          relationState,
-          ...(isMutual ? { preferNotToSayTopics } : {}),
-          tags: {
-            iliski: '',
-            ritim: '',
-            iletisim: '',
-            aliskanlik: '',
-            duzen: '',
-            hobi: '',
-            giyim: '',
-            yasamTarzi: '',
-          },
-          allTraitIds: [],
-          excludedTraitIds: [],
-        };
+          const analysis = scoreLiveCandidateServerSide(
+            selfProfile,
+            selfAnswers,
+            row,
+            candAnswers
+          );
 
-        matches.push({
-          candidate,
-          ...analysis,
-        });
+          // KRİTİK KVKK & GİZLİLİK KURALI:
+          // Kırmızı çizgisi uyuşmayan adaylar sunucuda tamamen elenir; tarayıcıya ASLA gönderilmez!
+          if (analysis.isBlockedByRedFilter) {
+            continue;
+          }
+
+          const { isMutual, relationState } = rel;
+
+          const unlockedContact = isMutual ? decryptChosenContact(row) : null;
+          const preferNotToSayTopics = isMutual
+            ? extractPreferNotToSayTopics(candAnswers)
+            : undefined;
+
+          const candLiveAge = Number(row.age) || 18;
+
+          const candidate = {
+            id: row.alias_code,
+            poolCode: row.alias_code,
+            isRealUser: true,
+            firstName: row.first_name,
+            lastNameInitial: '',
+            gender: row.gender,
+            age: candLiveAge,
+            birthYear: new Date().getFullYear() - candLiveAge,
+            hometown: row.hometown,
+            heightCm: row.height_cm,
+            bodyType: row.body_type,
+            city: row.city,
+            profession: 'Üye',
+            personaTitle: `${row.city}`,
+            relationshipDynamic: 'Ciddi Tanışma',
+            shortIntro: row.bio || '',
+            characterTraits: row.character_traits || [],
+            interests: row.interests || [],
+            favoriteVibe: '',
+            preferredContactPlatform:
+              unlockedContact?.platform || normalizeContactPlatform(row.preferred_contact_platform, 'whatsapp'),
+            whatsappNumber: unlockedContact?.platform === 'whatsapp' ? unlockedContact.value : '',
+            instagramHandle: unlockedContact?.platform === 'instagram' ? unlockedContact.value : '',
+            emailAddress: unlockedContact?.platform === 'email' ? unlockedContact.value : '',
+            encryptedContactHandle: 'Karşılıklı onayda açılır',
+            smsVerified: isHonestSmsVerified(row.sms_verification_id),
+            relationState,
+            ...(isMutual ? { preferNotToSayTopics } : {}),
+            tags: {
+              iliski: '',
+              ritim: '',
+              iletisim: '',
+              aliskanlik: '',
+              duzen: '',
+              hobi: '',
+              giyim: '',
+              yasamTarzi: '',
+            },
+            allTraitIds: [],
+            excludedTraitIds: [],
+          };
+
+          matches.push({
+            candidate,
+            ...analysis,
+          });
+        }
+
+        if (candRes.rows.length < MATCHES_BATCH_SIZE) break;
+        await new Promise((resolve) => setImmediate(resolve));
       }
 
       matches.sort(compareMatchResults);
@@ -2011,7 +2409,10 @@ async function handleApiRequest(req, res) {
   let body = {};
   if (method === 'POST') {
     try {
-      body = await readJsonBody(req);
+      body = await readJsonBody(
+        req,
+        path === '/api/match-notifications' ? 4096 : 16384
+      );
     } catch (e) {
       const status = e.status || 400;
       return sendJson(
@@ -2033,6 +2434,9 @@ async function handleApiRequest(req, res) {
     }
     const session = authRes.session;
     if (session) {
+      if (!assertExpectedSessionAlias(req, res, session)) {
+        return;
+      }
       try {
         await blacklistToken(`jti:${session.jti}`, 'session_logout', session.exp);
       } catch {
@@ -2065,6 +2469,7 @@ async function handleApiRequest(req, res) {
     }
     const canonicalEmail = canonicalizeEmailForBlindHash(email);
     const emailBlindHash = hmacSha256Hex('EMAIL-BLIND-V1', canonicalEmail);
+    const emailExactHash = hmacSha256Hex('EMAIL-EXACT-V1', email);
 
     if (action === 'send') {
       if (!allowRate(ipEmailOtpSendRate, ipHash, 5, 15 * 60_000)) {
@@ -2186,6 +2591,7 @@ async function handleApiRequest(req, res) {
         purpose,
         cid,
         eh: emailBlindHash,
+        ee: emailExactHash,
         s: salt,
         c: commitment,
         exp,
@@ -2228,7 +2634,11 @@ async function handleApiRequest(req, res) {
           error: 'Doğrulama oturumu geçersiz veya süresi doldu. Lütfen yeni kod isteyin.',
         });
       }
-      if (!timingSafeEqualStr(decoded.eh, emailBlindHash)) {
+      if (
+        !decoded.ee ||
+        !timingSafeEqualStr(decoded.eh, emailBlindHash) ||
+        !timingSafeEqualStr(decoded.ee, emailExactHash)
+      ) {
         return sendJson(res, 400, { ok: false, error: 'E-posta adresi doğrulama ile uyuşmuyor.' });
       }
 
@@ -2299,6 +2709,7 @@ async function handleApiRequest(req, res) {
         purpose: proofPurpose,
         cid: decoded.cid,
         eh: emailBlindHash,
+        ee: emailExactHash,
         exp: Date.now() + 30 * 60_000,
       });
 
@@ -2529,7 +2940,12 @@ async function handleApiRequest(req, res) {
       return sendJson(res, 400, { ok: false, error: 'Geçerli bir e-posta adresi giriniz.' });
     }
     const emailBlindHash = hmacSha256Hex('EMAIL-BLIND-V1', canonicalizeEmailForBlindHash(email));
-    if (!timingSafeEqualStr(emailProof.eh, emailBlindHash)) {
+    const emailExactHash = hmacSha256Hex('EMAIL-EXACT-V1', email);
+    if (
+      !emailProof.ee ||
+      !timingSafeEqualStr(emailProof.eh, emailBlindHash) ||
+      !timingSafeEqualStr(emailProof.ee, emailExactHash)
+    ) {
       return sendJson(res, 401, { ok: false, error: 'E-posta adresi doğrulama ile uyuşmuyor.' });
     }
 
@@ -2553,6 +2969,26 @@ async function handleApiRequest(req, res) {
         });
       }
 
+      const row = userRes.rows[0];
+      // Kayıtlı şifreli e-posta ile doğrulanan adresin güncel RFC 5233 kanonik eşitliğini zorunlu doğrula
+      // (eski göçsüz bir '+' kaydının farklı posta kutusuyla açılmasını kesin olarak engeller)
+      const registeredEmailRaw = decryptFieldAes256Gcm(row.encrypted_email);
+      const registeredEmail = normalizeEmailInput(registeredEmailRaw || '');
+      if (
+        !isValidStrictEmail(registeredEmail) ||
+        !timingSafeEqualStr(
+          canonicalizeEmailForBlindHash(registeredEmail),
+          canonicalizeEmailForBlindHash(email)
+        )
+      ) {
+        await client.query('ROLLBACK').catch(() => {});
+        return sendJson(res, 404, {
+          ok: false,
+          notRegistered: true,
+          error: 'Bu e-posta adresiyle kayıtlı hesap bulunamadı. Yeni üyelik oluşturabilirsiniz.',
+        });
+      }
+
       // Atomik tek-kullanımlık kanıt tüketimi (yarış koşullu çift giriş replay'ini imkansız kılar)
       const consumed = await consumeProofAtomically(
         client,
@@ -2568,7 +3004,6 @@ async function handleApiRequest(req, res) {
         });
       }
 
-      const row = userRes.rows[0];
       await client.query(`SELECT set_config('app.server_query_scope', '', true)`);
       await client.query(`SELECT set_config('app.current_blind_user_token', $1, true)`, [
         row.blind_user_token,
@@ -2706,7 +3141,12 @@ async function handleApiRequest(req, res) {
       return sendJson(res, 400, { ok: false, error: 'Geçerli bir e-posta adresi zorunludur.' });
     }
     const emailBlindHash = hmacSha256Hex('EMAIL-BLIND-V1', canonicalizeEmailForBlindHash(email));
-    if (!timingSafeEqualStr(emailProof.eh, emailBlindHash)) {
+    const emailExactHash = hmacSha256Hex('EMAIL-EXACT-V1', email);
+    if (
+      !emailProof.ee ||
+      !timingSafeEqualStr(emailProof.eh, emailBlindHash) ||
+      !timingSafeEqualStr(emailProof.ee, emailExactHash)
+    ) {
       return sendJson(res, 401, { ok: false, error: 'E-posta doğrulaması ile girilen adres uyuşmuyor.' });
     }
 
@@ -2967,6 +3407,9 @@ async function handleApiRequest(req, res) {
     if (!session) {
       return sendJson(res, 401, { ok: false, error: 'Profil güncellemek için aktif oturum gereklidir.' });
     }
+    if (!assertExpectedSessionAlias(req, res, session)) {
+      return;
+    }
     if (!allowRate(sessionWriteRate, `prof:${session.aliasCode}`, 10, 15 * 60_000)) {
       return sendJson(res, 429, { ok: false, error: 'Çok sık profil güncellemesi yapıldı. Lütfen bekleyin.' });
     }
@@ -3141,6 +3584,9 @@ async function handleApiRequest(req, res) {
     if (!session) {
       return sendJson(res, 401, { ok: false, error: 'Yetkisiz istek. Önce kayıt tamamlanmalıdır.' });
     }
+    if (!assertExpectedSessionAlias(req, res, session)) {
+      return;
+    }
     if (!allowRate(sessionWriteRate, `ans:${session.aliasCode}`, 20, 15 * 60_000)) {
       return sendJson(res, 429, { ok: false, error: 'Çok sık yanıt kaydı yapıldı. Lütfen bekleyin.' });
     }
@@ -3232,6 +3678,20 @@ async function handleApiRequest(req, res) {
         session.blindUserToken,
       ]);
 
+      // Profil satırını kilitle: eşzamanlı 9/9 kayıtta çift bildirim yarışını ve sonradan yeniden tetiklemeyi önler
+      const profLockRes = await client.query(
+        `SELECT first_completed_at
+         FROM kullanici_profilleri
+         WHERE blind_user_token = $1 AND alias_code = $2
+         FOR UPDATE`,
+        [session.blindUserToken, session.aliasCode]
+      );
+      if (profLockRes.rowCount === 0) {
+        await client.query('ROLLBACK').catch(() => {});
+        return sendJson(res, 401, { ok: false, error: 'Hesap oturumu artık geçerli değil.' });
+      }
+      const alreadyFirstCompleted = Boolean(profLockRes.rows[0].first_completed_at);
+
       // 9 sorusu zaten tamamlanmış hesaplarda seri kırmızı çizgi taramasını (oracle probing) yavaşlat
       const existingAnsRes = await client.query(
         `SELECT question_id, selected_option_id, custom_text, follow_up_answers, excluded_red_ids, encrypted_payload
@@ -3243,7 +3703,7 @@ async function handleApiRequest(req, res) {
         .filter(isActiveValidAnswer).length;
 
       if (
-        existingCompleteCount >= 9 &&
+        (existingCompleteCount >= 9 || alreadyFirstCompleted) &&
         !allowRate(sessionCompletedAnswerEditRate, session.aliasCode, 6, 15 * 60_000)
       ) {
         await client.query('ROLLBACK').catch(() => {});
@@ -3299,11 +3759,25 @@ async function handleApiRequest(req, res) {
         .map(decodeStoredAnswerRow)
         .filter(isActiveValidAnswer).length;
 
+      let didClaimFirstCompletion = false;
+      if (!alreadyFirstCompleted && finalCompleteCount >= 9) {
+        const firstCompRes = await client.query(
+          `UPDATE kullanici_profilleri
+           SET first_completed_at = NOW()
+           WHERE blind_user_token = $1
+             AND alias_code = $2
+             AND first_completed_at IS NULL
+           RETURNING first_completed_at`,
+          [session.blindUserToken, session.aliasCode]
+        );
+        didClaimFirstCompletion = firstCompRes.rowCount > 0;
+      }
+
       await writeAuditLog(client, session.blindUserToken, 'SPECIAL_CATEGORY_ANSWERS_SAVED', ipHash);
       await client.query('COMMIT');
 
-      // Kullanıcı ilk kez 9 soruyu tamamlayıp canlı havuza girdiyse, e-posta bildirimi açık uyumlu bekleyenlere sessizce haber ver
-      if (existingCompleteCount < 9 && finalCompleteCount >= 9) {
+      // Yalnızca COMMIT başarılı olduysa ve üye ömründe ilk kez 9/9 tamamladıysa uyumlu bekleyenlere haber ver
+      if (didClaimFirstCompletion) {
         void notifyWaitingCompatibleUsersAsync(session.blindUserToken, session.aliasCode);
       }
 
@@ -3329,21 +3803,14 @@ async function handleApiRequest(req, res) {
     if (!session) {
       return sendJson(res, 401, { ok: false, error: 'Oturum geçersiz.' });
     }
+    if (!assertExpectedSessionAlias(req, res, session)) {
+      return;
+    }
 
     if (!allowRate(sessionWriteRate, `match-notif:${session.aliasCode}`, 20, 15 * 60_000)) {
       return sendJson(res, 429, {
         ok: false,
         error: 'Bildirim tercihi çok sık değiştirildi. Lütfen kısa süre bekleyip tekrar deneyin.',
-      });
-    }
-
-    let body;
-    try {
-      body = await readJsonBody(req, 4 * 1024);
-    } catch (err) {
-      return sendJson(res, err?.statusCode || 400, {
-        ok: false,
-        error: err?.publicMessage || 'Geçersiz JSON yükü.',
       });
     }
 
@@ -3404,6 +3871,9 @@ async function handleApiRequest(req, res) {
     const session = authRes.session;
     if (!session) {
       return sendJson(res, 401, { ok: false, error: 'Oturum gerekli.' });
+    }
+    if (!assertExpectedSessionAlias(req, res, session)) {
+      return;
     }
     if (!allowRate(sessionMatchActionRate, session.aliasCode, 30, 10 * 60_000)) {
       return sendJson(res, 429, {
@@ -3691,6 +4161,9 @@ async function handleApiRequest(req, res) {
     const session = authRes.session;
     if (!session) {
       return sendJson(res, 401, { ok: false, error: 'Geçersiz oturum.' });
+    }
+    if (!assertExpectedSessionAlias(req, res, session)) {
+      return;
     }
 
     const client = await dbPool.connect();

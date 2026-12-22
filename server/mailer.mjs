@@ -81,6 +81,27 @@ const DISPOSABLE_EMAIL_DOMAINS = new Set([
 
 const SUBADDRESS_DOT_COLLAPSE_DOMAINS = new Set(['gmail.com', 'googlemail.com']);
 
+// RFC 5233: '+' alt adreslemesinin aynı posta kutusuna teslim edildiği bilinen sağlayıcılar
+// Özel/kurumsal alan adlarında '+' ayrı posta kutusu olabileceğinden silme uygulanmaz.
+const SUBADDRESS_PLUS_STRIP_DOMAINS = new Set([
+  'gmail.com',
+  'googlemail.com',
+  'outlook.com',
+  'hotmail.com',
+  'hotmail.com.tr',
+  'live.com',
+  'msn.com',
+  'icloud.com',
+  'me.com',
+  'mac.com',
+  'proton.me',
+  'protonmail.com',
+  'pm.me',
+  'fastmail.com',
+  'fastmail.fm',
+  'yandex.com',
+]);
+
 export function normalizeEmailInput(raw) {
   if (typeof raw !== 'string') return '';
   if (/[\u0000-\u001F\u007F]/.test(raw)) return '';
@@ -143,9 +164,11 @@ export function canonicalizeEmailForBlindHash(rawEmail) {
   } else if (domain === 'yandex.com.tr' || domain === 'yandex.ru' || domain === 'ya.ru') {
     domain = 'yandex.com';
   }
-  const plusIdx = local.indexOf('+');
-  if (plusIdx > 0) {
-    local = local.slice(0, plusIdx);
+  if (SUBADDRESS_PLUS_STRIP_DOMAINS.has(domain)) {
+    const plusIdx = local.indexOf('+');
+    if (plusIdx > 0) {
+      local = local.slice(0, plusIdx);
+    }
   }
   if (SUBADDRESS_DOT_COLLAPSE_DOMAINS.has(domain)) {
     local = local.replace(/\./g, '');
@@ -184,6 +207,7 @@ function getSmtpTransporter() {
     host,
     port,
     secure,
+    requireTLS: !secure,
     auth: { user, pass },
     disableFileAccess: true,
     disableUrlAccess: true,

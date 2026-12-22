@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS kullanici_profilleri (
     sms_verification_id VARCHAR(32) NOT NULL,
     notify_on_match_email BOOLEAN NOT NULL DEFAULT FALSE,
     last_match_notify_at TIMESTAMPTZ,
+    first_completed_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT chk_mandatory_sms_verification CHECK (sms_verified = TRUE)
@@ -143,22 +144,54 @@ ALTER TABLE eslesme_ve_iletisim_onaylari ENABLE ROW LEVEL SECURITY;
 ALTER TABLE eslesme_ve_iletisim_onaylari FORCE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS rls_own_profile_isolation ON kullanici_profilleri;
-CREATE POLICY rls_own_profile_isolation ON kullanici_profilleri
-    FOR ALL
+DROP POLICY IF EXISTS rls_profile_select ON kullanici_profilleri;
+CREATE POLICY rls_profile_select ON kullanici_profilleri
+    FOR SELECT
     USING (
         blind_user_token = current_setting('app.current_blind_user_token', true)
         OR current_setting('app.server_query_scope', true) IN ('login_lookup', 'match_engine_read')
-    )
+    );
+
+DROP POLICY IF EXISTS rls_profile_insert ON kullanici_profilleri;
+CREATE POLICY rls_profile_insert ON kullanici_profilleri
+    FOR INSERT
     WITH CHECK (blind_user_token = current_setting('app.current_blind_user_token', true));
 
+DROP POLICY IF EXISTS rls_profile_update ON kullanici_profilleri;
+CREATE POLICY rls_profile_update ON kullanici_profilleri
+    FOR UPDATE
+    USING (blind_user_token = current_setting('app.current_blind_user_token', true))
+    WITH CHECK (blind_user_token = current_setting('app.current_blind_user_token', true));
+
+DROP POLICY IF EXISTS rls_profile_delete ON kullanici_profilleri;
+CREATE POLICY rls_profile_delete ON kullanici_profilleri
+    FOR DELETE
+    USING (blind_user_token = current_setting('app.current_blind_user_token', true));
+
 DROP POLICY IF EXISTS rls_own_answers_isolation ON kullanici_cevaplari;
-CREATE POLICY rls_own_answers_isolation ON kullanici_cevaplari
-    FOR ALL
+DROP POLICY IF EXISTS rls_answers_select ON kullanici_cevaplari;
+CREATE POLICY rls_answers_select ON kullanici_cevaplari
+    FOR SELECT
     USING (
         blind_user_token = current_setting('app.current_blind_user_token', true)
         OR current_setting('app.server_query_scope', true) = 'match_engine_read'
-    )
+    );
+
+DROP POLICY IF EXISTS rls_answers_insert ON kullanici_cevaplari;
+CREATE POLICY rls_answers_insert ON kullanici_cevaplari
+    FOR INSERT
     WITH CHECK (blind_user_token = current_setting('app.current_blind_user_token', true));
+
+DROP POLICY IF EXISTS rls_answers_update ON kullanici_cevaplari;
+CREATE POLICY rls_answers_update ON kullanici_cevaplari
+    FOR UPDATE
+    USING (blind_user_token = current_setting('app.current_blind_user_token', true))
+    WITH CHECK (blind_user_token = current_setting('app.current_blind_user_token', true));
+
+DROP POLICY IF EXISTS rls_answers_delete ON kullanici_cevaplari;
+CREATE POLICY rls_answers_delete ON kullanici_cevaplari
+    FOR DELETE
+    USING (blind_user_token = current_setting('app.current_blind_user_token', true));
 
 DROP POLICY IF EXISTS rls_own_criminal_record_isolation ON adli_sicil_dogrulamalari;
 CREATE POLICY rls_own_criminal_record_isolation ON adli_sicil_dogrulamalari
@@ -272,6 +305,14 @@ CREATE TABLE IF NOT EXISTS guvenlik_iptal_kayitlari (
 );
 CREATE INDEX IF NOT EXISTS idx_guvenlik_iptal_exp ON guvenlik_iptal_kayitlari (expires_at);
 
+-- 8B. KALICI SAATLİK E-POSTA BİLDİRİM KOTASI TABLOSU (Restart'larda Sıfırlanmaz)
+CREATE TABLE IF NOT EXISTS bildirim_kota_sayaclari (
+    bucket_key VARCHAR(32) PRIMARY KEY,
+    sent_count INTEGER NOT NULL DEFAULT 0,
+    expires_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_bildirim_kota_exp ON bildirim_kota_sayaclari (expires_at);
+
 -- 9. PERFORMANS & ANTI-FULL-SCAN İNDEKSLERİ
 CREATE INDEX IF NOT EXISTS idx_kullanici_gender_looking_created
     ON kullanici_profilleri (gender, looking_for, created_at DESC);
@@ -307,7 +348,8 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON
     kullanici_cevaplari,
     eslesme_ve_iletisim_onaylari,
     adli_sicil_dogrulamalari,
-    guvenlik_iptal_kayitlari
+    guvenlik_iptal_kayitlari,
+    bildirim_kota_sayaclari
 TO budevir_runtime;
 GRANT SELECT, INSERT ON kvkk_acik_riza_kayitlari TO budevir_runtime;
 GRANT INSERT ON erisim_denetim_loglari, imha_denetim_kayitlari TO budevir_runtime;

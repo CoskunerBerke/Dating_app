@@ -18,6 +18,19 @@ const CLIENT_SECURITY_HEADERS = {
   'X-BuDevir-Client': 'web-v1',
 };
 
+function buildSessionHeaders(expectedAliasCode?: string): Record<string, string> {
+  const cleanAlias = typeof expectedAliasCode === 'string' ? expectedAliasCode.trim() : '';
+  return cleanAlias
+    ? { ...CLIENT_SECURITY_HEADERS, 'X-BuDevir-Alias': cleanAlias }
+    : { ...CLIENT_SECURITY_HEADERS };
+}
+
+function isSessionMismatchResponse(status: number, data: unknown): boolean {
+  if (status !== 409 || !data || typeof data !== 'object') return false;
+  const record = data as Record<string, unknown>;
+  return record.sessionMismatch === true || record.code === 'session_account_mismatch';
+}
+
 function isLocalDevelopmentHost(): boolean {
   if (typeof window === 'undefined') return false;
   const h = window.location.hostname;
@@ -182,8 +195,14 @@ export async function registerUserOnTurkiyeServer(
 
 export async function updateProfileOnTurkiyeServer(
   isAuthenticated: boolean | undefined,
-  profile: UserSelfProfile
-): Promise<{ ok: boolean; sessionExpired?: boolean; errorMessage?: string }> {
+  profile: UserSelfProfile,
+  expectedAliasCode?: string
+): Promise<{
+  ok: boolean;
+  sessionExpired?: boolean;
+  sessionMismatch?: boolean;
+  errorMessage?: string;
+}> {
   if (!isAuthenticated) return { ok: true };
   if (isBrowserOffline()) {
     return {
@@ -196,7 +215,7 @@ export async function updateProfileOnTurkiyeServer(
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...CLIENT_SECURITY_HEADERS,
+        ...buildSessionHeaders(expectedAliasCode || profile.aliasCode),
       },
       body: JSON.stringify({
         firstName: profile.firstName,
@@ -219,6 +238,7 @@ export async function updateProfileOnTurkiyeServer(
     if (!contentType.includes('application/json')) {
       return {
         ok: false,
+        sessionExpired: resp.status === 401,
         errorMessage: formatNonJsonHttpError(
           resp.status,
           'Profil güncellemesi doğrulanamadı. Lütfen tekrar dene.'
@@ -230,6 +250,7 @@ export async function updateProfileOnTurkiyeServer(
       return {
         ok: false,
         sessionExpired: resp.status === 401,
+        sessionMismatch: isSessionMismatchResponse(resp.status, data),
         errorMessage: data?.error || 'Profil güncellenemedi.',
       };
     }
@@ -410,8 +431,9 @@ export async function restoreSessionFromTurkiyeServer(): Promise<LiveLoginResult
 }
 
 export async function logoutOnTurkiyeServer(
-  isAuthenticated: boolean | undefined
-): Promise<{ ok: boolean; errorMessage?: string }> {
+  isAuthenticated: boolean | undefined,
+  expectedAliasCode?: string
+): Promise<{ ok: boolean; sessionMismatch?: boolean; errorMessage?: string }> {
   if (!isAuthenticated) return { ok: true };
   if (isBrowserOffline()) {
     return {
@@ -427,7 +449,7 @@ export async function logoutOnTurkiyeServer(
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...CLIENT_SECURITY_HEADERS,
+          ...buildSessionHeaders(expectedAliasCode),
         },
         body: JSON.stringify({}),
       },
@@ -447,6 +469,7 @@ export async function logoutOnTurkiyeServer(
     if (!resp.ok || !data.ok || !data.loggedOut) {
       return {
         ok: false,
+        sessionMismatch: isSessionMismatchResponse(resp.status, data),
         errorMessage: data?.error || 'Oturum kapatılamadı. Lütfen tekrar dene.',
       };
     }
@@ -465,6 +488,7 @@ export async function logoutOnTurkiyeServer(
 export interface SaveAnswersResult {
   ok: boolean;
   sessionExpired?: boolean;
+  sessionMismatch?: boolean;
   hasIncompleteAnswers?: boolean;
   sentCount?: number;
   errorMessage?: string;
@@ -472,7 +496,8 @@ export interface SaveAnswersResult {
 
 export async function saveAnswersOnTurkiyeServer(
   isAuthenticated: boolean | undefined,
-  answers: Record<string, UserAnswer>
+  answers: Record<string, UserAnswer>,
+  expectedAliasCode?: string
 ): Promise<SaveAnswersResult> {
   if (!isAuthenticated) return { ok: true, hasIncompleteAnswers: false, sentCount: 0 };
   if (isBrowserOffline()) {
@@ -506,7 +531,7 @@ export async function saveAnswersOnTurkiyeServer(
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...CLIENT_SECURITY_HEADERS,
+        ...buildSessionHeaders(expectedAliasCode),
       },
       body: JSON.stringify({
         answers: answersList,
@@ -517,6 +542,7 @@ export async function saveAnswersOnTurkiyeServer(
     if (!contentType.includes('application/json')) {
       return {
         ok: false,
+        sessionExpired: resp.status === 401,
         errorMessage: formatNonJsonHttpError(
           resp.status,
           'Cevaplar sunucuda doğrulanamadı. Lütfen birkaç saniye sonra tekrar dene.'
@@ -528,6 +554,7 @@ export async function saveAnswersOnTurkiyeServer(
       return {
         ok: false,
         sessionExpired: resp.status === 401,
+        sessionMismatch: isSessionMismatchResponse(resp.status, data),
         errorMessage: data?.error || 'Cevaplar kaydedilemedi.',
       };
     }
@@ -560,11 +587,13 @@ export async function saveAnswersOnTurkiyeServer(
 
 export async function updateMatchNotificationPreferenceOnTurkiyeServer(
   isAuthenticated: boolean | undefined,
-  enabled: boolean
+  enabled: boolean,
+  expectedAliasCode?: string
 ): Promise<{
   ok: boolean;
   notifyOnMatchEmail?: boolean;
   sessionExpired?: boolean;
+  sessionMismatch?: boolean;
   errorMessage?: string;
 }> {
   if (!isAuthenticated) {
@@ -584,7 +613,7 @@ export async function updateMatchNotificationPreferenceOnTurkiyeServer(
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...CLIENT_SECURITY_HEADERS,
+        ...buildSessionHeaders(expectedAliasCode),
       },
       body: JSON.stringify({ enabled }),
     });
@@ -604,6 +633,7 @@ export async function updateMatchNotificationPreferenceOnTurkiyeServer(
       return {
         ok: false,
         sessionExpired: resp.status === 401,
+        sessionMismatch: isSessionMismatchResponse(resp.status, data),
         errorMessage: data?.error || 'Bildirim tercihin güncellenemedi.',
       };
     }
@@ -623,10 +653,12 @@ export async function updateMatchNotificationPreferenceOnTurkiyeServer(
 }
 
 export async function fetchLiveMatchesFromTurkiyeServer(
-  isAuthenticated: boolean | undefined
+  isAuthenticated: boolean | undefined,
+  expectedAliasCode?: string
 ): Promise<{
   ok: boolean;
   sessionExpired?: boolean;
+  sessionMismatch?: boolean;
   matches: MatchAnalysisResult[];
   errorMessage?: string;
 }> {
@@ -644,7 +676,7 @@ export async function fetchLiveMatchesFromTurkiyeServer(
     const resp = await fetchWithTimeout('/api/matches', {
       method: 'GET',
       headers: {
-        ...CLIENT_SECURITY_HEADERS,
+        ...buildSessionHeaders(expectedAliasCode),
       },
     });
 
@@ -652,6 +684,7 @@ export async function fetchLiveMatchesFromTurkiyeServer(
     if (!contentType.includes('application/json')) {
       return {
         ok: false,
+        sessionExpired: resp.status === 401,
         matches: [],
         errorMessage: formatNonJsonHttpError(
           resp.status,
@@ -665,6 +698,7 @@ export async function fetchLiveMatchesFromTurkiyeServer(
       return {
         ok: false,
         sessionExpired: resp.status === 401,
+        sessionMismatch: isSessionMismatchResponse(resp.status, data),
         matches: [],
         errorMessage: data?.error || 'Aday listesi alınamadı.',
       };
@@ -687,10 +721,12 @@ export async function sendMatchActionToTurkiyeServer(
   isAuthenticated: boolean | undefined,
   targetAliasCode: string,
   action: MatchActionType,
-  compatibilityScore: number
+  compatibilityScore: number,
+  expectedAliasCode?: string
 ): Promise<{
   ok: boolean;
   sessionExpired?: boolean;
+  sessionMismatch?: boolean;
   alreadyMutual?: boolean;
   alreadyPassed?: boolean;
   status?: 'requested' | 'mutual_unlocked' | 'passed' | 'blocked' | 'withdrawn';
@@ -712,7 +748,7 @@ export async function sendMatchActionToTurkiyeServer(
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...CLIENT_SECURITY_HEADERS,
+        ...buildSessionHeaders(expectedAliasCode),
       },
       body: JSON.stringify({
         targetAliasCode,
@@ -725,6 +761,7 @@ export async function sendMatchActionToTurkiyeServer(
     if (!contentType.includes('application/json')) {
       return {
         ok: false,
+        sessionExpired: resp.status === 401,
         errorMessage: formatNonJsonHttpError(
           resp.status,
           'İşlem sunucuda doğrulanamadı. Lütfen tekrar dene.'
@@ -734,16 +771,21 @@ export async function sendMatchActionToTurkiyeServer(
 
     const data = await resp.json();
     if (!resp.ok || !data.ok) {
+      const sessionMismatch = isSessionMismatchResponse(resp.status, data);
       const alreadyMutual =
+        !sessionMismatch &&
         resp.status === 409 &&
         (data?.code === 'already_mutual' ||
           data?.error === 'already_mutual' ||
           String(data?.error || '').toLowerCase().includes('karşılıklı'));
       const alreadyPassed =
-        resp.status === 409 && data?.code === 'already_passed';
+        !sessionMismatch &&
+        resp.status === 409 &&
+        data?.code === 'already_passed';
       return {
         ok: false,
         sessionExpired: resp.status === 401,
+        sessionMismatch,
         alreadyMutual,
         alreadyPassed,
         errorMessage: alreadyMutual
@@ -769,8 +811,14 @@ export async function sendMatchActionToTurkiyeServer(
 }
 
 export async function eraseAccountOnTurkiyeServer(
-  isAuthenticated: boolean | undefined
-): Promise<{ ok: boolean; sessionExpired?: boolean; errorMessage?: string }> {
+  isAuthenticated: boolean | undefined,
+  expectedAliasCode?: string
+): Promise<{
+  ok: boolean;
+  sessionExpired?: boolean;
+  sessionMismatch?: boolean;
+  errorMessage?: string;
+}> {
   if (!isAuthenticated) return { ok: true };
   if (isBrowserOffline()) {
     return {
@@ -782,13 +830,14 @@ export async function eraseAccountOnTurkiyeServer(
     const resp = await fetchWithTimeout('/api/account', {
       method: 'DELETE',
       headers: {
-        ...CLIENT_SECURITY_HEADERS,
+        ...buildSessionHeaders(expectedAliasCode),
       },
     });
     const contentType = resp.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
       return {
         ok: false,
+        sessionExpired: resp.status === 401,
         errorMessage: formatNonJsonHttpError(
           resp.status,
           'Hesap silme yanıtı sunucuda doğrulanamadı. Lütfen tekrar dene.'
@@ -800,6 +849,7 @@ export async function eraseAccountOnTurkiyeServer(
       return {
         ok: false,
         sessionExpired: resp.status === 401,
+        sessionMismatch: isSessionMismatchResponse(resp.status, data),
         errorMessage:
           data?.error || 'Hesap silme komutu sunucuda tamamlanamadı. Lütfen tekrar dene.',
       };

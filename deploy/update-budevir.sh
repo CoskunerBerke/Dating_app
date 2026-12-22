@@ -241,6 +241,34 @@ net.ipv4.tcp_max_syn_backlog = 2048
 EOF
 sysctl --system >/dev/null 2>&1 || true
 
+# 4B. 14 günlük şifreli yedek imha zamanlayıcısını (/etc/cron.d/budevir-backup) idempotent kur
+if [[ -f "$APP_DIR/deploy/backup-turkiye-db.sh" ]]; then
+  if ! command -v cron >/dev/null 2>&1 && ! systemctl list-unit-files cron.service >/dev/null 2>&1; then
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -qq
+    apt-get install -y -qq cron
+  fi
+  chmod +x "$APP_DIR/deploy/backup-turkiye-db.sh"
+  cat << 'EOF' > /etc/cron.d/budevir-backup
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+0 3 * * * root /var/www/mizan/deploy/backup-turkiye-db.sh >>/var/log/mizan-backup.log 2>&1
+*/30 * * * * root /var/www/mizan/deploy/backup-turkiye-db.sh --purge-only >>/var/log/mizan-backup.log 2>&1
+EOF
+  chmod 644 /etc/cron.d/budevir-backup
+  if EXISTING_CRON="$(crontab -l 2>/dev/null)"; then
+    CLEANED_CRON="$(printf '%s\n' "$EXISTING_CRON" | grep -Fv "/var/www/mizan/deploy/backup-turkiye-db.sh" || true)"
+    if [[ "$CLEANED_CRON" != "$EXISTING_CRON" ]]; then
+      if [[ -n "$CLEANED_CRON" ]]; then
+        printf '%s\n' "$CLEANED_CRON" | crontab -
+      else
+        crontab -r 2>/dev/null || true
+      fi
+    fi
+  fi
+  systemctl enable --now cron
+fi
+
 # 5. Telegram X Taslak Botu aktifse güncel kodla yeniden başlat
 if systemctl is-active --quiet budevir-x-bot.service; then
   systemctl restart budevir-x-bot.service || true
